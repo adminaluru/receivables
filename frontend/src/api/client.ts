@@ -86,10 +86,14 @@ async function request<T>(path: string, init: RequestInit = {}, timeoutMs = DEFA
   if (token) headers.set('Authorization', `Bearer ${token}`)
   if (init.body && !(init.body instanceof FormData)) headers.set('Content-Type', 'application/json')
 
-  let res: Response
-  try {
-    res = await fetch(path, { ...init, headers, signal: controller.signal })
-  } catch (err) {
+ let res: Response
+try {
+  res = await fetch(`${API_BASE_URL}${path}`, {
+    ...init,
+    headers,
+    signal: controller.signal,
+  })
+} catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
       throw new ApiError(0, 'The server took too long to respond.')
     }
