@@ -1,0 +1,208 @@
+"""ORM models. All money is stored as integer cents — never floats."""
+from datetime import date, datetime, timezone
+
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.db import Base
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class Role:
+    USER = "user"
+    ADMIN = "admin"
+
+
+class ReceiptStatus:
+    PROCESSING = "processing"      # AI pipeline running in the background
+    NEEDS_REVIEW = "needs_review"  # pipeline paused, waiting for the user to check/edit
+    CONFIRMED = "confirmed"        # counted in weekly reports
+    FAILED = "failed"              # AI could not read it; user can still enter it manually
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
+    full_name: Mapped[str] = mapped_column(String(255), default="")
+    password_hash: Mapped[str] = mapped_column(String(255))
+    role: Mapped[str] = mapped_column(String(20), default=Role.USER)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    must_change_password: Mapped[bool] = mapped_column(Boolean, default=True)
+    # APPROVED pay rates (cents per hour) — the only rates ever used for pay. NULL = none approved yet.
+    hourly_rate_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    overtime_rate_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Rates the user has REQUESTED, waiting for the admin. Cleared when approved or rejected.
+    requested_hourly_rate_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    requested_overtime_rate_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    rate_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    rate_admin_comment: Mapped[str] = mapped_column(Text, default="")  # reason for the last rejection
+    # Stamped into every sign-in token. Bumped when the password changes or is reset, which makes
+    # all older tokens invalid (signs the user out on other devices).
+    token_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+    receipts: Mapped[list["Receipt"]] = relationship(back_populates="user", cascade="all, delete-orphan")
+
+
+class Receipt(Base):
+    __tablename__ = "receipts"
+    __table_args__ = (UniqueConstraint("user_id", "image_sha256", name="uq_receipt_user_image"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    status: Mapped[str] = mapped_column(String(20), default=ReceiptStatus.PROCESSING, index=True)
+
+    image_path: Mapped[str] = mapped_column(String(500))
+    image_sha256: Mapped[str] = mapped_column(String(64))
+    original_filename: Mapped[str] = mapped_column(String(255), default="")
+
+    merchant: Mapped[str] = mapped_column(String(255), default="")
+    receipt_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    week_start: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)  # Sunday of the receipt's week
+    subtotal_cents: Mapped[int] = mapped_column(Integer, default=0)
+    tax_cents: Mapped[int] = mapped_column(Integer, default=0)
+    tip_cents: Mapped[int] = mapped_column(Integer, default=0)
+    total_cents: Mapped[int] = mapped_column(Integer, default=0)
+    currency: Mapped[str] = mapped_column(String(3), default="USD")
+
+    draft_json: Mapped[str] = mapped_column(Text, default="")     # AI output awaiting review
+    warnings_json: Mapped[str] = mapped_column(Text, default="[]")
+    error: Mapped[str] = mapped_column(Text, default="")
+    pipeline_thread_id: Mapped[str] = mapped_column(String(64), default="")  # LangGraph checkpoint thread
+    # Set when the user submits the receipt's week to the admin. Submitted receipts are locked.
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
+
+    user: Mapped[User] = relationship(back_populates="receipts")
+    line_items: Mapped[list["LineItem"]] = relationship(
+        back_populates="receipt", cascade="all, delete-orphan", order_by="LineItem.position"
+    )
+
+
+class LineItem(Base):
+    __tablename__ = "line_items"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    receipt_id: Mapped[int] = mapped_column(ForeignKey("receipts.id", ondelete="CASCADE"), index=True)
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    description: Mapped[str] = mapped_column(String(500))
+    amount_cents: Mapped[int] = mapped_column(Integer)
+    category: Mapped[str] = mapped_column(String(40), index=True)
+    # Item amount + its proportional share of tax/tip/fees/discounts.
+    # Summing allocated_cents over a receipt equals total_cents exactly.
+    allocated_cents: Mapped[int] = mapped_column(Integer)
+
+    receipt: Mapped[Receipt] = relationship(back_populates="line_items")
+
+
+class TimeEntry(Base):
+    """Hours worked on one day — one row per user per day. Time is integer minutes, never floats.
+    Regular/overtime are NOT stored: they depend on the whole week and are computed on read."""
+    __tablename__ = "time_entries"
+    __table_args__ = (UniqueConstraint("user_id", "work_date", name="uq_time_entry_user_day"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    work_date: Mapped[date] = mapped_column(Date)
+    week_start: Mapped[date] = mapped_column(Date, index=True)  # Sunday of the work date's week
+    minutes: Mapped[int] = mapped_column(Integer)
+    note: Mapped[str] = mapped_column(String(500), default="")
+    # The submission this day was sent in. NULL = not submitted yet (editable).
+    # Cleared again if the admin sends that submission back.
+    submission_id: Mapped[int | None] = mapped_column(
+        ForeignKey("timesheet_submissions.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
+
+
+class TimesheetStatus:
+    DRAFT = "draft"          # collecting screenshots for the next submission
+    SUBMITTED = "submitted"  # waiting for the admin; its days are locked
+    APPROVED = "approved"    # admin approved; its days are locked for good
+    RETURNED = "returned"    # admin sent it back with a comment; its days are editable again
+
+
+class TimesheetSubmission(Base):
+    """One batch of days a user sent for approval, plus the screenshots that back it up.
+
+    A week can have several (e.g. Mon–Wed, then Thu–Fri). At most one per week is a DRAFT:
+    it collects screenshots until the user submits the days logged since the last submission.
+    Hours, rates and pay are snapshotted at submission, so the admin approves exactly what was sent.
+    """
+    __tablename__ = "timesheet_submissions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    week_start: Mapped[date] = mapped_column(Date, index=True)
+    status: Mapped[str] = mapped_column(String(20), default=TimesheetStatus.DRAFT, index=True)
+
+    first_day: Mapped[date | None] = mapped_column(Date, nullable=True)
+    last_day: Mapped[date | None] = mapped_column(Date, nullable=True)
+    days_worked: Mapped[int] = mapped_column(Integer, default=0)
+    total_minutes: Mapped[int] = mapped_column(Integer, default=0)
+    regular_minutes: Mapped[int] = mapped_column(Integer, default=0)
+    overtime_minutes: Mapped[int] = mapped_column(Integer, default=0)
+    # Pay rates in force when submitted (cents per hour) and the resulting pay. NULL = rates not set.
+    hourly_rate_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    overtime_rate_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    regular_pay_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    overtime_pay_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    decided_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    admin_comment: Mapped[str] = mapped_column(Text, default="")
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
+
+    attachments: Mapped[list["TimesheetAttachment"]] = relationship(
+        back_populates="submission", cascade="all, delete-orphan", order_by="TimesheetAttachment.id"
+    )
+
+
+class TimesheetAttachment(Base):
+    """A screenshot of the approved timesheet (e.g. from a client's system) for one week."""
+    __tablename__ = "timesheet_attachments"
+    __table_args__ = (UniqueConstraint("submission_id", "image_sha256", name="uq_timesheet_attachment_image"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    submission_id: Mapped[int] = mapped_column(ForeignKey("timesheet_submissions.id", ondelete="CASCADE"), index=True)
+    image_path: Mapped[str] = mapped_column(String(500))
+    image_sha256: Mapped[str] = mapped_column(String(64))
+    original_filename: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+    submission: Mapped[TimesheetSubmission] = relationship(back_populates="attachments")
+
+
+class ActivityEvent(Base):
+    """Append-only usage log: who did what, when. Read by the admin Activity page.
+    `detail` is a short JSON string with ids/counts only — never passwords, tokens or file contents."""
+    __tablename__ = "activity_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    event: Mapped[str] = mapped_column(String(50), index=True)
+    detail: Mapped[str] = mapped_column(Text, default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
+
+
+class LoginFailure(Base):
+    """One failed sign-in, kept briefly to slow down password guessing (see services/login_limits.py).
+    The email is stored only as a SHA-256 hash: people sometimes type a password into the email box."""
+    __tablename__ = "login_failures"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    email_hash: Mapped[str] = mapped_column(String(64), index=True)
+    ip: Mapped[str] = mapped_column(String(64), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)

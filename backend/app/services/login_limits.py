@@ -1,0 +1,55 @@
+"""Slow down password guessing.
+
+Two limits within a sliding window (default 15 minutes):
+  * per account: N wrong passwords (default 5) → that account can't sign in until the window passes;
+  * per IP:      M failures across all accounts (default 20) → that address is blocked.
+A successful sign-in clears the account's count. While blocked, even the right password is refused,
+otherwise the lock would tell an attacker when they had guessed correctly.
+"""
+import hashlib
+import math
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy.orm import Session
+
+from app.config import get_settings
+from app.errors import TooManyRequests
+from app.models import LoginFailure
+from app.repositories.login_failures import LoginFailureRepository
+from app.timeutil import as_utc
+
+
+def email_key(normalised_email: str) -> str:
+    return hashlib.sha256(normalised_email.encode("utf-8")).hexdigest()
+
+
+def _wait_message(oldest: datetime | None, window: timedelta, now: datetime) -> str:
+    minutes = 1 if oldest is None else max(1, math.ceil((as_utc(oldest) + window - now).total_seconds() / 60))
+    return f"Too many failed sign-in attempts. Try again in {minutes} minute{'s' if minutes != 1 else ''}."
+
+
+def check_allowed(db: Session, email_hash: str, ip: str) -> None:
+    """Raise TooManyRequests (HTTP 429) if this account or this IP is currently blocked."""
+    s = get_settings()
+    now = datetime.now(timezone.utc)
+    window = timedelta(minutes=s.login_window_minutes)
+    since = now - window
+    repo = LoginFailureRepository(db)
+    if repo.count_for_email(email_hash, since) >= s.login_max_failures_per_account:
+        raise TooManyRequests(_wait_message(repo.oldest_for_email(email_hash, since), window, now))
+    if repo.count_for_ip(ip, since) >= s.login_max_failures_per_ip:
+        raise TooManyRequests(_wait_message(repo.oldest_for_ip(ip, since), window, now))
+
+
+def record_failure(db: Session, email_hash: str, ip: str) -> bool:
+    """Count a failed attempt. Returns True if this failure just locked the account."""
+    s = get_settings()
+    now = datetime.now(timezone.utc)
+    repo = LoginFailureRepository(db)
+    repo.add(LoginFailure(email_hash=email_hash, ip=ip, created_at=now), purge_before=now - timedelta(days=1))
+    since = now - timedelta(minutes=s.login_window_minutes)
+    return repo.count_for_email(email_hash, since) == s.login_max_failures_per_account
+
+
+def record_success(db: Session, email_hash: str) -> None:
+    LoginFailureRepository(db).clear_email(email_hash)

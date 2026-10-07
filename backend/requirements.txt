@@ -1,0 +1,36 @@
+# --- API ---
+fastapi==0.142.2
+uvicorn[standard]==0.54.0
+python-multipart==0.0.32
+pydantic==2.13.5
+pydantic-settings==2.15.0
+email-validator==2.3.0
+python-dotenv==1.2.4
+
+# --- Data / auth ---
+SQLAlchemy==2.1.3
+pg8000==1.31.5            # pure-Python PostgreSQL driver (no compiler needed on ARM)
+bcrypt==5.0.0
+alembic==1.20.0          # versioned database migrations (like Flyway)
+PyJWT==2.15.1
+
+# --- Images ---
+Pillow==12.3.0           # shrink/rotate photos before the AI reads them
+
+# --- Agents ---
+langchain==1.4.3
+langchain-core==1.6.7
+langgraph==1.2.14
+langgraph-checkpoint-sqlite==3.1.1
+
+# --- LLM providers: free options installed by default ---
+langchain-ollama==1.1.0
+langchain-google-genai==4.4.0
+# Uncomment the one you move to later (then set LLM_PROVIDER in .env):
+# langchain-anthropic        # LLM_PROVIDER=anthropic
+# langchain-aws              # LLM_PROVIDER=bedrock_converse
+# langchain-openai           # LLM_PROVIDER=openai
+
+# --- Tests ---
+pytest==9.1.1
+httpx==0.28.1

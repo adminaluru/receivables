@@ -1,0 +1,123 @@
+"""Data access for timesheets: daily entries, submissions and their screenshots.
+The only module that queries the time_entries / timesheet_* tables."""
+from datetime import date
+
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.orm import Session
+
+from app.models import TimeEntry, TimesheetAttachment, TimesheetStatus, TimesheetSubmission, User
+
+
+class TimesheetRepository:
+    def __init__(self, db: Session) -> None:
+        self.db = db
+
+    # ---- daily entries
+    def list_for_week(self, user_id: int, week_start: date) -> list[TimeEntry]:
+        return list(self.db.scalars(
+            select(TimeEntry)
+            .where(TimeEntry.user_id == user_id, TimeEntry.week_start == week_start)
+            .order_by(TimeEntry.work_date)
+        ))
+
+    def list_all(self, user_id: int) -> list[TimeEntry]:
+        """Every entry for the user, grouped-ready: ordered by week, then day."""
+        return list(self.db.scalars(
+            select(TimeEntry)
+            .where(TimeEntry.user_id == user_id)
+            .order_by(TimeEntry.week_start, TimeEntry.work_date)
+        ))
+
+    def replace_unsubmitted(self, user_id: int, week_start: date, entries: list[TimeEntry]) -> None:
+        """Swap the week's NOT-submitted rows for `entries` in one transaction; submitted days are
+        untouched. Idempotent: replaced, never appended."""
+        self.db.execute(delete(TimeEntry).where(
+            TimeEntry.user_id == user_id, TimeEntry.week_start == week_start, TimeEntry.submission_id.is_(None),
+        ))
+        self.db.add_all(entries)
+        self.db.commit()
+
+    def release_entries(self, submission_id: int) -> None:
+        """Unlink a sent-back submission's days so they become editable again (not committed)."""
+        self.db.execute(update(TimeEntry).where(TimeEntry.submission_id == submission_id).values(submission_id=None))
+
+    # ---- submissions
+    def get_submission(self, submission_id: int) -> TimesheetSubmission | None:
+        return self.db.get(TimesheetSubmission, submission_id)
+
+    def list_submissions_for_week(self, user_id: int, week_start: date) -> list[TimesheetSubmission]:
+        return list(self.db.scalars(
+            select(TimesheetSubmission)
+            .where(TimesheetSubmission.user_id == user_id, TimesheetSubmission.week_start == week_start)
+            .order_by(TimesheetSubmission.id)
+        ))
+
+    def list_submissions(self, user_id: int) -> list[TimesheetSubmission]:
+        return list(self.db.scalars(
+            select(TimesheetSubmission).where(TimesheetSubmission.user_id == user_id).order_by(TimesheetSubmission.id)
+        ))
+
+    def get_draft(self, user_id: int, week_start: date) -> TimesheetSubmission | None:
+        return self.db.scalar(select(TimesheetSubmission).where(
+            TimesheetSubmission.user_id == user_id,
+            TimesheetSubmission.week_start == week_start,
+            TimesheetSubmission.status == TimesheetStatus.DRAFT,
+        ).limit(1))
+
+    def list_submissions_with_users(
+        self, statuses: tuple[str, ...], user_id: int | None = None
+    ) -> list[tuple[TimesheetSubmission, User]]:
+        """Oldest submission first, so nothing waits longest."""
+        q = (
+            select(TimesheetSubmission, User)
+            .join(User, TimesheetSubmission.user_id == User.id)
+            .where(TimesheetSubmission.status.in_(statuses))
+        )
+        if user_id is not None:
+            q = q.where(TimesheetSubmission.user_id == user_id)
+        rows = self.db.execute(q.order_by(TimesheetSubmission.submitted_at, TimesheetSubmission.id)).all()
+        return [(s, u) for s, u in rows]
+
+    def get_submission_with_user(self, submission_id: int) -> tuple[TimesheetSubmission, User] | None:
+        row = self.db.execute(
+            select(TimesheetSubmission, User)
+            .join(User, TimesheetSubmission.user_id == User.id)
+            .where(TimesheetSubmission.id == submission_id)
+        ).first()
+        return (row[0], row[1]) if row else None
+
+    def add_submission(self, submission: TimesheetSubmission) -> TimesheetSubmission:
+        self.db.add(submission)
+        self.db.commit()
+        self.db.refresh(submission)
+        return submission
+
+    # ---- screenshots
+    def get_attachment(self, attachment_id: int) -> TimesheetAttachment | None:
+        return self.db.get(TimesheetAttachment, attachment_id)
+
+    def find_attachment_by_hash(self, submission_id: int, sha256: str) -> TimesheetAttachment | None:
+        return self.db.scalar(select(TimesheetAttachment).where(
+            TimesheetAttachment.submission_id == submission_id, TimesheetAttachment.image_sha256 == sha256
+        ))
+
+    def count_attachments_with_path(self, image_path: str) -> int:
+        """How many rows point at a file — a sent-back submission and the next draft can share one."""
+        return int(self.db.scalar(
+            select(func.count(TimesheetAttachment.id)).where(TimesheetAttachment.image_path == image_path)
+        ) or 0)
+
+    def add_attachment(self, attachment: TimesheetAttachment) -> TimesheetAttachment:
+        self.db.add(attachment)
+        self.db.commit()
+        self.db.refresh(attachment)
+        return attachment
+
+    def delete_attachment(self, attachment: TimesheetAttachment) -> None:
+        self.db.delete(attachment)
+        self.db.commit()
+
+    def save(self, obj: object | None = None) -> None:
+        self.db.commit()
+        if obj is not None:
+            self.db.refresh(obj)

@@ -1,0 +1,130 @@
+import { useState } from 'react'
+import type { ReactElement } from 'react'
+import {
+  AppBar, Avatar, Box, Button, Container, Divider, IconButton, ListItemIcon, Menu, MenuItem, Stack, Toolbar, Typography,
+} from '@mui/material'
+import AssessmentOutlinedIcon from '@mui/icons-material/AssessmentOutlined'
+import CloudUploadOutlinedIcon from '@mui/icons-material/CloudUploadOutlined'
+import DashboardOutlinedIcon from '@mui/icons-material/DashboardOutlined'
+import ReceiptLongOutlinedIcon from '@mui/icons-material/ReceiptLongOutlined'
+import ScheduleOutlinedIcon from '@mui/icons-material/ScheduleOutlined'
+import PeopleOutlineIcon from '@mui/icons-material/PeopleOutlined'
+import FactCheckOutlinedIcon from '@mui/icons-material/FactCheckOutlined'
+import InsightsOutlinedIcon from '@mui/icons-material/InsightsOutlined'
+import LogoutIcon from '@mui/icons-material/Logout'
+import { Link as RouterLink, Navigate, Outlet, useLocation } from 'react-router-dom'
+import { useAuth } from '../auth/AuthContext'
+import type { Role } from '../api/types'
+import { Brand } from './Brand'
+
+interface NavItem {
+  to: string
+  label: string
+  icon: ReactElement
+  /** Other paths that belong to this section (for the active highlight). */
+  match?: string[]
+}
+
+const NAV: Record<Role, NavItem[]> = {
+  user: [
+    { to: '/', label: 'Overview', icon: <DashboardOutlinedIcon fontSize="small" /> },
+    { to: '/report', label: 'Weekly report', icon: <AssessmentOutlinedIcon fontSize="small" /> },
+    { to: '/upload', label: 'Upload', icon: <CloudUploadOutlinedIcon fontSize="small" /> },
+    { to: '/receipts', label: 'Receipts', icon: <ReceiptLongOutlinedIcon fontSize="small" />, match: ['/receipts/'] },
+    { to: '/timesheets', label: 'Timesheets', icon: <ScheduleOutlinedIcon fontSize="small" /> },
+  ],
+  admin: [
+    { to: '/admin', label: 'Users', icon: <PeopleOutlineIcon fontSize="small" />, match: ['/admin/users/'] },
+    { to: '/admin/approvals', label: 'Approvals', icon: <FactCheckOutlinedIcon fontSize="small" />, match: ['/admin/timesheets/'] },
+    { to: '/admin/activity', label: 'Activity', icon: <InsightsOutlinedIcon fontSize="small" /> },
+  ],
+}
+
+const isActive = (item: NavItem, path: string) =>
+  path === item.to || (item.match ?? []).some((prefix) => path.startsWith(prefix))
+
+const initials = (name: string) =>
+  name.split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((p) => p[0]!.toUpperCase()).join('')
+
+/** Shell for signed-in pages. Redirects to login, or to the password change screen when required. */
+export function Layout({ role }: { role: Role }) {
+  const { user, loading, logout } = useAuth()
+  const location = useLocation()
+  const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null)
+
+  if (loading) return null
+  if (!user) return <Navigate to="/login" replace state={{ from: location.pathname }} />
+  if (user.must_change_password) return <Navigate to="/change-password" replace />
+  if (user.role !== role) return <Navigate to={user.role === 'admin' ? '/admin' : '/'} replace />
+
+  const displayName = user.full_name || user.email
+
+  return (
+    <Box sx={{ minHeight: '100vh', bgcolor: 'background.default' }}>
+      <AppBar position="sticky" elevation={0} color="inherit"
+        sx={{ bgcolor: 'rgba(255,255,255,0.92)', backdropFilter: 'blur(8px)', borderBottom: 1, borderColor: 'divider' }}>
+        <Container maxWidth="lg" disableGutters>
+          <Toolbar sx={{ gap: 2, minHeight: { xs: 60, sm: 64 } }}>
+            <Box component={RouterLink} to={role === 'admin' ? '/admin' : '/'} sx={{ textDecoration: 'none', display: 'flex' }}>
+              <Brand size={30} />
+            </Box>
+            {role === 'admin' && (
+              <Typography variant="caption" sx={{ px: 1, py: 0.25, borderRadius: 1, bgcolor: 'primary.main', color: '#fff', fontWeight: 700 }}>
+                ADMIN
+              </Typography>
+            )}
+            <Box sx={{ flexGrow: 1 }} />
+            <Stack direction="row" spacing={0.5} sx={{ display: { xs: 'none', md: 'flex' } }}>
+              {NAV[role].map((n) => <NavButton key={n.to} item={n} active={isActive(n, location.pathname)} />)}
+            </Stack>
+            <IconButton onClick={(e) => setMenuAnchor(e.currentTarget)} aria-label="Account menu" sx={{ ml: 1 }}>
+              <Avatar sx={{ width: 34, height: 34, fontSize: '0.85rem', fontWeight: 700, bgcolor: 'primary.dark' }}>
+                {initials(displayName)}
+              </Avatar>
+            </IconButton>
+          </Toolbar>
+          {/* Compact nav row on phones and small tablets */}
+          <Stack direction="row" spacing={0.5} sx={{ display: { xs: 'flex', md: 'none' }, px: 1.5, pb: 1, overflowX: 'auto' }}>
+            {NAV[role].map((n) => <NavButton key={n.to} item={n} active={isActive(n, location.pathname)} />)}
+          </Stack>
+        </Container>
+      </AppBar>
+
+      <Menu anchorEl={menuAnchor} open={menuAnchor !== null} onClose={() => setMenuAnchor(null)}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }}>
+        <Box sx={{ px: 2, py: 1, minWidth: 220 }}>
+          <Typography sx={{ fontWeight: 650 }}>{displayName}</Typography>
+          <Typography variant="body2" color="text.secondary">{user.email}</Typography>
+        </Box>
+        <Divider />
+        <MenuItem onClick={() => { setMenuAnchor(null); logout() }}>
+          <ListItemIcon><LogoutIcon fontSize="small" /></ListItemIcon>
+          Sign out
+        </MenuItem>
+      </Menu>
+
+      <Container maxWidth="lg" sx={{ py: { xs: 2.5, sm: 4 } }}>
+        <Outlet />
+      </Container>
+    </Box>
+  )
+}
+
+function NavButton({ item, active }: { item: NavItem; active: boolean }) {
+  return (
+    <Button
+      component={RouterLink}
+      to={item.to}
+      startIcon={item.icon}
+      sx={{
+        flexShrink: 0,
+        px: 1.5,
+        color: active ? 'primary.main' : 'text.secondary',
+        bgcolor: active ? 'rgba(47, 91, 211, 0.08)' : 'transparent',
+        '&:hover': { bgcolor: active ? 'rgba(47, 91, 211, 0.12)' : 'rgba(22, 33, 58, 0.04)' },
+      }}
+    >
+      {item.label}
+    </Button>
+  )
+}

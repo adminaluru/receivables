@@ -1,0 +1,387 @@
+"""Typed models for every boundary: LLM output, agent state payloads, and the HTTP API.
+
+Money crosses the API as integer cents. The LLM-facing schemas use dollars because
+models read and write receipts in dollars; conversion happens once, in the pipeline.
+"""
+from datetime import date, datetime
+from enum import Enum
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
+
+
+class Category(str, Enum):
+    GROCERIES = "Groceries"
+    DINING = "Dining & Food"
+    GAS = "Gas & Fuel"
+    TRANSPORTATION = "Transportation"
+    HOUSEHOLD = "Household"
+    PERSONAL_CARE = "Personal Care"
+    HEALTH = "Health & Pharmacy"
+    SHOPPING = "Shopping"
+    ENTERTAINMENT = "Entertainment"
+    UTILITIES = "Utilities & Bills"
+    OTHER = "Other"
+
+
+# ---------------------------------------------------------------- LLM output schemas
+class ExtractedItem(BaseModel):
+    description: str = Field(description="Item name exactly as printed, expanded if abbreviated")
+    amount: float = Field(description="Line price in dollars for this item (quantity already applied)")
+    # Plain string (not the enum) so one odd label never fails the whole extraction; mapped leniently.
+    category: str | None = Field(default=None, description="Spending category of this item")
+
+
+class ExtractedReceipt(BaseModel):
+    """What the vision model must return. Unknown values must be null, never guessed."""
+    merchant: str | None = Field(default=None, description="Store or business name")
+    date: str | None = Field(default=None, description="Purchase date as YYYY-MM-DD, null if unreadable")
+    subtotal: float | None = Field(default=None, description="Subtotal before tax in dollars")
+    tax: float | None = Field(default=None, description="Total tax in dollars")
+    tip: float | None = Field(default=None, description="Tip/gratuity in dollars")
+    total: float | None = Field(default=None, description="Final amount paid in dollars")
+    items: list[ExtractedItem] = Field(default_factory=list, description="Purchased line items")
+
+
+class ItemCategory(BaseModel):
+    index: int = Field(description="0-based index of the item in the input list")
+    category: Category
+
+
+class CategorizedItems(BaseModel):
+    items: list[ItemCategory]
+
+
+# ---------------------------------------------------------------- review draft / payload
+class DraftLineItem(BaseModel):
+    description: str = Field(min_length=1, max_length=500)
+    amount_cents: int = Field(ge=0)
+    category: Category = Category.OTHER
+
+
+class ReceiptDraft(BaseModel):
+    """AI result shown to the user for review. Also the shape the user sends back."""
+    merchant: str = Field(default="", max_length=255)
+    receipt_date: date | None = None
+    subtotal_cents: int = Field(default=0, ge=0)
+    tax_cents: int = Field(default=0, ge=0)
+    tip_cents: int = Field(default=0, ge=0)
+    total_cents: int = Field(default=0, ge=0)
+    line_items: list[DraftLineItem] = Field(default_factory=list)
+
+
+class ReceiptConfirm(ReceiptDraft):
+    """User-approved data. Stricter than a draft: a date, a total and at least one item."""
+    receipt_date: date
+    total_cents: int = Field(gt=0)
+    line_items: list[DraftLineItem] = Field(min_length=1)
+
+
+# ---------------------------------------------------------------- auth / users
+class LoginRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=255)  # lookup only; format was validated at creation
+    password: str
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    role: str
+    must_change_password: bool
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+class UserCreate(BaseModel):
+    email: EmailStr
+    full_name: str = Field(default="", max_length=255)
+    temporary_password: str = Field(min_length=8, max_length=128)
+
+
+class UserOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    email: str
+    full_name: str
+    role: str
+    is_active: bool
+    must_change_password: bool
+    created_at: datetime
+
+
+# ---------------------------------------------------------------- receipts
+class LineItemOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    description: str
+    amount_cents: int
+    category: str
+    allocated_cents: int
+
+
+class ReceiptOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    status: str
+    original_filename: str
+    merchant: str
+    receipt_date: date | None
+    week_start: date | None
+    subtotal_cents: int
+    tax_cents: int
+    tip_cents: int
+    total_cents: int
+    currency: str
+    error: str
+    warnings: list[str] = Field(default_factory=list)
+    draft: ReceiptDraft | None = None
+    line_items: list[LineItemOut] = Field(default_factory=list)
+    submitted_at: datetime | None = None  # set = sent to the admin and locked
+    created_at: datetime
+
+
+class SubmitWeekRequest(BaseModel):
+    week_start: date
+
+
+class SubmitWeekResult(BaseModel):
+    week_start: date
+    submitted_count: int  # receipts newly submitted by this call (0 if nothing was left to submit)
+
+
+# ---------------------------------------------------------------- reports
+class CategoryTotal(BaseModel):
+    category: str
+    amount_cents: int
+
+
+class DayTotal(BaseModel):
+    day: date
+    amount_cents: int
+
+
+class WeekTotal(BaseModel):
+    week_start: date
+    total_cents: int
+
+
+class WeeklyReport(BaseModel):
+    week_start: date
+    week_end: date
+    total_cents: int
+    receipt_count: int
+    previous_week_total_cents: int
+    pending_review_count: int          # uploaded but not yet confirmed (not included in totals)
+    unsubmitted_count: int             # confirmed receipts in this week not yet sent to the admin
+    by_category: list[CategoryTotal]
+    by_day: list[DayTotal]             # always 7 entries, Sunday..Saturday
+    trend: list[WeekTotal]             # last 8 weeks ending with this one, oldest first, zero-filled
+
+
+class WeekSummary(BaseModel):
+    week_start: date
+    week_end: date
+    total_cents: int
+    receipt_count: int
+
+
+# ---------------------------------------------------------------- timesheets (time = integer minutes)
+class TimeEntryIn(BaseModel):
+    work_date: date
+    minutes: int = Field(ge=0, le=24 * 60)
+    note: str = Field(default="", max_length=500)
+
+
+class TimesheetWeekIn(BaseModel):
+    """A whole Sunday→Saturday week, saved at once. Days left out, or sent with 0 minutes and
+    no note, are cleared — so saving the same body twice gives the same result."""
+    week_start: date
+    days: list[TimeEntryIn] = Field(default_factory=list, max_length=7)
+
+
+class TimesheetDay(BaseModel):
+    work_date: date
+    minutes: int
+    regular_minutes: int
+    overtime_minutes: int
+    note: str
+    submission_id: int | None          # set = part of a submission waiting for / given approval
+    locked: bool                       # true for submitted days; they can't be edited
+
+
+class PayRates(BaseModel):
+    """Pay rates in cents per hour. null = not set (pay is then not calculated)."""
+    hourly_rate_cents: int | None = Field(default=None, ge=0, le=1_000_000)
+    overtime_rate_cents: int | None = Field(default=None, ge=0, le=1_000_000)
+
+
+class RateRequestIn(BaseModel):
+    """A user's request for new pay rates. Both are required; the admin must approve them."""
+    hourly_rate_cents: int = Field(ge=1, le=1_000_000)
+    overtime_rate_cents: int = Field(ge=1, le=1_000_000)
+
+
+class RateStatus(BaseModel):
+    """The user's approved rates (used for pay) and any request waiting for the admin."""
+    approved: PayRates
+    requested: PayRates | None
+    requested_at: datetime | None
+    admin_comment: str  # why the last request was rejected ("" if none)
+
+
+class RateRequestReview(BaseModel):
+    """A pending rate request, as the admin sees it."""
+    user_id: int
+    user_email: str
+    user_name: str
+    approved: PayRates
+    requested: PayRates
+    requested_at: datetime | None
+
+
+class RejectRateRequest(BaseModel):
+    comment: str = Field(min_length=1, max_length=1000)
+
+
+class TimesheetAttachmentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    original_filename: str
+    created_at: datetime
+
+
+class TimesheetSubmissionOut(BaseModel):
+    """One batch of days sent for approval, with hours, rates and pay as they were submitted."""
+    id: int
+    user_id: int
+    week_start: date
+    week_end: date
+    first_day: date | None
+    last_day: date | None
+    days_worked: int
+    status: str
+    total_minutes: int
+    regular_minutes: int
+    overtime_minutes: int
+    hourly_rate_cents: int | None
+    overtime_rate_cents: int | None
+    regular_pay_cents: int | None
+    overtime_pay_cents: int | None
+    total_pay_cents: int | None
+    submitted_at: datetime | None
+    decided_at: datetime | None
+    admin_comment: str
+    attachments: list[TimesheetAttachmentOut]
+
+
+class TimesheetReview(TimesheetSubmissionOut):
+    """What the admin sees: a submission plus who sent it."""
+    user_email: str
+    user_name: str
+
+
+class WeekPay(BaseModel):
+    """Pay for the week: frozen pay of submitted days + current rates × days not yet submitted.
+    Each figure is null when a rate it depends on is not set."""
+    regular_pay_cents: int | None
+    overtime_pay_cents: int | None
+    total_pay_cents: int | None
+
+
+class TimesheetWeek(WeekPay):
+    week_start: date
+    week_end: date
+    days: list[TimesheetDay]           # always 7 entries, Sunday..Saturday
+    total_minutes: int
+    regular_minutes: int
+    overtime_minutes: int
+    daily_regular_minutes: int | None  # None = no daily rule (weekly 40h only); the limits in force, so the UI can explain the split
+    weekly_regular_minutes: int
+    pending_minutes: int               # logged on days not submitted yet
+    pending_attachments: list[TimesheetAttachmentOut]  # screenshots for the next submission
+    submissions: list[TimesheetSubmissionOut]          # this week's submissions, oldest first
+    rates: PayRates                    # the user's current rates
+
+
+class TimesheetHistoryRow(WeekPay):
+    """One row of the user's timesheet history: a submission, or the days of a week not
+    submitted yet (submission_id null, status "draft")."""
+    submission_id: int | None
+    week_start: date
+    week_end: date
+    first_day: date | None
+    last_day: date | None
+    days_worked: int
+    total_minutes: int
+    regular_minutes: int
+    overtime_minutes: int
+    status: str  # draft (not submitted) | submitted | approved
+
+
+# ---------------------------------------------------------------- monthly overview (landing page)
+class OverviewWeek(BaseModel):
+    """One Sunday→Saturday week of the month. Only days inside the month are counted."""
+    week_start: date
+    week_end: date
+    regular_minutes: int
+    overtime_minutes: int
+    expense_cents: int
+
+
+class HoursByApproval(BaseModel):
+    approved_minutes: int
+    submitted_minutes: int       # waiting for the admin
+    not_submitted_minutes: int
+
+
+class MonthlyOverview(BaseModel):
+    month_start: date
+    month_end: date
+    total_minutes: int
+    regular_minutes: int
+    overtime_minutes: int
+    regular_pay_cents: int | None   # None when a needed pay rate is not set
+    overtime_pay_cents: int | None
+    total_pay_cents: int | None
+    hours_by_approval: HoursByApproval
+    expense_cents: int              # confirmed receipts dated in the month
+    receipt_count: int
+    pending_review_count: int       # uploaded but not confirmed yet (not in the totals)
+    by_category: list[CategoryTotal]
+    weeks: list[OverviewWeek]       # every week touching the month, zero-filled, oldest first
+
+
+class ReturnTimesheetRequest(BaseModel):
+    comment: str = Field(min_length=1, max_length=1000)
+
+
+class UploadAccepted(BaseModel):
+    receipt_id: int
+    status: str
+    duplicate: bool = False
+
+
+# ---------------------------------------------------------------- activity log
+class ActivityEventOut(BaseModel):
+    id: int
+    user_id: int | None
+    user_email: str | None
+    event: str
+    detail: dict
+    created_at: datetime
+
+
+class ActivityDay(BaseModel):
+    day: date
+    active_users: int
+    events: int
+
+
+class ActivitySummary(BaseModel):
+    days: int
+    active_users: int                 # distinct users with any activity in the period
+    events_by_type: dict[str, int]
+    by_day: list[ActivityDay]         # oldest first, zero-filled
+    recent: list[ActivityEventOut]    # newest first

@@ -1,0 +1,203 @@
+// Single HTTP client: attaches the bearer token, applies a timeout, and turns
+// FastAPI error bodies into readable messages. All API calls go through here.
+import type {
+  ActivitySummary,
+  MonthlyOverview,
+  PayRates,
+  RateRequestReview,
+  RateStatus,
+  ReceiptDraft,
+  ReceiptOut,
+  SubmitWeekResult,
+  TimesheetHistoryRow,
+  TimesheetReview,
+  TimesheetStatus,
+  TimesheetWeek,
+  TimesheetWeekIn,
+  TokenResponse,
+  UploadAccepted,
+  UserOut,
+  WeeklyReport,
+} from './types'
+
+const TOKEN_KEY = 'receipt_app_token'
+const DEFAULT_TIMEOUT_MS = 30_000
+
+export class ApiError extends Error {
+  readonly status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+// sessionStorage: the login ends when the browser tab closes.
+export const tokenStore = {
+  get: (): string | null => {
+    try {
+      return sessionStorage.getItem(TOKEN_KEY)
+    } catch {
+      return null
+    }
+  },
+  set: (token: string) => {
+    try {
+      sessionStorage.setItem(TOKEN_KEY, token)
+    } catch {
+      /* storage blocked: token lives only in memory for this page */
+    }
+  },
+  clear: () => {
+    try {
+      sessionStorage.removeItem(TOKEN_KEY)
+    } catch {
+      /* nothing to clear */
+    }
+  },
+}
+
+let onUnauthorized: () => void = () => {}
+export function setUnauthorizedHandler(fn: () => void) {
+  onUnauthorized = fn
+}
+
+function errorMessage(body: unknown, fallback: string): string {
+  if (body && typeof body === 'object' && 'detail' in body) {
+    const detail = (body as { detail: unknown }).detail
+    if (typeof detail === 'string') return detail
+    if (Array.isArray(detail)) {
+      return detail
+        .map((d) => (d && typeof d === 'object' && 'msg' in d ? String((d as { msg: unknown }).msg) : String(d)))
+        .join('; ')
+    }
+  }
+  return fallback
+}
+
+async function request<T>(path: string, init: RequestInit = {}, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<T> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  const headers = new Headers(init.headers)
+  const token = tokenStore.get()
+  if (token) headers.set('Authorization', `Bearer ${token}`)
+  if (init.body && !(init.body instanceof FormData)) headers.set('Content-Type', 'application/json')
+
+  let res: Response
+  try {
+    res = await fetch(path, { ...init, headers, signal: controller.signal })
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new ApiError(0, 'The server took too long to respond.')
+    }
+    throw new ApiError(0, 'Cannot reach the server. Is the backend running?')
+  } finally {
+    clearTimeout(timer)
+  }
+
+  if (res.status === 401 && token) onUnauthorized()
+  if (!res.ok) {
+    const body = await res.json().catch(() => null)
+    throw new ApiError(res.status, errorMessage(body, `Request failed (${res.status})`))
+  }
+  if (res.status === 204) return undefined as T
+  const type = res.headers.get('content-type') ?? ''
+  return (type.includes('application/json') ? res.json() : res.blob()) as Promise<T>
+}
+
+const json = (body: unknown) => JSON.stringify(body)
+const weekParam = (day?: string) => (day ? `?day=${encodeURIComponent(day)}` : '')
+
+export const api = {
+  // auth
+  login: (email: string, password: string) =>
+    request<TokenResponse>('/api/auth/login', { method: 'POST', body: json({ email, password }) }),
+  me: () => request<UserOut>('/api/auth/me'),
+  /** Changing the password signs out every other device; the server returns a new token that
+   *  keeps this one signed in, so it replaces the old (now invalid) token here. */
+  changePassword: async (current_password: string, new_password: string) => {
+    const tok = await request<TokenResponse>('/api/auth/change-password',
+      { method: 'POST', body: json({ current_password, new_password }) })
+    tokenStore.set(tok.access_token)
+  },
+
+  // receipts (role=user)
+  uploadReceipt: (file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return request<UploadAccepted>('/api/receipts', { method: 'POST', body: form }, 120_000)
+  },
+  listReceipts: () => request<ReceiptOut[]>('/api/receipts'),
+  getReceipt: (id: number) => request<ReceiptOut>(`/api/receipts/${id}`),
+  receiptImage: (id: number) => request<Blob>(`/api/receipts/${id}/image`),
+  confirmReceipt: (id: number, data: ReceiptDraft) =>
+    request<ReceiptOut>(`/api/receipts/${id}/confirm`, { method: 'POST', body: json(data) }),
+  retryReceipt: (id: number) => request<UploadAccepted>(`/api/receipts/${id}/retry`, { method: 'POST' }),
+  deleteReceipt: (id: number) => request<void>(`/api/receipts/${id}`, { method: 'DELETE' }),
+  submitReceiptWeek: (week_start: string) =>
+    request<SubmitWeekResult>('/api/receipts/submit', { method: 'POST', body: json({ week_start }) }),
+
+  // own reports
+  myWeeklyReport: (day?: string) => request<WeeklyReport>(`/api/reports/weekly${weekParam(day)}`),
+  myMonthlyOverview: (day?: string) => request<MonthlyOverview>(`/api/overview/monthly${weekParam(day)}`),
+
+  // own timesheets
+  myTimesheet: (day?: string) => request<TimesheetWeek>(`/api/timesheets/weekly${weekParam(day)}`),
+  saveTimesheet: (week: TimesheetWeekIn) =>
+    request<TimesheetWeek>('/api/timesheets/weekly', { method: 'PUT', body: json(week) }),
+  myTimesheetHistory: () => request<TimesheetHistoryRow[]>('/api/timesheets/history'),
+  myRates: () => request<RateStatus>('/api/timesheets/rates'),
+  /** Ask for new rates; they are used for pay only after the admin approves them. */
+  requestRates: (rates: PayRates) => request<RateStatus>('/api/timesheets/rates', { method: 'PUT', body: json(rates) }),
+  cancelRateRequest: () => request<RateStatus>('/api/timesheets/rates/request', { method: 'DELETE' }),
+  addTimesheetScreenshot: (weekStart: string, file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return request<TimesheetWeek>(`/api/timesheets/${weekStart}/attachments`, { method: 'POST', body: form }, 120_000)
+  },
+  removeTimesheetScreenshot: (weekStart: string, id: number) =>
+    request<TimesheetWeek>(`/api/timesheets/${weekStart}/attachments/${id}`, { method: 'DELETE' }),
+  timesheetScreenshot: (weekStart: string, id: number) =>
+    request<Blob>(`/api/timesheets/${weekStart}/attachments/${id}`),
+  submitTimesheet: (weekStart: string) =>
+    request<TimesheetWeek>(`/api/timesheets/${weekStart}/submit`, { method: 'POST' }),
+
+  // admin
+  listUsers: () => request<UserOut[]>('/api/admin/users'),
+  createUser: (email: string, full_name: string, temporary_password: string) =>
+    request<UserOut>('/api/admin/users', { method: 'POST', body: json({ email, full_name, temporary_password }) }),
+  setUserActive: (id: number, is_active: boolean) =>
+    request<UserOut>(`/api/admin/users/${id}/active`, { method: 'PATCH', body: json({ is_active }) }),
+  resetUserPassword: (id: number, temporary_password: string) =>
+    request<UserOut>(`/api/admin/users/${id}/reset-password`, { method: 'POST', body: json({ temporary_password }) }),
+  userWeeklyReport: (id: number, day?: string) =>
+    request<WeeklyReport>(`/api/admin/users/${id}/reports/weekly${weekParam(day)}`),
+  userMonthlyOverview: (id: number, day?: string) =>
+    request<MonthlyOverview>(`/api/admin/users/${id}/overview/monthly${weekParam(day)}`),
+  // admin: submitted receipts (read-only)
+  userSubmittedReceipts: (id: number, weekStart: string) =>
+    request<ReceiptOut[]>(`/api/admin/users/${id}/receipts?week_start=${encodeURIComponent(weekStart)}`),
+  userSubmittedReceipt: (id: number, receiptId: number) =>
+    request<ReceiptOut>(`/api/admin/users/${id}/receipts/${receiptId}`),
+  userReceiptImage: (id: number, receiptId: number) =>
+    request<Blob>(`/api/admin/users/${id}/receipts/${receiptId}/image`),
+  // admin: pay-rate requests
+  rateRequests: () => request<RateRequestReview[]>('/api/admin/rate-requests'),
+  /** Send the rates the admin was shown; the server refuses (409) if the user changed them since. */
+  approveRates: (userId: number, seen: PayRates) =>
+    request<RateStatus>(`/api/admin/users/${userId}/rates/approve`, { method: 'POST', body: json(seen) }),
+  rejectRates: (userId: number, comment: string) =>
+    request<RateStatus>(`/api/admin/users/${userId}/rates/reject`, { method: 'POST', body: json({ comment }) }),
+  // admin: activity log
+  activity: (days = 14) => request<ActivitySummary>(`/api/admin/activity?days=${days}`),
+  // admin: timesheet approvals (one row per submission)
+  timesheetQueue: (status: TimesheetStatus = 'submitted') =>
+    request<TimesheetReview[]>(`/api/admin/timesheets?status_filter=${status}`),
+  userTimesheetSubmissions: (id: number) => request<TimesheetReview[]>(`/api/admin/users/${id}/timesheets`),
+  timesheetReview: (submissionId: number) => request<TimesheetReview>(`/api/admin/timesheets/${submissionId}`),
+  timesheetReviewScreenshot: (submissionId: number, attachmentId: number) =>
+    request<Blob>(`/api/admin/timesheets/${submissionId}/attachments/${attachmentId}`),
+  approveTimesheet: (submissionId: number) =>
+    request<TimesheetReview>(`/api/admin/timesheets/${submissionId}/approve`, { method: 'POST' }),
+  returnTimesheet: (submissionId: number, comment: string) =>
+    request<TimesheetReview>(`/api/admin/timesheets/${submissionId}/return`, { method: 'POST', body: json({ comment }) }),
+}

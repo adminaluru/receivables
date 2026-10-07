@@ -1,0 +1,284 @@
+// Mirrors backend/app/schemas.py. Money is always integer cents; time is integer minutes.
+
+export const CATEGORIES = [
+  'Groceries',
+  'Dining & Food',
+  'Gas & Fuel',
+  'Transportation',
+  'Household',
+  'Personal Care',
+  'Health & Pharmacy',
+  'Shopping',
+  'Entertainment',
+  'Utilities & Bills',
+  'Other',
+] as const
+export type Category = (typeof CATEGORIES)[number]
+
+export type Role = 'user' | 'admin'
+export type ReceiptStatus = 'processing' | 'needs_review' | 'confirmed' | 'failed'
+
+export interface TokenResponse {
+  access_token: string
+  token_type: string
+  role: Role
+  must_change_password: boolean
+}
+
+export interface UserOut {
+  id: number
+  email: string
+  full_name: string
+  role: Role
+  is_active: boolean
+  must_change_password: boolean
+  created_at: string
+}
+
+export interface DraftLineItem {
+  description: string
+  amount_cents: number
+  category: Category
+}
+
+export interface ReceiptDraft {
+  merchant: string
+  receipt_date: string | null
+  subtotal_cents: number
+  tax_cents: number
+  tip_cents: number
+  total_cents: number
+  line_items: DraftLineItem[]
+}
+
+export interface LineItemOut {
+  id: number
+  description: string
+  amount_cents: number
+  category: string
+  allocated_cents: number
+}
+
+export interface ReceiptOut {
+  id: number
+  status: ReceiptStatus
+  original_filename: string
+  merchant: string
+  receipt_date: string | null
+  week_start: string | null
+  subtotal_cents: number
+  tax_cents: number
+  tip_cents: number
+  total_cents: number
+  currency: string
+  error: string
+  warnings: string[]
+  draft: ReceiptDraft | null
+  line_items: LineItemOut[]
+  /** Set once the user has submitted the receipt's week to the admin; the receipt is then locked. */
+  submitted_at: string | null
+  created_at: string
+}
+
+export interface SubmitWeekResult {
+  week_start: string
+  submitted_count: number
+}
+
+export interface UploadAccepted {
+  receipt_id: number
+  status: ReceiptStatus
+  duplicate: boolean
+}
+
+export interface CategoryTotal {
+  category: string
+  amount_cents: number
+}
+
+export interface WeeklyReport {
+  week_start: string
+  week_end: string
+  total_cents: number
+  receipt_count: number
+  previous_week_total_cents: number
+  pending_review_count: number
+  unsubmitted_count: number
+  by_category: CategoryTotal[]
+  by_day: { day: string; amount_cents: number }[]
+  trend: { week_start: string; total_cents: number }[]
+}
+
+// Monthly overview (landing page)
+export interface OverviewWeek {
+  week_start: string
+  week_end: string
+  regular_minutes: number
+  overtime_minutes: number
+  expense_cents: number
+}
+
+export interface MonthlyOverview {
+  month_start: string
+  month_end: string
+  total_minutes: number
+  regular_minutes: number
+  overtime_minutes: number
+  regular_pay_cents: number | null
+  overtime_pay_cents: number | null
+  total_pay_cents: number | null
+  hours_by_approval: { approved_minutes: number; submitted_minutes: number; not_submitted_minutes: number }
+  expense_cents: number
+  receipt_count: number
+  pending_review_count: number
+  by_category: CategoryTotal[]
+  /** Every week touching the month, zero-filled, oldest first. */
+  weeks: OverviewWeek[]
+}
+
+// Timesheets. Time is always integer minutes.
+export interface TimeEntryIn {
+  work_date: string
+  minutes: number
+  note: string
+}
+
+export interface TimesheetWeekIn {
+  week_start: string
+  days: TimeEntryIn[]
+}
+
+export interface TimesheetDay {
+  work_date: string
+  minutes: number
+  regular_minutes: number
+  overtime_minutes: number
+  note: string
+  submission_id: number | null
+  /** Part of a submission waiting for or given approval; can't be edited. */
+  locked: boolean
+}
+
+/** Status of a submission ('draft' = days not submitted yet). */
+export type TimesheetStatus = 'draft' | 'submitted' | 'approved' | 'returned'
+
+export interface TimesheetAttachment {
+  id: number
+  original_filename: string
+  created_at: string
+}
+
+/** Pay rates in cents per hour; null = not set. */
+export interface PayRates {
+  hourly_rate_cents: number | null
+  overtime_rate_cents: number | null
+}
+
+/** The user's admin-approved rates (used for pay) and any request still waiting for the admin. */
+export interface RateStatus {
+  approved: PayRates
+  requested: PayRates | null
+  requested_at: string | null
+  /** Why the admin rejected the last request ('' if none). */
+  admin_comment: string
+}
+
+/** A pending rate request, as the admin sees it. */
+export interface RateRequestReview {
+  user_id: number
+  user_email: string
+  user_name: string
+  approved: PayRates
+  requested: PayRates
+  requested_at: string | null
+}
+
+export interface ActivityEvent {
+  id: number
+  user_id: number | null
+  user_email: string | null
+  event: string
+  detail: Record<string, unknown>
+  created_at: string
+}
+
+export interface ActivitySummary {
+  days: number
+  active_users: number
+  events_by_type: Record<string, number>
+  /** Oldest first, one entry per day (zero-filled). */
+  by_day: { day: string; active_users: number; events: number }[]
+  /** Newest first. */
+  recent: ActivityEvent[]
+}
+
+/** Weekly pay; each figure is null when a rate it depends on is not set. */
+export interface WeekPay {
+  regular_pay_cents: number | null
+  overtime_pay_cents: number | null
+  total_pay_cents: number | null
+}
+
+/** One batch of days sent for approval, with hours, rates and pay as submitted. */
+export interface TimesheetSubmission {
+  id: number
+  user_id: number
+  week_start: string
+  week_end: string
+  first_day: string | null
+  last_day: string | null
+  days_worked: number
+  status: TimesheetStatus
+  total_minutes: number
+  regular_minutes: number
+  overtime_minutes: number
+  hourly_rate_cents: number | null
+  overtime_rate_cents: number | null
+  regular_pay_cents: number | null
+  overtime_pay_cents: number | null
+  total_pay_cents: number | null
+  submitted_at: string | null
+  decided_at: string | null
+  admin_comment: string
+  attachments: TimesheetAttachment[]
+}
+
+/** The admin's view: a submission plus who sent it. */
+export interface TimesheetReview extends TimesheetSubmission {
+  user_email: string
+  user_name: string
+}
+
+export interface TimesheetWeek extends WeekPay {
+  week_start: string
+  week_end: string
+  days: TimesheetDay[]
+  total_minutes: number
+  regular_minutes: number
+  overtime_minutes: number
+  /** null = no daily limit (overtime is weekly only: hours beyond 40 in the week). */
+  daily_regular_minutes: number | null
+  weekly_regular_minutes: number
+  /** Logged on days not submitted yet. */
+  pending_minutes: number
+  /** Screenshots for the next submission. */
+  pending_attachments: TimesheetAttachment[]
+  /** This week's submissions, oldest first. */
+  submissions: TimesheetSubmission[]
+  rates: PayRates
+}
+
+/** A row of the user's history: one submission, or a week's days not submitted yet
+ *  (submission_id null, status 'draft'). */
+export interface TimesheetHistoryRow extends WeekPay {
+  submission_id: number | null
+  week_start: string
+  week_end: string
+  first_day: string | null
+  last_day: string | null
+  days_worked: number
+  total_minutes: number
+  regular_minutes: number
+  overtime_minutes: number
+  status: TimesheetStatus
+}

@@ -1,0 +1,106 @@
+"""Central settings. Every value comes from environment / backend/.env — nothing is hardcoded.
+
+The .env path is pinned to this file's location, so it resolves correctly no matter
+which directory uvicorn, pytest or a script is launched from.
+"""
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import URL, make_url
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+ENV_FILE = BACKEND_DIR / ".env"
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=ENV_FILE, env_file_encoding="utf-8", extra="ignore")
+
+    # --- Database (PostgreSQL via the pure-Python pg8000 driver) ---
+    # Preferred: separate parts. The URL is built in code, so passwords may contain
+    # any characters (@ : / # %) with no encoding.
+    postgres_host: str = "localhost"
+    postgres_port: int = 5432
+    postgres_db: str = ""
+    postgres_user: str = ""
+    postgres_password: str = ""
+    # Alternative: one full URL. If set, it takes precedence over the POSTGRES_* parts.
+    # Special characters in the password must then be URL-encoded (@ -> %40).
+    database_url: str = ""
+    # LangGraph pause/resume state only (not app data).
+    checkpoint_db_path: Path = BACKEND_DIR / "data" / "checkpoints.db"
+    upload_dir: Path = BACKEND_DIR / "data" / "uploads"
+    max_upload_mb: int = 10
+    # Photos are shrunk to this longest side (pixels) before the AI reads them; the original is kept.
+    # Sign-in limits: too many wrong passwords block that account / that IP for the window.
+    login_max_failures_per_account: int = Field(default=5, ge=1, le=100)
+    login_max_failures_per_ip: int = Field(default=20, ge=1, le=1000)
+    login_window_minutes: int = Field(default=15, ge=1, le=1440)
+    # Behind Cloudflare Tunnel every request comes from the tunnel, so the real visitor IP is in the
+    # CF-Connecting-IP header. Only enable when the app is reachable ONLY through the tunnel —
+    # otherwise anyone can fake the header.
+    trust_cf_connecting_ip: bool = False
+    model_image_max_px: int = Field(default=1600, ge=512, le=4096)
+    # "thread": one background worker reads receipts one at a time, in upload order (normal use).
+    # "inline": read during the request (tests only — keeps them deterministic).
+    receipt_queue_mode: str = Field(default="thread", pattern="^(thread|inline)$")
+
+    # --- Auth ---
+    jwt_secret: str = "change-me-in-env"
+    jwt_algorithm: str = "HS256"
+    jwt_expire_minutes: int = 60 * 8
+    admin_email: str = ""
+    admin_password: str = ""
+
+    # --- CORS (explicit allowlist, comma-separated) ---
+    cors_origins: str = "http://localhost:5173"
+
+    # --- Timesheets ---
+    # Overtime = hours beyond the weekly limit (US federal FLSA rule: 40h per Sunday-Saturday week).
+    # Optional daily rule (e.g. California): set TIMESHEET_DAILY_REGULAR_HOURS=8. Blank/unset = off.
+    timesheet_daily_regular_hours: int | None = Field(default=None, ge=1, le=24)
+    timesheet_weekly_regular_hours: int = Field(default=40, ge=1, le=168)
+
+    @field_validator("timesheet_daily_regular_hours", mode="before")
+    @classmethod
+    def _blank_is_off(cls, v: object) -> object:
+        return None if isinstance(v, str) and not v.strip() else v
+
+    # --- LLM (provider-agnostic) ---
+    # ollama | google_genai | anthropic | bedrock_converse | openai | mock
+    llm_provider: str = "ollama"
+    llm_model: str = "qwen2.5vl:7b"
+    # Optional separate (cheaper, text-only) model for categorisation; blank = reuse llm_model
+    llm_text_model: str = ""
+    llm_temperature: float = 0.0
+    llm_timeout_seconds: int = 180
+    llm_max_retries: int = 2
+    ollama_base_url: str = "http://localhost:11434"
+
+    def sqlalchemy_url(self) -> URL:
+        """Database URL for SQLAlchemy. No defaults for credentials — they never live in code."""
+        if self.database_url:
+            return make_url(self.database_url)
+        if self.postgres_db and self.postgres_user:
+            return URL.create(
+                "postgresql+pg8000",
+                username=self.postgres_user,
+                password=self.postgres_password or None,
+                host=self.postgres_host,
+                port=self.postgres_port,
+                database=self.postgres_db,
+            )
+        raise RuntimeError(
+            "Database not configured. In backend/.env set POSTGRES_DB, POSTGRES_USER and "
+            "POSTGRES_PASSWORD (plus POSTGRES_HOST/POSTGRES_PORT if not localhost:5432)."
+        )
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

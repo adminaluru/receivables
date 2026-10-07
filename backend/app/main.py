@@ -1,0 +1,83 @@
+"""FastAPI entry point.  Run from the backend folder:  uvicorn app.main:app --reload
+
+Layers:  routers (HTTP)  →  services (use cases)  →  repositories (SQLAlchemy)  →  PostgreSQL
+                                   ↘ agents (LangGraph)  →  llm (provider factory)
+"""
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from app.agents.receipt_graph import close_graph, get_graph
+from app.config import get_settings
+from app.db import get_engine, session_factory
+from app.errors import DomainError
+from app.migrations import migrate
+from app.routers import admin, auth, overview, receipts, reports, timesheets
+from app.services import receipt_queue, users
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+logger = logging.getLogger("receipt_app")
+
+_INSECURE_SECRETS = {"", "change-me-in-env"}
+
+
+def _startup_checks() -> None:
+    s = get_settings()
+    if s.jwt_secret in _INSECURE_SECRETS or len(s.jwt_secret) < 32:
+        raise RuntimeError("Set JWT_SECRET in backend/.env to a random string of at least 32 characters.")
+    s.upload_dir.mkdir(parents=True, exist_ok=True)
+    s.checkpoint_db_path.parent.mkdir(parents=True, exist_ok=True)
+    db_url = s.sqlalchemy_url()
+    # Log where we connect, never the password.
+    logger.info("Database: %s", db_url.render_as_string(hide_password=True))
+    logger.info("LLM provider=%s model=%s", s.llm_provider, s.llm_model)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    _startup_checks()
+    migrate(get_engine())  # Alembic: bring the schema to the latest version
+    s = get_settings()
+    with session_factory()() as db:
+        users.seed_admin(db, s.admin_email, s.admin_password)
+    get_graph()  # compile the agent graph once at startup
+    receipt_queue.start()
+    resumed = receipt_queue.requeue_unfinished()
+    if resumed:
+        logger.warning("Resumed reading %d receipt(s) interrupted by a restart", resumed)
+    yield
+    if receipt_queue.stop():
+        close_graph()  # only once no receipt is mid-read (closing it under the worker would fail that receipt)
+
+
+app = FastAPI(title="Receivables", version="0.2.0", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=get_settings().cors_origin_list,
+    allow_credentials=False,  # bearer tokens in headers, no cookies
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+    allow_headers=["Authorization", "Content-Type"],
+)
+
+
+@app.exception_handler(DomainError)
+async def domain_error_handler(_request: Request, exc: DomainError) -> JSONResponse:
+    """Single translation point from service-layer errors to HTTP responses."""
+    return JSONResponse(status_code=exc.status_code, content={"detail": exc.message})
+
+
+app.include_router(auth.router)
+app.include_router(receipts.router)
+app.include_router(reports.router)
+app.include_router(timesheets.router)
+app.include_router(overview.router)
+app.include_router(admin.router)
+
+
+@app.get("/api/health")
+def health() -> dict[str, str]:
+    return {"status": "ok"}

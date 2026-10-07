@@ -1,0 +1,134 @@
+"""Session revocation (password change/reset signs out other devices) and sign-in limits."""
+import pytest
+from fastapi.testclient import TestClient
+
+from tests.conftest import ADMIN_EMAIL, ADMIN_PASSWORD, login, make_user
+
+ME = "/api/auth/me"
+
+
+def _login(client: TestClient, email: str, password: str, ip: str | None = None):
+    headers = {"CF-Connecting-IP": ip} if ip else {}
+    return client.post("/api/auth/login", json={"email": email, "password": password}, headers=headers)
+
+
+# ------------------------------------------------------------------ session revocation
+def test_own_password_change_keeps_this_device_and_signs_out_others(client: TestClient, admin_headers: dict) -> None:
+    _, laptop = make_user(client, admin_headers, "u@x.com")
+    phone = login(client, "u@x.com", "real-pass-12")
+    r = client.post("/api/auth/change-password", headers=laptop,
+                    json={"current_password": "real-pass-12", "new_password": "newer-pass-34"})
+    assert r.status_code == 200
+    laptop_new = {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+    assert client.get(ME, headers=laptop_new).status_code == 200   # this device carries on
+    assert client.get(ME, headers=laptop).status_code == 401       # its old token is dead too
+    assert client.get(ME, headers=phone).status_code == 401        # other device signed out
+    assert _login(client, "u@x.com", "newer-pass-34").status_code == 200
+
+
+def test_admin_reset_signs_the_user_out_everywhere(client: TestClient, admin_headers: dict) -> None:
+    uid, h = make_user(client, admin_headers, "u@x.com")
+    assert client.get(ME, headers=h).status_code == 200
+    client.post(f"/api/admin/users/{uid}/reset-password", headers=admin_headers, json={"temporary_password": "temp-pass-9"})
+    assert client.get(ME, headers=h).status_code == 401
+    assert client.get("/api/receipts", headers=h).status_code == 401
+    assert _login(client, "u@x.com", "temp-pass-9").json()["must_change_password"] is True
+
+
+def test_disabled_user_is_signed_out_immediately(client: TestClient, admin_headers: dict) -> None:
+    uid, h = make_user(client, admin_headers, "u@x.com")
+    client.patch(f"/api/admin/users/{uid}/active", headers=admin_headers, json={"is_active": False})
+    assert client.get(ME, headers=h).status_code == 401
+
+
+def test_revocations_are_in_the_activity_log(client: TestClient, admin_headers: dict) -> None:
+    uid, _ = make_user(client, admin_headers, "u@x.com")
+    client.post(f"/api/admin/users/{uid}/reset-password", headers=admin_headers, json={"temporary_password": "temp-pass-9"})
+    events = client.get("/api/admin/activity", headers=admin_headers).json()["events_by_type"]
+    assert events["sessions_revoked"] == 2  # first password change (in make_user) + the reset
+
+
+# ------------------------------------------------------------------ sign-in limits
+def test_account_locks_after_five_wrong_passwords(client: TestClient, admin_headers: dict) -> None:
+    make_user(client, admin_headers, "u@x.com")
+    for _ in range(5):
+        assert _login(client, "u@x.com", "wrong-guess").status_code == 401
+    locked = _login(client, "u@x.com", "real-pass-12")  # even the right password is refused while locked
+    assert locked.status_code == 429 and "Try again in 15 minutes" in locked.json()["detail"]
+    assert _login(client, ADMIN_EMAIL, ADMIN_PASSWORD).status_code == 200  # other accounts unaffected
+    events = client.get("/api/admin/activity", headers=admin_headers).json()["events_by_type"]
+    assert events["login_locked"] == 1 and events["login_failed"] == 5
+
+
+def test_success_resets_the_count(client: TestClient, admin_headers: dict) -> None:
+    make_user(client, admin_headers, "u@x.com")
+    for _ in range(4):
+        _login(client, "u@x.com", "wrong-guess")
+    assert _login(client, "u@x.com", "real-pass-12").status_code == 200
+    for _ in range(4):
+        assert _login(client, "u@x.com", "wrong-guess").status_code == 401
+    assert _login(client, "u@x.com", "real-pass-12").status_code == 200
+
+
+def test_unknown_emails_lock_the_same_way(client: TestClient) -> None:
+    """Locking only real accounts would reveal which emails exist."""
+    for _ in range(5):
+        assert _login(client, "nobody@x.com", "guess").status_code == 401
+    assert _login(client, "nobody@x.com", "guess").status_code == 429
+
+
+def test_lock_expires_after_the_window(client: TestClient, admin_headers: dict, monkeypatch: pytest.MonkeyPatch) -> None:
+    from datetime import datetime, timedelta, timezone
+
+    from app.services import login_limits
+
+    make_user(client, admin_headers, "u@x.com")
+    for _ in range(5):
+        _login(client, "u@x.com", "wrong-guess")
+    assert _login(client, "u@x.com", "real-pass-12").status_code == 429
+
+    real_datetime = datetime
+
+    class Later(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return real_datetime.now(tz) + timedelta(minutes=16)
+
+    monkeypatch.setattr(login_limits, "datetime", Later)
+    assert _login(client, "u@x.com", "real-pass-12").status_code == 200
+    assert datetime.now(timezone.utc) < Later.now(timezone.utc)
+
+
+def test_ip_limit_across_accounts(client: TestClient, admin_headers: dict, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app import config
+
+    monkeypatch.setenv("TRUST_CF_CONNECTING_IP", "true")
+    monkeypatch.setenv("LOGIN_MAX_FAILURES_PER_IP", "6")
+    config.get_settings.cache_clear()
+    make_user(client, admin_headers, "u@x.com")
+    for i in range(6):  # spread over accounts so no single account locks
+        assert _login(client, f"guess{i % 3}@x.com", "nope", ip="203.0.113.7").status_code == 401
+    assert _login(client, "u@x.com", "real-pass-12", ip="203.0.113.7").status_code == 429
+    assert _login(client, "u@x.com", "real-pass-12", ip="198.51.100.2").status_code == 200  # other visitors fine
+
+
+def test_cf_header_ignored_unless_trusted(client: TestClient, admin_headers: dict, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without TRUST_CF_CONNECTING_IP an attacker can't dodge the IP limit by faking the header."""
+    from app import config
+
+    monkeypatch.setenv("LOGIN_MAX_FAILURES_PER_IP", "6")
+    config.get_settings.cache_clear()
+    for i in range(6):
+        _login(client, f"guess{i % 3}@x.com", "nope", ip=f"10.0.0.{i}")  # different fake IPs
+    assert _login(client, ADMIN_EMAIL, ADMIN_PASSWORD, ip="10.0.0.99").status_code == 429
+
+
+def test_failed_logins_store_no_email(client: TestClient) -> None:
+    from app.db import session_factory
+    from app.models import LoginFailure
+
+    _login(client, "secret-typed-here@x.com", "nope")
+    with session_factory()() as db:
+        rows = db.query(LoginFailure).all()
+    assert len(rows) == 1 and "secret" not in rows[0].email_hash and len(rows[0].email_hash) == 64

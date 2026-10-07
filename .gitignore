@@ -1,0 +1,12 @@
+# secrets & local data
+backend/.env
+backend/data/
+# python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+# node
+frontend/node_modules/
+frontend/dist/
