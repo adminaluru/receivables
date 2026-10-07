@@ -23,6 +23,10 @@ import type {
 const TOKEN_KEY = 'receipt_app_token'
 const DEFAULT_TIMEOUT_MS = 30_000
 
+const API_BASE_URL = (
+  import.meta.env.VITE_API_BASE_URL ?? ''
+).trim().replace(/\/+$/, '')
+
 export class ApiError extends Error {
   readonly status: number
   constructor(status: number, message: string) {
