@@ -15,6 +15,7 @@ from app.agents.receipt_graph import close_graph, get_graph
 from app.config import get_settings
 from app.db import get_engine, session_factory
 from app.errors import DomainError
+from app.frontend import mount_frontend
 from app.migrations import migrate
 from app.routers import admin, auth, overview, receipts, reports, timesheets
 from app.services import receipt_queue, users
@@ -43,7 +44,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     migrate(get_engine())  # Alembic: bring the schema to the latest version
     s = get_settings()
     with session_factory()() as db:
-        users.seed_admin(db, s.admin_email, s.admin_password)
+        users.ensure_super_admin(db, s.admin_email, s.admin_password)
     get_graph()  # compile the agent graph once at startup
     receipt_queue.start()
     resumed = receipt_queue.requeue_unfinished()
@@ -81,3 +82,8 @@ app.include_router(admin.router)
 @app.get("/api/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+# Last, so every /api route above wins over the UI's catch-all.
+if get_settings().serve_frontend:
+    mount_frontend(app, get_settings().frontend_dist_dir)

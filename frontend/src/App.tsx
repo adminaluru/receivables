@@ -4,6 +4,7 @@ import { AuthProvider } from './auth/AuthContext'
 import { Layout } from './components/Layout'
 import { AdminActivityPage } from './pages/AdminActivityPage'
 import { AdminApprovalsPage } from './pages/AdminApprovalsPage'
+import { AdminAuditPage } from './pages/AdminAuditPage'
 import { AdminReceiptPage } from './pages/AdminReceiptPage'
 import { AdminTimesheetReviewPage } from './pages/AdminTimesheetReviewPage'
 import { AdminUserReportPage } from './pages/AdminUserReportPage'
@@ -45,6 +46,7 @@ export default function App() {
               <Route path="/admin/timesheets/:submissionId" element={<AdminTimesheetReviewPage />} />
               <Route path="/admin/approvals" element={<AdminApprovalsPage />} />
               <Route path="/admin/activity" element={<AdminActivityPage />} />
+              <Route path="/admin/audit" element={<AdminAuditPage />} />
             </Route>
 
             <Route path="*" element={<Navigate to="/" replace />} />

@@ -1,0 +1,119 @@
+// Audit trail of privileged account actions (append-only). What each viewer sees is filtered on
+// the SERVER by the target of each action: admins see actions on regular users; the super admin
+// also sees actions on admins and on the super admin account, plus new-admin alerts.
+import { useEffect, useState } from 'react'
+import {
+  Alert, Card, CardContent, Chip, LinearProgress, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
+  Typography,
+} from '@mui/material'
+import { api } from '../api/client'
+import type { AuditEntry, NewAdminAlert } from '../api/types'
+import { useAuth } from '../auth/AuthContext'
+import { ROLE_LABEL } from '../auth/roles'
+import { PageHeader } from '../components/PageHeader'
+
+const ACTION_LABEL: Record<string, string> = {
+  created: 'Created',
+  edited: 'Edited',
+  deactivated: 'Deactivated',
+  reactivated: 'Reactivated',
+  temporary_password_issued: 'Temporary password issued',
+  password_change_forced: 'Password change required',
+  deleted: 'Deleted',
+  promoted_to_super_admin: 'Made super admin (startup)',
+  recovery_password_reset: 'Password reset by recovery script',
+  recovery_reassigned: 'Super admin reassigned by recovery script',
+}
+
+const formatWhen = (iso: string) => new Date(iso).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })
+
+/** "email: a@x.com → b@x.com · full_name: … → …" — passwords are never recorded, so never shown. */
+function describeChanges(changes: Record<string, unknown>): string {
+  return Object.entries(changes).map(([field, value]) => {
+    if (value && typeof value === 'object' && 'from' in value && 'to' in value) {
+      const v = value as { from: unknown; to: unknown }
+      return `${field.replace(/_/g, ' ')}: ${String(v.from ?? '—')} → ${String(v.to ?? '—')}`
+    }
+    return `${field.replace(/_/g, ' ')}: ${String(value)}`
+  }).join(' · ')
+}
+
+export function AdminAuditPage() {
+  const { user } = useAuth()
+  const isSuper = user?.role === 'super_admin'
+  const [entries, setEntries] = useState<AuditEntry[] | null>(null)
+  const [alerts, setAlerts] = useState<NewAdminAlert[] | null>(null)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    api.auditTrail().then(setEntries).catch((e) => setError(e instanceof Error ? e.message : 'Could not load the audit trail'))
+    if (isSuper) api.newAdminAlerts().then(setAlerts).catch(() => setAlerts([]))
+  }, [isSuper])
+
+  return (
+    <Stack spacing={2}>
+      <PageHeader
+        title="Audit trail"
+        subtitle={isSuper
+          ? 'Every privileged account action, newest first. Entries can\'t be edited or deleted.'
+          : 'Account actions on regular users, newest first. Actions on admin accounts are visible to the super admin only.'}
+      />
+      {error && <Alert severity="error">{error}</Alert>}
+
+      {isSuper && (
+        <Card>
+          <CardContent>
+            <Typography variant="subtitle1" gutterBottom>New admins</Typography>
+            {!alerts ? <LinearProgress /> : alerts.length === 0 ? (
+              <Typography color="text.secondary">No admin accounts have been created.</Typography>
+            ) : (
+              <Stack spacing={1}>
+                {alerts.map((a) => (
+                  <Alert key={a.audit_id} severity="info" icon={false} sx={{ py: 0.25 }}>
+                    <strong>{a.admin_email}</strong> was made an admin by <strong>{a.created_by_email}</strong> · {formatWhen(a.created_at)}
+                  </Alert>
+                ))}
+              </Stack>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      <Card>
+        {!entries ? (!error && <LinearProgress />) : entries.length === 0 ? (
+          <Typography color="text.secondary" sx={{ p: 2.5 }}>Nothing recorded yet.</Typography>
+        ) : (
+          <TableContainer>
+            <Table size="small">
+              <TableHead>
+                <TableRow>
+                  <TableCell>When</TableCell>
+                  <TableCell>By</TableCell>
+                  <TableCell>Action</TableCell>
+                  <TableCell>Account</TableCell>
+                  <TableCell>Details</TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {entries.map((e) => (
+                  <TableRow key={e.id}>
+                    <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatWhen(e.created_at)}</TableCell>
+                    <TableCell>{e.actor_email || '—'}</TableCell>
+                    <TableCell>{ACTION_LABEL[e.action] ?? e.action}</TableCell>
+                    <TableCell>
+                      <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+                        <span>{e.target_email || '—'}</span>
+                        <Chip size="small" variant="outlined" label={ROLE_LABEL[e.target_role] ?? e.target_role} />
+                      </Stack>
+                    </TableCell>
+                    <TableCell sx={{ color: 'text.secondary', maxWidth: 420 }}>{describeChanges(e.changes)}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </TableContainer>
+        )}
+      </Card>
+    </Stack>
+  )
+}

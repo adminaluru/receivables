@@ -47,8 +47,9 @@ def test_forged_malformed_and_expired_tokens_are_rejected(client: TestClient, ad
 
 def test_role_in_token_is_not_trusted(client: TestClient, admin_headers: dict) -> None:
     uid, _ = make_user(client, admin_headers, "u@x.com")
-    # current token version (1: make_user changed the password once), so only the role claim is wrong
-    fake_admin = jwt.encode({"sub": str(uid), "role": "admin", "ver": 1,
+    # current token version (2: temporary password issued, then changed once in make_user),
+    # so only the role claim is wrong
+    fake_admin = jwt.encode({"sub": str(uid), "role": "admin", "ver": 2,
                              "exp": datetime.now(timezone.utc) + timedelta(hours=1)}, SECRET, "HS256")
     assert client.get("/api/admin/users", headers={"Authorization": f"Bearer {fake_admin}"}).status_code == 403
 
@@ -81,18 +82,18 @@ def test_password_change_rules(client: TestClient, admin_headers: dict) -> None:
 
 def test_admin_account_rules(client: TestClient, admin_headers: dict) -> None:
     make_user(client, admin_headers, "u@x.com")
-    dup = client.post("/api/admin/users", headers=admin_headers,
-                      json={"email": "U@X.com", "temporary_password": "temp-pass-1"})
+    dup = client.post("/api/admin/users", headers=admin_headers, json={"email": "U@X.com"})
     assert dup.status_code == 409  # same email, different case
-    bad = client.post("/api/admin/users", headers=admin_headers, json={"email": "not-an-email", "temporary_password": "temp-pass-1"})
+    bad = client.post("/api/admin/users", headers=admin_headers, json={"email": "not-an-email"})
     assert bad.status_code == 422
-    short = client.post("/api/admin/users", headers=admin_headers, json={"email": "v@x.com", "temporary_password": "short"})
-    assert short.status_code == 422
-    # admin accounts can't be managed, disabled or viewed through the user endpoints
+    # temporary passwords are system-generated: an admin-chosen one is an unknown field
+    chosen = client.post("/api/admin/users", headers=admin_headers, json={"email": "v@x.com", "temporary_password": "temp-pass-1"})
+    assert chosen.status_code == 422
+    # the super admin account (id 1) can't be changed through the API, not even by itself
     admin_id = 1
-    assert client.patch(f"/api/admin/users/{admin_id}/active", headers=admin_headers, json={"is_active": False}).status_code == 404
-    assert client.post(f"/api/admin/users/{admin_id}/reset-password", headers=admin_headers,
-                       json={"temporary_password": "temp-pass-1"}).status_code == 404
+    assert client.patch(f"/api/admin/users/{admin_id}/active", headers=admin_headers, json={"is_active": False}).status_code == 403
+    assert client.post(f"/api/admin/users/{admin_id}/reset-password", headers=admin_headers).status_code == 403
+    # and admin accounts never appear in the per-user report endpoints
     assert client.get(f"/api/admin/users/{admin_id}/overview/monthly", headers=admin_headers).status_code == 404
     assert client.get(f"/api/admin/users/{admin_id}/timesheets", headers=admin_headers).status_code == 404
     # the admin can still sign in afterwards

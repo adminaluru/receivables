@@ -2,7 +2,7 @@
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import Role, User
+from app.models import Receipt, Role, TimesheetAttachment, TimesheetSubmission, User
 
 
 class UserRepository:
@@ -15,8 +15,16 @@ class UserRepository:
     def get_by_email(self, email: str) -> User | None:
         return self.db.scalar(select(User).where(User.email == email))
 
+    def get_super_admin(self) -> User | None:
+        return self.db.scalar(select(User).where(User.role == Role.SUPER_ADMIN))
+
     def list_by_role(self, role: str) -> list[User]:
         return list(self.db.scalars(select(User).where(User.role == role).order_by(User.full_name, User.email)))
+
+    def list_admins(self) -> list[User]:
+        """Admins and the super admin, super admin first."""
+        rows = self.db.scalars(select(User).where(User.role.in_(Role.ADMINS)).order_by(User.full_name, User.email))
+        return sorted(rows, key=lambda u: u.role != Role.SUPER_ADMIN)
 
     def list_rate_requests(self) -> list[User]:
         return list(self.db.scalars(
@@ -24,14 +32,33 @@ class UserRepository:
             .order_by(User.rate_requested_at, User.id)
         ))
 
-    def admin_exists(self) -> bool:
-        return self.db.scalar(select(User.id).where(User.role == Role.ADMIN).limit(1)) is not None
+    def stored_file_paths(self, user_id: int) -> list[str]:
+        """Every uploaded file belonging to the user (receipt photos, timesheet screenshots)."""
+        receipts = self.db.scalars(select(Receipt.image_path).where(Receipt.user_id == user_id))
+        shots = self.db.scalars(
+            select(TimesheetAttachment.image_path)
+            .join(TimesheetSubmission, TimesheetAttachment.submission_id == TimesheetSubmission.id)
+            .where(TimesheetSubmission.user_id == user_id)
+        )
+        return [*receipts, *shots]
 
     def add(self, user: User) -> User:
         self.db.add(user)
         self.db.commit()
         self.db.refresh(user)
         return user
+
+    def stage(self, user: User) -> User:
+        """Add without committing (flushes, so `user.id` is known) — for changes that must commit
+        together with their audit entry."""
+        self.db.add(user)
+        self.db.flush()
+        return user
+
+    def delete(self, user: User) -> None:
+        """Not committed. Receipts go through the ORM cascade; timesheets, screenshots and other
+        rows follow the database's ON DELETE rules (CASCADE / SET NULL)."""
+        self.db.delete(user)
 
     def save(self) -> None:
         self.db.commit()

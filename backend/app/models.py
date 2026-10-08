@@ -1,7 +1,7 @@
 """ORM models. All money is stored as integer cents — never floats."""
 from datetime import date, datetime, timezone
 
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -14,6 +14,12 @@ def _utcnow() -> datetime:
 class Role:
     USER = "user"
     ADMIN = "admin"
+    # Exactly one account. Never granted by the API; set at startup or by scripts/recover_super_admin.py.
+    SUPER_ADMIN = "super_admin"
+    ADMINS = (ADMIN, SUPER_ADMIN)
+
+
+_ONLY_SUPER_ADMIN_ROWS = text("role = 'super_admin'")
 
 
 class ReceiptStatus:
@@ -25,6 +31,11 @@ class ReceiptStatus:
 
 class User(Base):
     __tablename__ = "users"
+    # At most one super admin, enforced by the database: a unique index over only super_admin rows.
+    __table_args__ = (
+        Index("uq_users_single_super_admin", "role", unique=True,
+              sqlite_where=_ONLY_SUPER_ADMIN_ROWS, postgresql_where=_ONLY_SUPER_ADMIN_ROWS),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
@@ -33,6 +44,9 @@ class User(Base):
     role: Mapped[str] = mapped_column(String(20), default=Role.USER)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Set while the account holds a system-generated temporary password; sign-in with it is refused
+    # after this moment. NULL = the current password is the user's own.
+    temp_password_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # APPROVED pay rates (cents per hour) — the only rates ever used for pay. NULL = none approved yet.
     hourly_rate_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
     overtime_rate_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -195,6 +209,40 @@ class ActivityEvent(Base):
     event: Mapped[str] = mapped_column(String(50), index=True)
     detail: Mapped[str] = mapped_column(Text, default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
+
+
+class AuditAction:
+    CREATED = "created"
+    EDITED = "edited"
+    DEACTIVATED = "deactivated"
+    REACTIVATED = "reactivated"
+    TEMPORARY_PASSWORD_ISSUED = "temporary_password_issued"  # admin reset (the password itself is never stored)
+    PASSWORD_CHANGE_FORCED = "password_change_forced"
+    DELETED = "deleted"
+    PROMOTED_TO_SUPER_ADMIN = "promoted_to_super_admin"      # startup, when no super admin existed
+    RECOVERY_PASSWORD_RESET = "recovery_password_reset"      # scripts/recover_super_admin.py
+    RECOVERY_REASSIGNED = "recovery_reassigned"              # scripts/recover_super_admin.py
+
+
+class AuditEntry(Base):
+    """Append-only record of privileged account actions.
+
+    No foreign keys on purpose: actor and target are copied in as plain text, so entries outlive
+    the accounts they mention and are never cascade-deleted. The database refuses UPDATE and DELETE
+    on this table (triggers in migration 0004); the API has no route that edits or deletes it.
+    `changes` is JSON of changed fields — never passwords or hashes."""
+    __tablename__ = "audit_log"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
+    actor_id: Mapped[int | None] = mapped_column(Integer, nullable=True)   # NULL = the system (startup / script)
+    actor_email: Mapped[str] = mapped_column(String(255), default="")
+    action: Mapped[str] = mapped_column(String(50), index=True)
+    target_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    target_email: Mapped[str] = mapped_column(String(255), default="")
+    # The target's role when the action happened — decides who may see the entry.
+    target_role: Mapped[str] = mapped_column(String(20), index=True)
+    changes: Mapped[str] = mapped_column(Text, default="{}")
 
 
 class LoginFailure(Base):

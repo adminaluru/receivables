@@ -15,7 +15,7 @@ export const CATEGORIES = [
 ] as const
 export type Category = (typeof CATEGORIES)[number]
 
-export type Role = 'user' | 'admin'
+export type Role = 'user' | 'admin' | 'super_admin'
 export type ReceiptStatus = 'processing' | 'needs_review' | 'confirmed' | 'failed'
 
 export interface TokenResponse {
@@ -32,7 +32,36 @@ export interface UserOut {
   role: Role
   is_active: boolean
   must_change_password: boolean
+  /** Set while the account holds a system-generated temporary password. */
+  temp_password_expires_at: string | null
   created_at: string
+}
+
+/** Returned once when an account is created or its password reset; never retrievable again. */
+export interface AccountWithPassword {
+  user: UserOut
+  temporary_password: string
+  expires_at: string
+}
+
+export interface AuditEntry {
+  id: number
+  created_at: string
+  actor_id: number | null
+  actor_email: string
+  action: string
+  target_id: number | null
+  target_email: string
+  target_role: Role
+  changes: Record<string, unknown>
+}
+
+export interface NewAdminAlert {
+  audit_id: number
+  created_at: string
+  admin_id: number | null
+  admin_email: string
+  created_by_email: string
 }
 
 export interface DraftLineItem {

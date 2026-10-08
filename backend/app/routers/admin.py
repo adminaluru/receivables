@@ -9,57 +9,98 @@ from datetime import date
 
 from fastapi import APIRouter, Depends, status
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.images import mime_for
-from app.models import TimesheetStatus, User
+from app.models import Role, TimesheetStatus, User
 from app.schemas import (
-    ActivitySummary, MonthlyOverview, RateRequestIn, RateRequestReview, RateStatus, RejectRateRequest, ReceiptOut, ReturnTimesheetRequest, TimesheetReview, UserCreate, UserOut, WeeklyReport,
-    WeekSummary,
+    AccountCreate, AccountUpdate, AccountWithPassword, ActiveUpdate, ActivitySummary, AuditEntryOut,
+    DeleteAccountRequest, MonthlyOverview, NewAdminAlert, RateRequestIn, RateRequestReview, RateStatus,
+    RejectRateRequest, ReceiptOut, ReturnTimesheetRequest, TimesheetReview, UserOut, WeeklyReport, WeekSummary,
 )
-from app.security import require_admin
-from app.services import activity, overview, receipt_workflow, reports, timesheets
+from app.security import require_admin, require_super_admin
+from app.services import activity, audit, overview, receipt_workflow, reports, timesheets
 from app.services import users as user_service
 from app.services.receipts import to_out
 
 router = APIRouter(prefix="/api/admin", tags=["admin"], dependencies=[Depends(require_admin)])
 
 
-class ActiveUpdate(BaseModel):
-    is_active: bool
-
-
-class PasswordReset(BaseModel):
-    temporary_password: str = Field(min_length=8, max_length=128)
+def _with_password(user: User, issued: user_service.IssuedPassword) -> AccountWithPassword:
+    return AccountWithPassword(user=UserOut.model_validate(user), temporary_password=issued.password,
+                               expires_at=issued.expires_at)
 
 
 # ---------------------------------------------------------------- accounts
+# Who may do what to whom is decided in app/permissions.py (called by every service below);
+# the routes only parse and shape. "/users/{id}/..." routes act on any account id — users and admins.
 @router.get("/users", response_model=list[UserOut])
 def list_users(db: Session = Depends(get_db)) -> list[User]:
     return user_service.list_users(db)
 
 
-@router.post("/users", response_model=UserOut, status_code=status.HTTP_201_CREATED)
-def create_user(body: UserCreate, admin: User = Depends(require_admin), db: Session = Depends(get_db)) -> User:
-    user = user_service.create_user(db, body)
-    activity.record(admin.id, "user_created", target_user_id=user.id)
-    return user
+@router.get("/admins", response_model=list[UserOut])
+def list_admins(db: Session = Depends(get_db)) -> list[User]:
+    """Admins and the super admin (super admin first)."""
+    return user_service.list_admins(db)
+
+
+@router.post("/users", response_model=AccountWithPassword, status_code=status.HTTP_201_CREATED)
+def create_user(body: AccountCreate, admin: User = Depends(require_admin), db: Session = Depends(get_db)) -> AccountWithPassword:
+    """The temporary password is system-generated and shown once, in this response only."""
+    return _with_password(*user_service.create_account(db, admin, body, Role.USER))
+
+
+@router.post("/admins", response_model=AccountWithPassword, status_code=status.HTTP_201_CREATED)
+def create_admin(body: AccountCreate, admin: User = Depends(require_admin), db: Session = Depends(get_db)) -> AccountWithPassword:
+    return _with_password(*user_service.create_account(db, admin, body, Role.ADMIN))
+
+
+@router.patch("/users/{user_id}", response_model=UserOut)
+def update_account(
+    user_id: int, body: AccountUpdate, admin: User = Depends(require_admin), db: Session = Depends(get_db)
+) -> User:
+    return user_service.update_details(db, admin, user_id, body)
 
 
 @router.patch("/users/{user_id}/active", response_model=UserOut)
-def set_active(user_id: int, body: ActiveUpdate, db: Session = Depends(get_db)) -> User:
-    return user_service.set_active(db, user_id, body.is_active)
-
-
-@router.post("/users/{user_id}/reset-password", response_model=UserOut)
-def reset_password(
-    user_id: int, body: PasswordReset, admin: User = Depends(require_admin), db: Session = Depends(get_db)
+def set_active(
+    user_id: int, body: ActiveUpdate, admin: User = Depends(require_admin), db: Session = Depends(get_db)
 ) -> User:
-    user = user_service.reset_password(db, user_id, body.temporary_password)
-    activity.record(admin.id, "password_reset", target_user_id=user_id)
-    return user
+    return user_service.set_active(db, admin, user_id, body.is_active)
+
+
+@router.post("/users/{user_id}/force-password-change", response_model=UserOut)
+def force_password_change(user_id: int, admin: User = Depends(require_admin), db: Session = Depends(get_db)) -> User:
+    return user_service.force_password_change(db, admin, user_id)
+
+
+@router.post("/users/{user_id}/reset-password", response_model=AccountWithPassword)
+def reset_password(user_id: int, admin: User = Depends(require_admin), db: Session = Depends(get_db)) -> AccountWithPassword:
+    """New system-generated temporary password, shown once in this response."""
+    return _with_password(*user_service.reset_password(db, admin, user_id))
+
+
+@router.delete("/users/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_account(
+    user_id: int, body: DeleteAccountRequest, admin: User = Depends(require_admin), db: Session = Depends(get_db)
+) -> None:
+    """Super admin only; the account must already be deactivated and its email typed to confirm."""
+    user_service.delete_account(db, admin, user_id, body.confirm_email)
+
+
+# ---------------------------------------------------------------- audit trail
+@router.get("/audit", response_model=list[AuditEntryOut])
+def audit_trail(limit: int = 200, admin: User = Depends(require_admin), db: Session = Depends(get_db)) -> list[AuditEntryOut]:
+    """Newest first. Admins see actions on regular users; the super admin sees everything."""
+    return audit.entries_for(db, admin, limit)
+
+
+@router.get("/audit/new-admins", response_model=list[NewAdminAlert],
+            dependencies=[Depends(require_super_admin)])
+def new_admin_alerts(db: Session = Depends(get_db)) -> list[NewAdminAlert]:
+    return audit.new_admins(db)
 
 
 # ---------------------------------------------------------------- monthly overview (same view as the user's landing page)

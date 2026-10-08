@@ -1,8 +1,11 @@
 // Single HTTP client: attaches the bearer token, applies a timeout, and turns
 // FastAPI error bodies into readable messages. All API calls go through here.
 import type {
+  AccountWithPassword,
   ActivitySummary,
+  AuditEntry,
   MonthlyOverview,
+  NewAdminAlert,
   PayRates,
   RateRequestReview,
   RateStatus,
@@ -171,12 +174,26 @@ export const api = {
 
   // admin
   listUsers: () => request<UserOut[]>('/api/admin/users'),
-  createUser: (email: string, full_name: string, temporary_password: string) =>
-    request<UserOut>('/api/admin/users', { method: 'POST', body: json({ email, full_name, temporary_password }) }),
+  listAdmins: () => request<UserOut[]>('/api/admin/admins'),
+  /** Temporary passwords are system-generated and come back ONCE, in this response. */
+  createUser: (email: string, full_name: string) =>
+    request<AccountWithPassword>('/api/admin/users', { method: 'POST', body: json({ email, full_name }) }),
+  createAdmin: (email: string, full_name: string) =>
+    request<AccountWithPassword>('/api/admin/admins', { method: 'POST', body: json({ email, full_name }) }),
+  /** Edit name and/or email (works for users and admins; never the super admin). */
+  updateAccount: (id: number, changes: { email?: string; full_name?: string }) =>
+    request<UserOut>(`/api/admin/users/${id}`, { method: 'PATCH', body: json(changes) }),
   setUserActive: (id: number, is_active: boolean) =>
     request<UserOut>(`/api/admin/users/${id}/active`, { method: 'PATCH', body: json({ is_active }) }),
-  resetUserPassword: (id: number, temporary_password: string) =>
-    request<UserOut>(`/api/admin/users/${id}/reset-password`, { method: 'POST', body: json({ temporary_password }) }),
+  forcePasswordChange: (id: number) =>
+    request<UserOut>(`/api/admin/users/${id}/force-password-change`, { method: 'POST' }),
+  resetUserPassword: (id: number) =>
+    request<AccountWithPassword>(`/api/admin/users/${id}/reset-password`, { method: 'POST' }),
+  /** Super admin only; the account must be deactivated and its email typed to confirm. */
+  deleteAccount: (id: number, confirm_email: string) =>
+    request<void>(`/api/admin/users/${id}`, { method: 'DELETE', body: json({ confirm_email }) }),
+  auditTrail: (limit = 200) => request<AuditEntry[]>(`/api/admin/audit?limit=${limit}`),
+  newAdminAlerts: () => request<NewAdminAlert[]>('/api/admin/audit/new-admins'),
   userWeeklyReport: (id: number, day?: string) =>
     request<WeeklyReport>(`/api/admin/users/${id}/reports/weekly${weekParam(day)}`),
   userMonthlyOverview: (id: number, day?: string) =>

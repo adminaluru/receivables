@@ -1,20 +1,58 @@
-"""Account use cases: sign-in, password changes, and admin user management."""
+"""Account use cases: sign-in, password changes, and account management by admins.
+
+Every management action goes through `permissions.authorize` first and writes an audit entry in
+the same transaction as the change (services/audit.py).
+"""
 import logging
+import secrets
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
 
-from app.errors import Conflict, InvalidInput, NotFound, Unauthorized
-from app.models import Role, User
+from app import storage
+from app.config import get_settings
+from app.errors import Conflict, Forbidden, InvalidInput, NotFound, Unauthorized
+from app.models import AuditAction, Role, User
+from app.permissions import Perm, authorize, authorize_create
 from app.repositories.users import UserRepository
-from app.schemas import TokenResponse, UserCreate
+from app.schemas import AccountCreate, AccountUpdate, TokenResponse
 from app.security import create_access_token, hash_password, verify_password
-from app.services import activity, login_limits
+from app.services import activity, audit, login_limits
+from app.timeutil import as_utc
 
 logger = logging.getLogger(__name__)
 
+# No look-alike characters (0/O, 1/l/I), so a password read aloud or copied by hand survives.
+_TEMP_ALPHABET = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
-def _normalise(email: str) -> str:
+
+def normalise_email(email: str) -> str:
     return email.lower().strip()
+
+
+@dataclass(frozen=True)
+class IssuedPassword:
+    """A temporary password, handed to the caller once. Only its hash is stored."""
+    password: str
+    expires_at: datetime
+
+
+def _generate_temp_password() -> str:
+    groups = ("".join(secrets.choice(_TEMP_ALPHABET) for _ in range(4)) for _ in range(3))
+    return "-".join(groups)  # e.g. "k7Pq-Wz3m-Hd9x": 14 characters, ~70 bits
+
+
+def _issue_temp_password(user: User) -> IssuedPassword:
+    """Replace the password with a new system-generated one that must be changed at first sign-in
+    and expires. Signs the account out everywhere."""
+    password = _generate_temp_password()
+    expires_at = datetime.now(timezone.utc) + timedelta(hours=get_settings().temp_password_hours)
+    user.password_hash = hash_password(password)
+    user.must_change_password = True
+    user.temp_password_expires_at = expires_at
+    user.token_version += 1
+    return IssuedPassword(password=password, expires_at=expires_at)
 
 
 # ---------------------------------------------------------------- sign-in
@@ -28,7 +66,7 @@ def authenticate(db: Session, email: str, password: str, ip: str) -> TokenRespon
     """Sign in. Too many wrong passwords for an account, or from one IP, block it for a while
     (HTTP 429) — checked first, so a blocked attacker learns nothing even from the right password.
     Unknown emails are counted the same way, so the lock reveals nothing about which accounts exist."""
-    normalised = _normalise(email)
+    normalised = normalise_email(email)
     key = login_limits.email_key(normalised)
     login_limits.check_allowed(db, key, ip)
     user = UserRepository(db).get_by_email(normalised)
@@ -40,83 +78,183 @@ def authenticate(db: Session, email: str, password: str, ip: str) -> TokenRespon
         if login_limits.record_failure(db, key, ip):
             activity.record(user_id, "login_locked")
         raise Unauthorized("Incorrect email or password")
+    # Checked only after the password matched, so it reveals nothing to someone guessing.
+    expires = user.temp_password_expires_at
+    if expires is not None and as_utc(expires) <= datetime.now(timezone.utc):
+        activity.record(user.id, "login_temp_password_expired")
+        raise Unauthorized("This temporary password has expired. Ask an administrator for a new one.")
     login_limits.record_success(db, key)
     activity.record(user.id, "login_success")
     return _token(user)
 
 
 def change_password(db: Session, user: User, current_password: str, new_password: str) -> TokenResponse:
-    """Change your own password. Every other session is signed out; the returned token keeps
-    this device signed in."""
+    """Change your own password (every role, the super admin included). Every other session is
+    signed out; the returned token keeps this device signed in."""
     if not verify_password(current_password, user.password_hash):
         raise InvalidInput("Current password is incorrect")
     if new_password == current_password:
         raise InvalidInput("New password must be different")
     user.password_hash = hash_password(new_password)
     user.must_change_password = False
+    user.temp_password_expires_at = None
     user.token_version += 1  # older tokens (other devices) stop working
     UserRepository(db).save()
     activity.record(user.id, "sessions_revoked", reason="password_changed")
     return _token(user)
 
 
-# ---------------------------------------------------------------- admin
+# ---------------------------------------------------------------- reading accounts
 def list_users(db: Session) -> list[User]:
     return UserRepository(db).list_by_role(Role.USER)
 
 
+def list_admins(db: Session) -> list[User]:
+    return UserRepository(db).list_admins()
+
+
 def get_managed_user(db: Session, user_id: int) -> User:
-    """A role=user account the admin manages. Admin accounts are never returned."""
+    """A role=user account (for reports, approvals, rates). Admin accounts are never returned."""
     user = UserRepository(db).get(user_id)
     if user is None or user.role != Role.USER:
         raise NotFound("User not found")
     return user
 
 
-def create_user(db: Session, body: UserCreate) -> User:
-    repo = UserRepository(db)
-    email = _normalise(body.email)
-    if repo.get_by_email(email) is not None:
-        raise Conflict("A user with this email already exists")
-    return repo.add(User(
-        email=email,
-        full_name=body.full_name.strip(),
-        password_hash=hash_password(body.temporary_password),
-        role=Role.USER,
-        must_change_password=True,  # user must replace the admin-known password on first sign-in
-    ))
-
-
-def set_active(db: Session, user_id: int, is_active: bool) -> User:
-    user = get_managed_user(db, user_id)
-    user.is_active = is_active
-    UserRepository(db).save()
+def _account(db: Session, user_id: int) -> User:
+    user = UserRepository(db).get(user_id)
+    if user is None:
+        raise NotFound("Account not found")
     return user
 
 
-def reset_password(db: Session, user_id: int, temporary_password: str) -> User:
-    user = get_managed_user(db, user_id)
-    user.password_hash = hash_password(temporary_password)
-    user.must_change_password = True
-    user.token_version += 1  # sign the user out everywhere
-    UserRepository(db).save()
-    activity.record(user.id, "sessions_revoked", reason="password_reset")
-    return user
+def _check_email_free(repo: UserRepository, email: str, exclude_id: int | None = None) -> None:
+    super_admin = repo.get_super_admin()
+    if super_admin is not None and super_admin.id != exclude_id and email == super_admin.email:
+        raise Forbidden("That email belongs to the super admin account")
+    existing = repo.get_by_email(email)
+    if existing is not None and existing.id != exclude_id:
+        raise Conflict("An account with this email already exists")
 
 
-def seed_admin(db: Session, email: str, password: str) -> None:
-    """Create the first admin from config if none exists. Admins are never created via the API."""
+# ---------------------------------------------------------------- managing accounts
+def create_account(db: Session, actor: User, body: AccountCreate, role: str) -> tuple[User, IssuedPassword]:
+    """Create a user or an admin with a system-generated temporary password (returned once)."""
+    authorize_create(actor, role)
     repo = UserRepository(db)
-    if repo.admin_exists():
+    email = normalise_email(body.email)
+    _check_email_free(repo, email)
+    user = User(email=email, full_name=body.full_name.strip(), role=role, password_hash="!", token_version=0)
+    issued = _issue_temp_password(user)
+    repo.stage(user)
+    audit.record(db, actor, AuditAction.CREATED, user,
+                 {"email": email, "full_name": user.full_name, "role": role,
+                  "temporary_password_expires_at": issued.expires_at})
+    repo.save()
+    db.refresh(user)
+    return user, issued
+
+
+def update_details(db: Session, actor: User, user_id: int, body: AccountUpdate) -> User:
+    target = _account(db, user_id)
+    authorize(actor, Perm.EDIT, target)
+    repo = UserRepository(db)
+    new_email = normalise_email(body.email) if body.email is not None else target.email
+    new_name = body.full_name.strip() if body.full_name is not None else target.full_name
+    if new_email != target.email:
+        _check_email_free(repo, new_email, exclude_id=target.id)
+    changes = audit.diff(email=(target.email, new_email), full_name=(target.full_name, new_name))
+    if not changes:
+        return target
+    target.email, target.full_name = new_email, new_name
+    audit.record(db, actor, AuditAction.EDITED, target, changes)
+    repo.save()
+    return target
+
+
+def set_active(db: Session, actor: User, user_id: int, is_active: bool) -> User:
+    """Deactivate or reactivate. A deactivated account can't sign in and its sessions stop working
+    at once; its history stays in reports."""
+    target = _account(db, user_id)
+    authorize(actor, Perm.SET_ACTIVE, target)
+    if target.is_active == is_active:
+        return target
+    target.is_active = is_active
+    audit.record(db, actor, AuditAction.REACTIVATED if is_active else AuditAction.DEACTIVATED, target,
+                 audit.diff(is_active=(not is_active, is_active)))
+    UserRepository(db).save()
+    return target
+
+
+def force_password_change(db: Session, actor: User, user_id: int) -> User:
+    """The account must choose a new password at its next sign-in (using its current one).
+    The admin never chooses or sees a password. Signs the account out everywhere."""
+    target = _account(db, user_id)
+    authorize(actor, Perm.FORCE_PASSWORD_CHANGE, target)
+    target.must_change_password = True
+    target.token_version += 1
+    audit.record(db, actor, AuditAction.PASSWORD_CHANGE_FORCED, target)
+    UserRepository(db).save()
+    return target
+
+
+def reset_password(db: Session, actor: User, user_id: int) -> tuple[User, IssuedPassword]:
+    """For a forgotten password: issue a new system-generated temporary password (returned once)."""
+    target = _account(db, user_id)
+    authorize(actor, Perm.RESET_PASSWORD, target)
+    issued = _issue_temp_password(target)
+    audit.record(db, actor, AuditAction.TEMPORARY_PASSWORD_ISSUED, target,
+                 {"temporary_password_expires_at": issued.expires_at})
+    UserRepository(db).save()
+    return target, issued
+
+
+def delete_account(db: Session, actor: User, user_id: int, confirm_email: str) -> None:
+    """Permanently remove an account and all its data (receipts, timesheets, uploaded files).
+    Safeguards: only already-deactivated accounts, and the email must be typed to confirm.
+    The audit entry keeps the account's email as text, so it survives the deletion."""
+    target = _account(db, user_id)
+    authorize(actor, Perm.DELETE, target)
+    if target.is_active:
+        raise Conflict("Deactivate the account before deleting it")
+    if normalise_email(confirm_email) != target.email:
+        raise InvalidInput("Type the account's email exactly to confirm")
+    repo = UserRepository(db)
+    files = repo.stored_file_paths(target.id)
+    audit.record(db, actor, AuditAction.DELETED, target,
+                 {"email": target.email, "full_name": target.full_name, "role": target.role})
+    repo.delete(target)
+    repo.save()
+    for path in files:  # after the commit: a failed delete never leaves rows pointing at missing files
+        storage.delete_image(path)
+
+
+# ---------------------------------------------------------------- the super admin
+def ensure_super_admin(db: Session, email: str, password: str) -> None:
+    """At startup: if there is no super admin, promote the ADMIN_EMAIL account (or create it with
+    ADMIN_PASSWORD). Once one exists this does nothing — afterwards only the recovery script
+    changes the super admin."""
+    repo = UserRepository(db)
+    if repo.get_super_admin() is not None:
         return
-    if not email or len(password) < 8:
-        logger.warning("No admin exists and ADMIN_EMAIL/ADMIN_PASSWORD (8+ chars) are not set — admin not created.")
+    if not email:
+        logger.warning("No super admin exists and ADMIN_EMAIL is not set — super admin not created.")
         return
-    repo.add(User(
-        email=_normalise(email),
-        full_name="Administrator",
-        password_hash=hash_password(password),
-        role=Role.ADMIN,
-        must_change_password=False,
-    ))
-    logger.info("Seeded admin account %s", email)
+    normalised = normalise_email(email)
+    existing = repo.get_by_email(normalised)
+    if existing is not None:
+        old_role = existing.role
+        existing.role = Role.SUPER_ADMIN
+        audit.record(db, audit.SYSTEM_STARTUP, AuditAction.PROMOTED_TO_SUPER_ADMIN, existing,
+                     audit.diff(role=(old_role, Role.SUPER_ADMIN)))
+        repo.save()
+        logger.info("Promoted %s to super admin", normalised)
+        return
+    if len(password) < 8:
+        logger.warning("No super admin exists and ADMIN_PASSWORD (8+ chars) is not set — super admin not created.")
+        return
+    user = repo.stage(User(email=normalised, full_name="Administrator", password_hash=hash_password(password),
+                           role=Role.SUPER_ADMIN, must_change_password=False))
+    audit.record(db, audit.SYSTEM_STARTUP, AuditAction.CREATED, user, {"email": normalised, "role": Role.SUPER_ADMIN})
+    repo.save()
+    logger.info("Created super admin %s", normalised)

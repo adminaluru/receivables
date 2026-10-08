@@ -3,6 +3,7 @@ import type { FormEvent } from 'react'
 import { Alert, Button, Stack, TextField } from '@mui/material'
 import { Navigate, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
+import { homeFor } from '../auth/roles'
 import { AuthShell } from '../components/AuthShell'
 import { APP_NAME } from '../components/Brand'
 
@@ -14,7 +15,7 @@ export function LoginPage() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
-  if (user) return <Navigate to={user.role === 'admin' ? '/admin' : '/'} replace />
+  if (user) return <Navigate to={homeFor(user.role)} replace />
 
   async function submit(e: FormEvent) {
     e.preventDefault()
@@ -22,7 +23,7 @@ export function LoginPage() {
     setError('')
     try {
       const me = await login(email, password)
-      navigate(me.must_change_password ? '/change-password' : me.role === 'admin' ? '/admin' : '/', { replace: true })
+      navigate(me.must_change_password ? '/change-password' : homeFor(me.role), { replace: true })
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Sign-in failed')
     } finally {

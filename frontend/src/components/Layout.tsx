@@ -11,11 +11,16 @@ import ScheduleOutlinedIcon from '@mui/icons-material/ScheduleOutlined'
 import PeopleOutlineIcon from '@mui/icons-material/PeopleOutlined'
 import FactCheckOutlinedIcon from '@mui/icons-material/FactCheckOutlined'
 import InsightsOutlinedIcon from '@mui/icons-material/InsightsOutlined'
+import HistoryOutlinedIcon from '@mui/icons-material/HistoryOutlined'
+import KeyOutlinedIcon from '@mui/icons-material/KeyOutlined'
 import LogoutIcon from '@mui/icons-material/Logout'
 import { Link as RouterLink, Navigate, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
-import type { Role } from '../api/types'
+import { homeFor, isAdminRole } from '../auth/roles'
 import { Brand } from './Brand'
+
+/** Which side of the app a layout serves. The admin portal is open to admins and the super admin. */
+type Portal = 'user' | 'admin'
 
 interface NavItem {
   to: string
@@ -25,7 +30,7 @@ interface NavItem {
   match?: string[]
 }
 
-const NAV: Record<Role, NavItem[]> = {
+const NAV: Record<Portal, NavItem[]> = {
   user: [
     { to: '/', label: 'Overview', icon: <DashboardOutlinedIcon fontSize="small" /> },
     { to: '/report', label: 'Weekly report', icon: <AssessmentOutlinedIcon fontSize="small" /> },
@@ -37,6 +42,7 @@ const NAV: Record<Role, NavItem[]> = {
     { to: '/admin', label: 'Users', icon: <PeopleOutlineIcon fontSize="small" />, match: ['/admin/users/'] },
     { to: '/admin/approvals', label: 'Approvals', icon: <FactCheckOutlinedIcon fontSize="small" />, match: ['/admin/timesheets/'] },
     { to: '/admin/activity', label: 'Activity', icon: <InsightsOutlinedIcon fontSize="small" /> },
+    { to: '/admin/audit', label: 'Audit', icon: <HistoryOutlinedIcon fontSize="small" /> },
   ],
 }
 
@@ -47,7 +53,7 @@ const initials = (name: string) =>
   name.split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((p) => p[0]!.toUpperCase()).join('')
 
 /** Shell for signed-in pages. Redirects to login, or to the password change screen when required. */
-export function Layout({ role }: { role: Role }) {
+export function Layout({ role }: { role: Portal }) {
   const { user, loading, logout } = useAuth()
   const location = useLocation()
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null)
@@ -55,7 +61,8 @@ export function Layout({ role }: { role: Role }) {
   if (loading) return null
   if (!user) return <Navigate to="/login" replace state={{ from: location.pathname }} />
   if (user.must_change_password) return <Navigate to="/change-password" replace />
-  if (user.role !== role) return <Navigate to={user.role === 'admin' ? '/admin' : '/'} replace />
+  const allowed = role === 'admin' ? isAdminRole(user.role) : user.role === 'user'
+  if (!allowed) return <Navigate to={homeFor(user.role)} replace />
 
   const displayName = user.full_name || user.email
 
@@ -70,7 +77,7 @@ export function Layout({ role }: { role: Role }) {
             </Box>
             {role === 'admin' && (
               <Typography variant="caption" sx={{ px: 1, py: 0.25, borderRadius: 1, bgcolor: 'primary.main', color: '#fff', fontWeight: 700 }}>
-                ADMIN
+                {user.role === 'super_admin' ? 'SUPER ADMIN' : 'ADMIN'}
               </Typography>
             )}
             <Box sx={{ flexGrow: 1 }} />
@@ -97,6 +104,10 @@ export function Layout({ role }: { role: Role }) {
           <Typography variant="body2" color="text.secondary">{user.email}</Typography>
         </Box>
         <Divider />
+        <MenuItem component={RouterLink} to="/change-password" onClick={() => setMenuAnchor(null)}>
+          <ListItemIcon><KeyOutlinedIcon fontSize="small" /></ListItemIcon>
+          Change password
+        </MenuItem>
         <MenuItem onClick={() => { setMenuAnchor(null); logout() }}>
           <ListItemIcon><LogoutIcon fontSize="small" /></ListItemIcon>
           Sign out

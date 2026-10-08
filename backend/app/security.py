@@ -84,4 +84,5 @@ def require_role(*roles: str) -> Callable[[User], User]:
 
 
 require_user = require_role(Role.USER)
-require_admin = require_role(Role.ADMIN)
+require_admin = require_role(*Role.ADMINS)          # admins and the super admin
+require_super_admin = require_role(Role.SUPER_ADMIN)

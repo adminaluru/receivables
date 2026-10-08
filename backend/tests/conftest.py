@@ -63,20 +63,33 @@ def login(client: TestClient, email: str, password: str) -> dict[str, str]:
 
 @pytest.fixture()
 def admin_headers(client: TestClient) -> dict[str, str]:
+    """The seeded ADMIN_EMAIL account — the SUPER ADMIN (it can do everything an admin can)."""
     return login(client, ADMIN_EMAIL, ADMIN_PASSWORD)
 
 
-def make_user(client: TestClient, admin_headers: dict[str, str], email: str) -> tuple[int, dict[str, str]]:
-    """Admin creates a user; the user changes the temp password; returns (user_id, auth headers)."""
-    r = client.post("/api/admin/users", headers=admin_headers,
-                    json={"email": email, "full_name": email.split("@")[0], "temporary_password": "temp-pass-1"})
+def _create_account(client: TestClient, creator_headers: dict[str, str], email: str, kind: str,
+                    password: str) -> tuple[int, dict[str, str]]:
+    """Create an account (kind = "users" | "admins"), sign in with the one-time temporary password,
+    set `password`; returns (id, auth headers)."""
+    r = client.post(f"/api/admin/{kind}", headers=creator_headers,
+                    json={"email": email, "full_name": email.split("@")[0]})
     assert r.status_code == 201, r.text
-    uid = r.json()["id"]
-    h = login(client, email, "temp-pass-1")
-    r = client.post("/api/auth/change-password", headers=h,
-                    json={"current_password": "temp-pass-1", "new_password": "real-pass-12"})
+    body = r.json()
+    uid, temp = body["user"]["id"], body["temporary_password"]
+    h = login(client, email, temp)
+    r = client.post("/api/auth/change-password", headers=h, json={"current_password": temp, "new_password": password})
     assert r.status_code == 200, r.text
-    return uid, login(client, email, "real-pass-12")
+    return uid, login(client, email, password)
+
+
+def make_user(client: TestClient, admin_headers: dict[str, str], email: str) -> tuple[int, dict[str, str]]:
+    """Admin creates a user; the user replaces the temporary password with "real-pass-12"."""
+    return _create_account(client, admin_headers, email, "users", "real-pass-12")
+
+
+def make_admin(client: TestClient, creator_headers: dict[str, str], email: str) -> tuple[int, dict[str, str]]:
+    """A regular admin (password "admin-pass-12")."""
+    return _create_account(client, creator_headers, email, "admins", "admin-pass-12")
 
 
 def upload(client: TestClient, headers: dict[str, str], content: bytes = FAKE_JPEG) -> dict:

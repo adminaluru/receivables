@@ -30,10 +30,10 @@ def test_own_password_change_keeps_this_device_and_signs_out_others(client: Test
 def test_admin_reset_signs_the_user_out_everywhere(client: TestClient, admin_headers: dict) -> None:
     uid, h = make_user(client, admin_headers, "u@x.com")
     assert client.get(ME, headers=h).status_code == 200
-    client.post(f"/api/admin/users/{uid}/reset-password", headers=admin_headers, json={"temporary_password": "temp-pass-9"})
+    temp = client.post(f"/api/admin/users/{uid}/reset-password", headers=admin_headers).json()["temporary_password"]
     assert client.get(ME, headers=h).status_code == 401
     assert client.get("/api/receipts", headers=h).status_code == 401
-    assert _login(client, "u@x.com", "temp-pass-9").json()["must_change_password"] is True
+    assert _login(client, "u@x.com", temp).json()["must_change_password"] is True
 
 
 def test_disabled_user_is_signed_out_immediately(client: TestClient, admin_headers: dict) -> None:
@@ -42,11 +42,14 @@ def test_disabled_user_is_signed_out_immediately(client: TestClient, admin_heade
     assert client.get(ME, headers=h).status_code == 401
 
 
-def test_revocations_are_in_the_activity_log(client: TestClient, admin_headers: dict) -> None:
+def test_revocations_are_logged(client: TestClient, admin_headers: dict) -> None:
     uid, _ = make_user(client, admin_headers, "u@x.com")
-    client.post(f"/api/admin/users/{uid}/reset-password", headers=admin_headers, json={"temporary_password": "temp-pass-9"})
+    client.post(f"/api/admin/users/{uid}/reset-password", headers=admin_headers)
     events = client.get("/api/admin/activity", headers=admin_headers).json()["events_by_type"]
-    assert events["sessions_revoked"] == 2  # first password change (in make_user) + the reset
+    assert events["sessions_revoked"] == 1  # the user's own password change (in make_user)
+    # the admin's reset is a privileged action: it is in the audit trail, not the usage log
+    actions = [e["action"] for e in client.get("/api/admin/audit", headers=admin_headers).json()]
+    assert actions.count("temporary_password_issued") == 1
 
 
 # ------------------------------------------------------------------ sign-in limits

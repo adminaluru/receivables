@@ -29,6 +29,9 @@ class Settings(BaseSettings):
     # Special characters in the password must then be URL-encoded (@ -> %40).
     database_url: str = ""
     # LangGraph pause/resume state only (not app data).
+    # Pilot/production: FastAPI also serves the built UI (frontend/dist) on the same port.
+    serve_frontend: bool = False
+    frontend_dist_dir: Path = BACKEND_DIR.parent / "frontend" / "dist"
     checkpoint_db_path: Path = BACKEND_DIR / "data" / "checkpoints.db"
     upload_dir: Path = BACKEND_DIR / "data" / "uploads"
     max_upload_mb: int = 10
@@ -50,8 +53,12 @@ class Settings(BaseSettings):
     jwt_secret: str = "change-me-in-env"
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 60 * 8
+    # The super admin account. At startup, if no super admin exists, this account is promoted
+    # (or created with ADMIN_PASSWORD). After that it is managed only by scripts/recover_super_admin.py.
     admin_email: str = ""
     admin_password: str = ""
+    # System-generated temporary passwords (new accounts, admin resets) stop working after this long.
+    temp_password_hours: int = Field(default=72, ge=1, le=720)
 
     # --- CORS (explicit allowlist, comma-separated) ---
     cors_origins: str = "http://localhost:5173"

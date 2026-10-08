@@ -94,10 +94,30 @@ class ChangePasswordRequest(BaseModel):
     new_password: str = Field(min_length=8, max_length=128)
 
 
-class UserCreate(BaseModel):
+# Account-management payloads forbid unknown fields: a smuggled "role" (or anything else) is a 422,
+# never silently ignored. The role of a new account comes from the route (/users or /admins).
+class AccountCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     email: EmailStr
     full_name: str = Field(default="", max_length=255)
-    temporary_password: str = Field(min_length=8, max_length=128)
+
+
+class AccountUpdate(BaseModel):
+    """Edit name and/or email. Omitted fields stay as they are."""
+    model_config = ConfigDict(extra="forbid")
+    email: EmailStr | None = None
+    full_name: str | None = Field(default=None, max_length=255)
+
+
+class ActiveUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    is_active: bool
+
+
+class DeleteAccountRequest(BaseModel):
+    """Typed confirmation: must equal the account's email (case-insensitive)."""
+    model_config = ConfigDict(extra="forbid")
+    confirm_email: str = Field(min_length=3, max_length=255)
 
 
 class UserOut(BaseModel):
@@ -108,7 +128,36 @@ class UserOut(BaseModel):
     role: str
     is_active: bool
     must_change_password: bool
+    temp_password_expires_at: datetime | None = None
     created_at: datetime
+
+
+class AccountWithPassword(BaseModel):
+    """Returned ONCE when an account is created or its temporary password is reset. The password
+    is system-generated, never stored in readable form, and can't be fetched again."""
+    user: UserOut
+    temporary_password: str
+    expires_at: datetime
+
+
+class AuditEntryOut(BaseModel):
+    id: int
+    created_at: datetime
+    actor_id: int | None
+    actor_email: str
+    action: str
+    target_id: int | None
+    target_email: str
+    target_role: str
+    changes: dict
+
+
+class NewAdminAlert(BaseModel):
+    audit_id: int
+    created_at: datetime
+    admin_id: int | None
+    admin_email: str
+    created_by_email: str
 
 
 # ---------------------------------------------------------------- receipts

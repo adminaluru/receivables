@@ -1,0 +1,62 @@
+"""Audit trail: record privileged account actions and read them back, filtered by who is asking.
+
+Unlike the usage log (services/activity.py), recording is NOT best-effort: the entry is written in
+the same transaction as the change, so a change is never committed without its audit entry.
+"""
+import json
+
+from sqlalchemy.orm import Session
+
+from app.models import AuditEntry, User
+from app.permissions import visible_audit_roles
+from app.repositories.audit import AuditRepository
+from app.schemas import AuditEntryOut, NewAdminAlert
+from app.timeutil import as_utc
+
+MAX_ENTRIES = 500
+SYSTEM_STARTUP = "system (startup)"
+SYSTEM_RECOVERY_SCRIPT = "system (recover_super_admin.py)"
+
+
+def record(db: Session, actor: User | str, action: str, target: User, changes: dict | None = None) -> None:
+    """Stage one entry in `db`'s transaction (the caller commits). `actor` is the acting user, or a
+    label for the system. `changes` holds changed fields only — never passwords or hashes."""
+    AuditRepository(db).add(AuditEntry(
+        actor_id=actor.id if isinstance(actor, User) else None,
+        actor_email=actor.email if isinstance(actor, User) else actor,
+        action=action,
+        target_id=target.id,
+        target_email=target.email,
+        target_role=target.role,
+        changes=json.dumps(changes or {}, default=str),
+    ))
+
+
+def diff(**fields: tuple[object, object]) -> dict[str, dict[str, object]]:
+    """{"field": {"from": old, "to": new}} for each field whose value actually changed."""
+    return {k: {"from": old, "to": new} for k, (old, new) in fields.items() if old != new}
+
+
+def _out(e: AuditEntry) -> AuditEntryOut:
+    try:
+        changes = json.loads(e.changes or "{}")
+    except json.JSONDecodeError:
+        changes = {}
+    return AuditEntryOut(id=e.id, created_at=as_utc(e.created_at), actor_id=e.actor_id, actor_email=e.actor_email,
+                         action=e.action, target_id=e.target_id, target_email=e.target_email,
+                         target_role=e.target_role, changes=changes)
+
+
+def entries_for(db: Session, viewer: User, limit: int = 200) -> list[AuditEntryOut]:
+    """Newest first. Filtered on the server by the TARGET of each action (see permissions)."""
+    limit = max(1, min(limit, MAX_ENTRIES))
+    return [_out(e) for e in AuditRepository(db).list_for_targets(visible_audit_roles(viewer), limit)]
+
+
+def new_admins(db: Session, limit: int = 50) -> list[NewAdminAlert]:
+    """Admin accounts that were created: who created whom, and when. Super admin only."""
+    return [
+        NewAdminAlert(audit_id=e.id, created_at=as_utc(e.created_at), admin_id=e.target_id,
+                      admin_email=e.target_email, created_by_email=e.actor_email)
+        for e in AuditRepository(db).admin_creations(limit)
+    ]
