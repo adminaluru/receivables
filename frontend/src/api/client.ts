@@ -4,9 +4,14 @@ import type {
   AccountWithPassword,
   ActivitySummary,
   AuditEntry,
+  EmployeeProfileOut,
+  InquiryIn,
+  InquiryOut,
   MonthlyOverview,
   NewAdminAlert,
   PayRates,
+  ProfileAssignmentIn,
+  ProfilePersonalIn,
   RateRequestReview,
   RateStatus,
   ReceiptDraft,
@@ -74,7 +79,9 @@ function errorMessage(body: unknown, fallback: string): string {
     if (typeof detail === 'string') return detail
     if (Array.isArray(detail)) {
       return detail
+        // Pydantic prefixes custom rule messages with "Value error, "; people only need the rule.
         .map((d) => (d && typeof d === 'object' && 'msg' in d ? String((d as { msg: unknown }).msg) : String(d)))
+        .map((m) => m.replace(/^Value error, /, ''))
         .join('; ')
     }
   }
@@ -212,6 +219,20 @@ export const api = {
     request<RateStatus>(`/api/admin/users/${userId}/rates/approve`, { method: 'POST', body: json(seen) }),
   rejectRates: (userId: number, comment: string) =>
     request<RateStatus>(`/api/admin/users/${userId}/rates/reject`, { method: 'POST', body: json({ comment }) }),
+  // the employee's own profile (landing page)
+  myProfile: () => request<EmployeeProfileOut>('/api/profile'),
+  updateMyContact: (body: ProfilePersonalIn) =>
+    request<EmployeeProfileOut>('/api/profile/contact', { method: 'PUT', body: json(body) }),
+  // admin: an employee's profile (role, responsibilities, client)
+  userProfile: (id: number) => request<EmployeeProfileOut>(`/api/admin/users/${id}/profile`),
+  updateUserProfile: (id: number, body: ProfileAssignmentIn) =>
+    request<EmployeeProfileOut>(`/api/admin/users/${id}/profile`, { method: 'PUT', body: json(body) }),
+  // public website forms (no sign-in)
+  submitInquiry: (body: InquiryIn) => request<{ ok: boolean }>('/api/inquiries', { method: 'POST', body: json(body) }),
+  // admin: website inquiries
+  inquiries: () => request<InquiryOut[]>('/api/admin/inquiries'),
+  setInquiryHandled: (id: number, handled: boolean) =>
+    request<InquiryOut>(`/api/admin/inquiries/${id}`, { method: 'PATCH', body: json({ handled }) }),
   // admin: activity log
   activity: (days = 14) => request<ActivitySummary>(`/api/admin/activity?days=${days}`),
   // admin: timesheet approvals (one row per submission)

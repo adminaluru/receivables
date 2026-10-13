@@ -60,6 +60,20 @@ class Settings(BaseSettings):
     # System-generated temporary passwords (new accounts, admin resets) stop working after this long.
     temp_password_hours: int = Field(default=72, ge=1, le=720)
 
+    # --- Website inquiries (Contact Us / Free Business Assessment) ---
+    # Email alerts go to INQUIRY_NOTIFY_TO (comma-separated) through this SMTP server. Leave SMTP_HOST
+    # blank to skip email; submissions are still saved and shown in the admin portal.
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    # true = implicit TLS (usually port 465); false = STARTTLS (usually port 587).
+    smtp_use_ssl: bool = False
+    smtp_from: str = ""
+    inquiry_notify_to: str = ""
+    # Spam brake: submissions accepted from one IP address per hour.
+    inquiry_max_per_ip_per_hour: int = Field(default=5, ge=1, le=100)
+
     # --- CORS (explicit allowlist, comma-separated) ---
     cors_origins: str = "http://localhost:5173"
 
@@ -106,6 +120,10 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def inquiry_recipients(self) -> list[str]:
+        return [a.strip() for a in self.inquiry_notify_to.split(",") if a.strip()]
 
 
 @lru_cache

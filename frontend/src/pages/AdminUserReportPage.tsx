@@ -1,5 +1,5 @@
-// Admin's read-only view of one user, in tabs: the monthly overview (same view the user sees on
-// their landing page), weekly spend with the receipts they SUBMITTED, and timesheet submissions.
+// Admin's view of one user, in tabs: their profile (role, responsibilities and client, which the
+// admin edits here), the monthly overview (same view the user sees), weekly spend with the receipts they SUBMITTED, and timesheet submissions.
 // Unsubmitted receipts and daily timesheet entries never show.
 import { useCallback, useEffect, useState } from 'react'
 import {
@@ -12,17 +12,18 @@ import { api } from '../api/client'
 import type { ReceiptOut, TimesheetReview, UserOut } from '../api/types'
 import { MonthlyOverviewView } from '../components/MonthlyOverviewView'
 import { PageHeader } from '../components/PageHeader'
+import { ProfileAssignmentForm } from '../components/ProfileAssignmentForm'
 import { TimesheetSubmissionsTable } from '../components/TimesheetSubmissionsTable'
 import { WeeklyReportView } from '../components/WeeklyReportView'
 import { formatCents, formatDay } from '../utils/format'
 
-type UserTab = 'overview' | 'spend' | 'timesheets'
-const TABS: UserTab[] = ['overview', 'spend', 'timesheets']
+type UserTab = 'profile' | 'overview' | 'spend' | 'timesheets'
+const TABS: UserTab[] = ['profile', 'overview', 'spend', 'timesheets']
 
 export function AdminUserReportPage() {
   const userId = Number(useParams().id)
   const [params, setParams] = useSearchParams()
-  const tab: UserTab = TABS.includes(params.get('tab') as UserTab) ? (params.get('tab') as UserTab) : 'overview'
+  const tab: UserTab = TABS.includes(params.get('tab') as UserTab) ? (params.get('tab') as UserTab) : 'profile'
   const [user, setUser] = useState<UserOut | null>(null)
   const [error, setError] = useState('')
   const [hours, setHours] = useState<TimesheetReview[] | null>(null)
@@ -54,14 +55,17 @@ export function AdminUserReportPage() {
       {error ? <Alert severity="error">{error}</Alert> : (
         <>
           <PageHeader title={user ? user.full_name || user.email : '…'}
-            subtitle={user?.full_name ? `${user.email} · read-only` : 'Read-only'} />
+            subtitle={user?.full_name ? user.email : undefined} />
           <Tabs value={tab} onChange={(_, v: UserTab) => setParams({ tab: v }, { replace: true })}
             sx={{ borderBottom: 1, borderColor: 'divider' }}>
+            <Tab value="profile" label="Profile" />
             <Tab value="overview" label="Overview" />
             <Tab value="spend" label="Weekly spend" />
             <Tab value="timesheets" label={hours?.some((s) => s.status === 'submitted')
               ? `Timesheets (${hours.filter((s) => s.status === 'submitted').length} waiting)` : 'Timesheets'} />
           </Tabs>
+
+          {tab === 'profile' && <ProfileAssignmentForm userId={userId} />}
 
           {tab === 'overview' && <MonthlyOverviewView load={loadOverview} forAdmin />}
 

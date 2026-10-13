@@ -311,3 +311,83 @@ export interface TimesheetHistoryRow extends WeekPay {
   overtime_minutes: number
   status: TimesheetStatus
 }
+
+// ---------------------------------------------------------------- website inquiries
+export type InquiryKind = 'contact' | 'assessment'
+export type InquiryEmailStatus = 'pending' | 'sent' | 'failed' | 'not_configured'
+
+/** A Contact Us or Free Business Assessment submission from the public site. */
+export interface InquiryIn {
+  kind: InquiryKind
+  topic: string
+  name: string
+  email: string
+  phone: string
+  subject: string
+  company: string
+  job_title: string
+  industry: string
+  best_day: string
+  best_time: string
+  message: string
+  /** Hidden from people; bots that fill it are dropped. */
+  website: string
+}
+
+export interface InquiryOut {
+  id: number
+  kind: InquiryKind
+  topic: string
+  name: string
+  email: string
+  phone: string
+  subject: string
+  company: string
+  job_title: string
+  industry: string
+  best_day: string
+  best_time: string
+  message: string
+  email_status: InquiryEmailStatus
+  handled_at: string | null
+  created_at: string
+}
+
+// ---------------------------------------------------------------- employee profile
+/** Contact details the employee keeps up to date. */
+export interface ProfilePersonalIn {
+  phone: string
+  address: string
+  emergency_contact_name: string
+  emergency_contact_phone: string
+}
+
+/** Role, responsibilities and client placement, set by admins. Dates are YYYY-MM-DD. */
+export interface ProfileAssignmentIn {
+  employee_code: string
+  job_title: string
+  department: string
+  employment_type: string
+  start_date: string | null
+  work_location: string
+  reports_to: string
+  /** One responsibility per line. */
+  responsibilities: string
+  client_name: string
+  client_project: string
+  client_address: string
+  client_manager_name: string
+  client_manager_email: string
+  client_manager_phone: string
+  assignment_start: string | null
+  assignment_end: string | null
+}
+
+export interface EmployeeProfileOut extends ProfilePersonalIn, ProfileAssignmentIn {
+  user_id: number
+  email: string
+  full_name: string
+  role: Role
+  /** null = nothing saved yet. */
+  updated_at: string | null
+}
