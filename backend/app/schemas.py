@@ -3,10 +3,12 @@
 Money crosses the API as integer cents. The LLM-facing schemas use dollars because
 models read and write receipts in dollars; conversion happens once, in the pipeline.
 """
+import re
 from datetime import date, datetime
 from enum import Enum
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, model_validator
 
 
 class Category(str, Enum):
@@ -434,3 +436,159 @@ class ActivitySummary(BaseModel):
     events_by_type: dict[str, int]
     by_day: list[ActivityDay]         # oldest first, zero-filled
     recent: list[ActivityEventOut]    # newest first
+
+
+# ---------------------------------------------------------------- shared field rules
+# Phone: digits with the usual separators (spaces, - . ( ) and a leading +), 7 to 15 digits
+# (the ITU E.164 maximum). Empty means "not given". Same rule as frontend/src/utils/validation.ts.
+_PHONE_CHARS = re.compile(r"^\+?[0-9\s().-]+$")
+# Names: letters (any language), spaces, apostrophes, hyphens and dots; at least one letter.
+_NAME_CHARS = re.compile(r"^[^\W\d_]+(?:[\s'.-]+[^\W\d_]+)*\.?$")
+
+
+def _phone(value: str) -> str:
+    if not value:
+        return value
+    digits = sum(c.isdigit() for c in value)
+    if not _PHONE_CHARS.match(value) or not 7 <= digits <= 15:
+        raise ValueError("Enter a valid phone number: digits only, with optional spaces, + ( ) - . (7 to 15 digits)")
+    return value
+
+
+def _person_name(value: str) -> str:
+    if value and not _NAME_CHARS.match(value):
+        raise ValueError("Enter a valid name: letters, spaces, apostrophes, hyphens and dots only")
+    return value
+
+
+Phone = Annotated[str, Field(default="", max_length=30), AfterValidator(_phone)]
+PersonName = Annotated[str, Field(max_length=200), AfterValidator(_person_name)]
+
+
+# ---------------------------------------------------------------- website inquiries
+# The choices offered on the two forms (same lists as frontend/src/site/InquiryPages.tsx).
+CONTACT_TOPICS = ("General", "Sales", "Support", "Employment")
+ASSESSMENT_CATEGORIES = (
+    "Supply Chain requires restructuring (Re-engineering)",
+    "Operations optimization (Process Improvement)",
+    "Under utilization of resources (Resource Optimization)",
+    "Marketing Plan using Probability Study (Marketing)",
+    "Improve Promotion/Warranty/Guarantee methods",
+    "Enhance Production, Materials, Inventory Planning",
+    "Improve Transportation, Logistics Planning (Planning)",
+    "Re-Strategizing business (Strategy Planning)",
+)
+
+
+class InquiryIn(BaseModel):
+    """A Contact Us or Free Business Assessment submission from the public site. The fields each
+    form marks as required are required here too, so the rules hold even if the page is bypassed."""
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    kind: Literal["contact", "assessment"]
+    topic: str = Field(default="", max_length=200)
+    name: PersonName = Field(min_length=1)
+    email: EmailStr
+    phone: Phone = ""
+    subject: str = Field(default="", max_length=300)
+    company: str = Field(default="", max_length=200)
+    job_title: str = Field(default="", max_length=200)
+    industry: str = Field(default="", max_length=200)
+    best_day: str = Field(default="", max_length=100)
+    best_time: str = Field(default="", max_length=100)
+    message: str = Field(default="", max_length=5000)
+    # Hidden field people never see; bots that fill every input give themselves away.
+    website: str = Field(default="", max_length=200)
+
+    @model_validator(mode="after")
+    def _required_for_form(self) -> "InquiryIn":
+        if self.kind == "contact":
+            if self.topic not in CONTACT_TOPICS:
+                raise ValueError(f"Send to must be one of: {', '.join(CONTACT_TOPICS)}")
+            if not self.subject:
+                raise ValueError("Subject is required")
+        else:
+            if self.topic not in ASSESSMENT_CATEGORIES:
+                raise ValueError("Choose a category from the list")
+            missing = [label for label, value in (("Company Name", self.company), ("Title", self.job_title),
+                                                  ("Industry", self.industry)) if not value]
+            if missing:
+                raise ValueError(f"{', '.join(missing)} {'is' if len(missing) == 1 else 'are'} required")
+        return self
+
+
+class InquiryAccepted(BaseModel):
+    ok: bool = True
+
+
+class InquiryOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    kind: str
+    topic: str
+    name: str
+    email: str
+    phone: str
+    subject: str
+    company: str
+    job_title: str
+    industry: str
+    best_day: str
+    best_time: str
+    message: str
+    email_status: str
+    handled_at: datetime | None
+    created_at: datetime
+
+
+class InquiryHandledUpdate(BaseModel):
+    handled: bool
+
+
+# ---------------------------------------------------------------- employee profile
+class ProfilePersonalIn(BaseModel):
+    """Contact details the employee maintains themselves."""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    phone: Phone = ""
+    address: str = Field(default="", max_length=1000)
+    emergency_contact_name: PersonName = ""
+    emergency_contact_phone: Phone = ""
+
+
+class ProfileAssignmentIn(BaseModel):
+    """Role, responsibilities and client placement, maintained by admins."""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    employee_code: str = Field(default="", max_length=50)
+    job_title: str = Field(default="", max_length=200)
+    department: str = Field(default="", max_length=200)
+    employment_type: Literal["", "Full-time", "Part-time", "Contract", "Intern"] = ""
+    start_date: date | None = None
+    work_location: str = Field(default="", max_length=200)
+    reports_to: str = Field(default="", max_length=200)
+    responsibilities: str = Field(default="", max_length=5000)
+    client_name: str = Field(default="", max_length=200)
+    client_project: str = Field(default="", max_length=200)
+    client_address: str = Field(default="", max_length=1000)
+    client_manager_name: PersonName = ""
+    client_manager_email: EmailStr | Literal[""] = ""
+    client_manager_phone: Phone = ""
+    assignment_start: date | None = None
+    assignment_end: date | None = None
+
+    @model_validator(mode="after")
+    def _assignment_dates_in_order(self) -> "ProfileAssignmentIn":
+        if self.assignment_end and not self.assignment_start:
+            raise ValueError("Set the assignment start date before its end date")
+        if self.assignment_start and self.assignment_end and self.assignment_end < self.assignment_start:
+            raise ValueError("Assignment end date can't be before its start date")
+        return self
+
+
+class EmployeeProfileOut(ProfilePersonalIn, ProfileAssignmentIn):
+    model_config = ConfigDict(extra="ignore")
+    user_id: int
+    email: str
+    full_name: str
+    role: str
+    updated_at: datetime | None

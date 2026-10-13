@@ -1,0 +1,27 @@
+"""Data access for employee profiles. The only module that queries the employee_profiles table."""
+from sqlalchemy.orm import Session
+
+from app.models import EmployeeProfile
+
+
+class ProfileRepository:
+    def __init__(self, db: Session) -> None:
+        self.db = db
+
+    def get(self, user_id: int) -> EmployeeProfile | None:
+        return self.db.get(EmployeeProfile, user_id)
+
+    def get_or_new(self, user_id: int) -> EmployeeProfile:
+        """The saved profile, or a new empty one staged in the session (saved on commit)."""
+        profile = self.get(user_id)
+        if profile is None:
+            # Apply column defaults now (SQLAlchemy only does it at INSERT), so an empty field reads
+            # as "" rather than None and audit diffs see no change where there is none.
+            defaults = {c.key: c.default.arg for c in EmployeeProfile.__table__.columns
+                        if c.default is not None and not callable(c.default.arg)}
+            profile = EmployeeProfile(user_id=user_id, **defaults)
+            self.db.add(profile)
+        return profile
+
+    def save(self) -> None:
+        self.db.commit()

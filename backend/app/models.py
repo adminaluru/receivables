@@ -254,3 +254,79 @@ class LoginFailure(Base):
     email_hash: Mapped[str] = mapped_column(String(64), index=True)
     ip: Mapped[str] = mapped_column(String(64), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
+
+
+class InquiryKind:
+    CONTACT = "contact"          # Contact Us form
+    ASSESSMENT = "assessment"    # Free Business Assessment form
+
+
+class EmailStatus:
+    PENDING = "pending"
+    SENT = "sent"
+    FAILED = "failed"
+    NOT_CONFIGURED = "not_configured"  # SMTP or INQUIRY_NOTIFY_TO not set in .env
+
+
+class Inquiry(Base):
+    """A message sent from the public website (Contact Us / Free Business Assessment).
+    Read in the admin portal's Inquiries page; an email alert is also sent when SMTP is configured."""
+    __tablename__ = "inquiries"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(20), index=True)
+    # Contact: "Send to" (General, Sales, ...). Assessment: the chosen category.
+    topic: Mapped[str] = mapped_column(String(200), default="")
+    name: Mapped[str] = mapped_column(String(200))
+    email: Mapped[str] = mapped_column(String(255))
+    phone: Mapped[str] = mapped_column(String(50), default="")
+    subject: Mapped[str] = mapped_column(String(300), default="")
+    company: Mapped[str] = mapped_column(String(200), default="")
+    job_title: Mapped[str] = mapped_column(String(200), default="")
+    industry: Mapped[str] = mapped_column(String(200), default="")
+    best_day: Mapped[str] = mapped_column(String(100), default="")
+    best_time: Mapped[str] = mapped_column(String(100), default="")
+    message: Mapped[str] = mapped_column(Text, default="")
+    ip: Mapped[str] = mapped_column(String(64), index=True)
+    email_status: Mapped[str] = mapped_column(String(20), default=EmailStatus.PENDING)
+    handled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
+
+
+
+class EmployeeProfile(Base):
+    """An employee's profile: their role and responsibilities and the client they work for
+    (maintained by admins), plus contact details the employee keeps up to date themselves.
+    One row per user, created on first save; no row = nothing filled in yet."""
+    __tablename__ = "employee_profiles"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+
+    # --- set by the employee
+    phone: Mapped[str] = mapped_column(String(50), default="")
+    address: Mapped[str] = mapped_column(Text, default="")
+    emergency_contact_name: Mapped[str] = mapped_column(String(200), default="")
+    emergency_contact_phone: Mapped[str] = mapped_column(String(50), default="")
+
+    # --- set by an admin: role and responsibilities
+    employee_code: Mapped[str] = mapped_column(String(50), default="")
+    job_title: Mapped[str] = mapped_column(String(200), default="")
+    department: Mapped[str] = mapped_column(String(200), default="")
+    employment_type: Mapped[str] = mapped_column(String(50), default="")
+    start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    work_location: Mapped[str] = mapped_column(String(200), default="")
+    reports_to: Mapped[str] = mapped_column(String(200), default="")
+    # One responsibility per line.
+    responsibilities: Mapped[str] = mapped_column(Text, default="")
+
+    # --- set by an admin: the client the employee is placed with
+    client_name: Mapped[str] = mapped_column(String(200), default="")
+    client_project: Mapped[str] = mapped_column(String(200), default="")
+    client_address: Mapped[str] = mapped_column(Text, default="")
+    client_manager_name: Mapped[str] = mapped_column(String(200), default="")
+    client_manager_email: Mapped[str] = mapped_column(String(255), default="")
+    client_manager_phone: Mapped[str] = mapped_column(String(50), default="")
+    assignment_start: Mapped[date | None] = mapped_column(Date, nullable=True)
+    assignment_end: Mapped[date | None] = mapped_column(Date, nullable=True)
+
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)

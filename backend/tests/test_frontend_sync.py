@@ -63,6 +63,10 @@ def _ts_fields(interface: str) -> set[str]:
     (schemas.AccountWithPassword, "AccountWithPassword"),
     (schemas.AuditEntryOut, "AuditEntry"),
     (schemas.NewAdminAlert, "NewAdminAlert"),
+    (schemas.InquiryIn, "InquiryIn"),
+    (schemas.InquiryOut, "InquiryOut"),
+    (schemas.ProfilePersonalIn, "ProfilePersonalIn"),
+    (schemas.ProfileAssignmentIn, "ProfileAssignmentIn"),
 ])
 def test_types_match_schemas(model, interface: str) -> None:
     assert _ts_fields(interface) == set(model.model_fields), interface

@@ -13,14 +13,14 @@ from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.images import mime_for
-from app.models import Role, TimesheetStatus, User
+from app.models import Inquiry, Role, TimesheetStatus, User
 from app.schemas import (
     AccountCreate, AccountUpdate, AccountWithPassword, ActiveUpdate, ActivitySummary, AuditEntryOut,
-    DeleteAccountRequest, MonthlyOverview, NewAdminAlert, RateRequestIn, RateRequestReview, RateStatus,
-    RejectRateRequest, ReceiptOut, ReturnTimesheetRequest, TimesheetReview, UserOut, WeeklyReport, WeekSummary,
+    DeleteAccountRequest, EmployeeProfileOut, InquiryHandledUpdate, InquiryOut, MonthlyOverview, NewAdminAlert, RateRequestIn,
+    ProfileAssignmentIn, RateRequestReview, RateStatus, RejectRateRequest, ReceiptOut, ReturnTimesheetRequest, TimesheetReview, UserOut, WeeklyReport, WeekSummary,
 )
 from app.security import require_admin, require_super_admin
-from app.services import activity, audit, overview, receipt_workflow, reports, timesheets
+from app.services import activity, audit, inquiries, overview, profiles, receipt_workflow, reports, timesheets
 from app.services import users as user_service
 from app.services.receipts import to_out
 
@@ -62,6 +62,20 @@ def update_account(
     user_id: int, body: AccountUpdate, admin: User = Depends(require_admin), db: Session = Depends(get_db)
 ) -> User:
     return user_service.update_details(db, admin, user_id, body)
+
+
+@router.get("/users/{user_id}/profile", response_model=EmployeeProfileOut)
+def get_profile(user_id: int, db: Session = Depends(get_db)) -> EmployeeProfileOut:
+    """Role, responsibilities, client placement and the employee's own contact details."""
+    return profiles.profile_for_admin(db, user_id)
+
+
+@router.put("/users/{user_id}/profile", response_model=EmployeeProfileOut)
+def update_profile(
+    user_id: int, body: ProfileAssignmentIn, admin: User = Depends(require_admin), db: Session = Depends(get_db)
+) -> EmployeeProfileOut:
+    """Set the employee's role, responsibilities and client. Contact details are the employee's own."""
+    return profiles.update_assignment(db, admin, user_id, body)
 
 
 @router.patch("/users/{user_id}/active", response_model=UserOut)
@@ -213,6 +227,18 @@ def reject_rates(
     status = timesheets.reject_rates(db, uid, body.comment)
     activity.record(admin.id, "rates_rejected", target_user_id=uid)
     return status
+
+
+# ---------------------------------------------------------------- website inquiries
+@router.get("/inquiries", response_model=list[InquiryOut])
+def list_inquiries(db: Session = Depends(get_db)) -> list[Inquiry]:
+    """Contact Us and Free Business Assessment submissions, newest first."""
+    return inquiries.list_recent(db)
+
+
+@router.patch("/inquiries/{inquiry_id}", response_model=InquiryOut)
+def set_inquiry_handled(inquiry_id: int, body: InquiryHandledUpdate, db: Session = Depends(get_db)) -> Inquiry:
+    return inquiries.set_handled(db, inquiry_id, body.handled)
 
 
 # ---------------------------------------------------------------- activity log

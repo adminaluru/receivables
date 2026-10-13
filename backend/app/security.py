@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 import bcrypt
 import jwt
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 
@@ -20,6 +20,16 @@ from app.repositories.users import UserRepository
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/token")
 
 _BCRYPT_MAX_BYTES = 72  # bcrypt ignores bytes beyond 72; reject rather than silently truncate
+
+
+def client_ip(request: Request) -> str:
+    """The visitor's IP, for sign-in limits and the inquiry spam brake. Behind Cloudflare Tunnel
+    (TRUST_CF_CONNECTING_IP=true) it comes from Cloudflare's header; otherwise from the connection."""
+    if get_settings().trust_cf_connecting_ip:
+        forwarded = request.headers.get("cf-connecting-ip", "").strip()
+        if forwarded:
+            return forwarded[:64]
+    return request.client.host if request.client else "unknown"
 
 
 def hash_password(plain: str) -> str:

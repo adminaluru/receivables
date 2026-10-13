@@ -4,8 +4,8 @@ import type { Role, UserOut } from '../api/types'
 
 export const isAdminRole = (role: Role): boolean => role === 'admin' || role === 'super_admin'
 
-/** Where an account lands after signing in. */
-export const homeFor = (role: Role): string => (isAdminRole(role) ? '/admin' : '/')
+/** Where an account lands after signing in: admins on Users, employees on their profile. */
+export const homeFor = (role: Role): string => (isAdminRole(role) ? '/admin' : '/profile')
 
 export type AccountAction = 'edit' | 'set_active' | 'force_password_change' | 'reset_password' | 'delete'
 

@@ -3,6 +3,7 @@ import type { ReactElement } from 'react'
 import {
   AppBar, Avatar, Box, Button, Container, Divider, IconButton, ListItemIcon, Menu, MenuItem, Stack, Toolbar, Typography,
 } from '@mui/material'
+import AccountCircleOutlinedIcon from '@mui/icons-material/AccountCircleOutlined'
 import AssessmentOutlinedIcon from '@mui/icons-material/AssessmentOutlined'
 import CloudUploadOutlinedIcon from '@mui/icons-material/CloudUploadOutlined'
 import DashboardOutlinedIcon from '@mui/icons-material/DashboardOutlined'
@@ -14,6 +15,7 @@ import InsightsOutlinedIcon from '@mui/icons-material/InsightsOutlined'
 import HistoryOutlinedIcon from '@mui/icons-material/HistoryOutlined'
 import KeyOutlinedIcon from '@mui/icons-material/KeyOutlined'
 import LogoutIcon from '@mui/icons-material/Logout'
+import MailOutlinedIcon from '@mui/icons-material/MailOutlined'
 import { Link as RouterLink, Navigate, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { homeFor, isAdminRole } from '../auth/roles'
@@ -32,6 +34,7 @@ interface NavItem {
 
 const NAV: Record<Portal, NavItem[]> = {
   user: [
+    { to: '/profile', label: 'My profile', icon: <AccountCircleOutlinedIcon fontSize="small" /> },
     { to: '/', label: 'Overview', icon: <DashboardOutlinedIcon fontSize="small" /> },
     { to: '/report', label: 'Weekly report', icon: <AssessmentOutlinedIcon fontSize="small" /> },
     { to: '/upload', label: 'Upload', icon: <CloudUploadOutlinedIcon fontSize="small" /> },
@@ -41,6 +44,7 @@ const NAV: Record<Portal, NavItem[]> = {
   admin: [
     { to: '/admin', label: 'Users', icon: <PeopleOutlineIcon fontSize="small" />, match: ['/admin/users/'] },
     { to: '/admin/approvals', label: 'Approvals', icon: <FactCheckOutlinedIcon fontSize="small" />, match: ['/admin/timesheets/'] },
+    { to: '/admin/inquiries', label: 'Inquiries', icon: <MailOutlinedIcon fontSize="small" /> },
     { to: '/admin/activity', label: 'Activity', icon: <InsightsOutlinedIcon fontSize="small" /> },
     { to: '/admin/audit', label: 'Audit', icon: <HistoryOutlinedIcon fontSize="small" /> },
   ],
@@ -59,7 +63,10 @@ export function Layout({ role }: { role: Portal }) {
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null)
 
   if (loading) return null
-  if (!user) return <Navigate to="/login" replace state={{ from: location.pathname }} />
+  // Signed-out visitors to the home page see the public landing page; deep links go to sign-in.
+  if (!user) return location.pathname === '/'
+    ? <Navigate to="/welcome" replace />
+    : <Navigate to="/login" replace state={{ from: location.pathname }} />
   if (user.must_change_password) return <Navigate to="/change-password" replace />
   const allowed = role === 'admin' ? isAdminRole(user.role) : user.role === 'user'
   if (!allowed) return <Navigate to={homeFor(user.role)} replace />
@@ -72,7 +79,7 @@ export function Layout({ role }: { role: Portal }) {
         sx={{ bgcolor: 'rgba(255,255,255,0.92)', backdropFilter: 'blur(8px)', borderBottom: 1, borderColor: 'divider' }}>
         <Container maxWidth="lg" disableGutters>
           <Toolbar sx={{ gap: 2, minHeight: { xs: 60, sm: 64 } }}>
-            <Box component={RouterLink} to={role === 'admin' ? '/admin' : '/'} sx={{ textDecoration: 'none', display: 'flex' }}>
+            <Box component={RouterLink} to={role === 'admin' ? '/admin' : '/profile'} sx={{ textDecoration: 'none', display: 'flex' }}>
               <Brand size={30} />
             </Box>
             {role === 'admin' && (
