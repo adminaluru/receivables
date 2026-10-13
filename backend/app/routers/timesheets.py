@@ -1,7 +1,7 @@
 """HTTP layer for the logged-in user's own timesheets (role=user)."""
 from datetime import date
 
-from fastapi import APIRouter, Depends, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
@@ -17,7 +17,7 @@ from app.schemas import (
     TimesheetWeekIn,
 )
 from app.security import require_user
-from app.services import activity, timesheets
+from app.services import activity, notifications, timesheets
 
 router = APIRouter(prefix="/api/timesheets", tags=["timesheets"])
 
@@ -89,9 +89,12 @@ def remove_screenshot(
 
 
 @router.post("/{week_start}/submit", response_model=TimesheetWeek)
-def submit_week(week_start: date, user: User = Depends(require_user), db: Session = Depends(get_db)) -> TimesheetWeek:
+def submit_week(
+    week_start: date, background: BackgroundTasks, user: User = Depends(require_user), db: Session = Depends(get_db)
+) -> TimesheetWeek:
     """Submit the days logged since the last submission, as a new row for the admin to approve.
     Those days lock until approved, or until the admin sends them back."""
     week = timesheets.submit_week(db, user.id, week_start)
     activity.record(user.id, "timesheet_submitted", week_start=week_start)
+    background.add_task(notifications.timesheet_submitted, user.id, week_start)
     return week

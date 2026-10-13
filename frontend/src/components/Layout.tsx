@@ -16,6 +16,7 @@ import HistoryOutlinedIcon from '@mui/icons-material/HistoryOutlined'
 import KeyOutlinedIcon from '@mui/icons-material/KeyOutlined'
 import LogoutIcon from '@mui/icons-material/Logout'
 import MailOutlinedIcon from '@mui/icons-material/MailOutlined'
+import NotificationsOutlinedIcon from '@mui/icons-material/NotificationsOutlined'
 import { Link as RouterLink, Navigate, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { homeFor, isAdminRole } from '../auth/roles'
@@ -30,12 +31,14 @@ interface NavItem {
   icon: ReactElement
   /** Other paths that belong to this section (for the active highlight). */
   match?: string[]
+  /** Shown to the super admin only. */
+  superOnly?: boolean
 }
 
 const NAV: Record<Portal, NavItem[]> = {
   user: [
     { to: '/profile', label: 'My profile', icon: <AccountCircleOutlinedIcon fontSize="small" /> },
-    { to: '/', label: 'Overview', icon: <DashboardOutlinedIcon fontSize="small" /> },
+    { to: '/overview', label: 'Overview', icon: <DashboardOutlinedIcon fontSize="small" /> },
     { to: '/report', label: 'Weekly report', icon: <AssessmentOutlinedIcon fontSize="small" /> },
     { to: '/upload', label: 'Upload', icon: <CloudUploadOutlinedIcon fontSize="small" /> },
     { to: '/receipts', label: 'Receipts', icon: <ReceiptLongOutlinedIcon fontSize="small" />, match: ['/receipts/'] },
@@ -47,6 +50,7 @@ const NAV: Record<Portal, NavItem[]> = {
     { to: '/admin/inquiries', label: 'Inquiries', icon: <MailOutlinedIcon fontSize="small" /> },
     { to: '/admin/activity', label: 'Activity', icon: <InsightsOutlinedIcon fontSize="small" /> },
     { to: '/admin/audit', label: 'Audit', icon: <HistoryOutlinedIcon fontSize="small" /> },
+    { to: '/admin/notifications', label: 'Notifications', icon: <NotificationsOutlinedIcon fontSize="small" />, superOnly: true },
   ],
 }
 
@@ -72,6 +76,7 @@ export function Layout({ role }: { role: Portal }) {
   if (!allowed) return <Navigate to={homeFor(user.role)} replace />
 
   const displayName = user.full_name || user.email
+  const nav = NAV[role].filter((n) => !n.superOnly || user.role === 'super_admin')
 
   return (
     <Box sx={{ minHeight: '100vh', bgcolor: 'background.default' }}>
@@ -89,7 +94,7 @@ export function Layout({ role }: { role: Portal }) {
             )}
             <Box sx={{ flexGrow: 1 }} />
             <Stack direction="row" spacing={0.5} sx={{ display: { xs: 'none', md: 'flex' } }}>
-              {NAV[role].map((n) => <NavButton key={n.to} item={n} active={isActive(n, location.pathname)} />)}
+              {nav.map((n) => <NavButton key={n.to} item={n} active={isActive(n, location.pathname)} />)}
             </Stack>
             <IconButton onClick={(e) => setMenuAnchor(e.currentTarget)} aria-label="Account menu" sx={{ ml: 1 }}>
               <Avatar sx={{ width: 34, height: 34, fontSize: '0.85rem', fontWeight: 700, bgcolor: 'primary.dark' }}>
@@ -99,7 +104,7 @@ export function Layout({ role }: { role: Portal }) {
           </Toolbar>
           {/* Compact nav row on phones and small tablets */}
           <Stack direction="row" spacing={0.5} sx={{ display: { xs: 'flex', md: 'none' }, px: 1.5, pb: 1, overflowX: 'auto' }}>
-            {NAV[role].map((n) => <NavButton key={n.to} item={n} active={isActive(n, location.pathname)} />)}
+            {nav.map((n) => <NavButton key={n.to} item={n} active={isActive(n, location.pathname)} />)}
           </Stack>
         </Container>
       </AppBar>

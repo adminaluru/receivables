@@ -74,6 +74,10 @@ class Settings(BaseSettings):
     # Spam brake: submissions accepted from one IP address per hour.
     inquiry_max_per_ip_per_hour: int = Field(default=5, ge=1, le=100)
 
+    # Address people use to open the app (e.g. https://receivables.example.com), for links in
+    # emails. Blank = emails are sent without links.
+    app_base_url: str = ""
+
     # --- CORS (explicit allowlist, comma-separated) ---
     cors_origins: str = "http://localhost:5173"
 

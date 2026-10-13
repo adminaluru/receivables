@@ -391,3 +391,21 @@ export interface EmployeeProfileOut extends ProfilePersonalIn, ProfileAssignment
   /** null = nothing saved yet. */
   updated_at: string | null
 }
+
+// ---------------------------------------------------------------- admin email notifications
+/** An admin (or the super admin) and which submission emails they receive. */
+export interface NotificationSettingOut {
+  id: number
+  email: string
+  full_name: string
+  role: Role
+  is_active: boolean
+  notify_timesheets: boolean
+  notify_expenses: boolean
+}
+
+export interface NotificationSettings {
+  /** false = SMTP isn't set up in backend/.env, so nothing is sent yet. */
+  email_configured: boolean
+  admins: NotificationSettingOut[]
+}

@@ -28,6 +28,14 @@ class TimesheetRepository:
             .order_by(TimeEntry.week_start, TimeEntry.work_date)
         ))
 
+    def list_between(self, user_id: int, first: date, last: date) -> list[TimeEntry]:
+        """The user's days from `first` to `last` (inclusive), in date order."""
+        return list(self.db.scalars(
+            select(TimeEntry)
+            .where(TimeEntry.user_id == user_id, TimeEntry.work_date >= first, TimeEntry.work_date <= last)
+            .order_by(TimeEntry.work_date)
+        ))
+
     def replace_unsubmitted(self, user_id: int, week_start: date, entries: list[TimeEntry]) -> None:
         """Swap the week's NOT-submitted rows for `entries` in one transaction; submitted days are
         untouched. Idempotent: replaced, never appended."""
@@ -55,6 +63,21 @@ class TimesheetRepository:
     def list_submissions(self, user_id: int) -> list[TimesheetSubmission]:
         return list(self.db.scalars(
             select(TimesheetSubmission).where(TimesheetSubmission.user_id == user_id).order_by(TimesheetSubmission.id)
+        ))
+
+    def list_submissions_overlapping(
+        self, user_id: int, first: date, last: date, statuses: tuple[str, ...]
+    ) -> list[TimesheetSubmission]:
+        """Submissions whose days touch the `first`..`last` range, oldest first."""
+        return list(self.db.scalars(
+            select(TimesheetSubmission)
+            .where(
+                TimesheetSubmission.user_id == user_id,
+                TimesheetSubmission.status.in_(statuses),
+                TimesheetSubmission.first_day <= last,
+                TimesheetSubmission.last_day >= first,
+            )
+            .order_by(TimesheetSubmission.first_day, TimesheetSubmission.id)
         ))
 
     def get_draft(self, user_id: int, week_start: date) -> TimesheetSubmission | None:

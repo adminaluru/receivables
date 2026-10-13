@@ -9,6 +9,8 @@ import type {
   InquiryOut,
   MonthlyOverview,
   NewAdminAlert,
+  NotificationSettingOut,
+  NotificationSettings,
   PayRates,
   ProfileAssignmentIn,
   ProfilePersonalIn,
@@ -229,6 +231,11 @@ export const api = {
     request<EmployeeProfileOut>(`/api/admin/users/${id}/profile`, { method: 'PUT', body: json(body) }),
   // public website forms (no sign-in)
   submitInquiry: (body: InquiryIn) => request<{ ok: boolean }>('/api/inquiries', { method: 'POST', body: json(body) }),
+  // super admin: who is emailed when employees submit timesheets or expenses
+  notificationSettings: () => request<NotificationSettings>('/api/admin/notifications'),
+  setNotifications: (adminId: number, notify_timesheets: boolean, notify_expenses: boolean) =>
+    request<NotificationSettingOut>(`/api/admin/notifications/${adminId}`,
+      { method: 'PUT', body: json({ notify_timesheets, notify_expenses }) }),
   // admin: website inquiries
   inquiries: () => request<InquiryOut[]>('/api/admin/inquiries'),
   setInquiryHandled: (id: number, handled: boolean) =>
@@ -239,6 +246,9 @@ export const api = {
   timesheetQueue: (status: TimesheetStatus = 'submitted') =>
     request<TimesheetReview[]>(`/api/admin/timesheets?status_filter=${status}`),
   userTimesheetSubmissions: (id: number) => request<TimesheetReview[]>(`/api/admin/users/${id}/timesheets`),
+  /** ZIP of daily hours and notes, submission totals and pay, and screenshots for start..end (YYYY-MM-DD). */
+  downloadUserTimesheets: (id: number, start: string, end: string) =>
+    request<Blob>(`/api/admin/users/${id}/timesheets/export?start=${start}&end=${end}`, {}, 120_000),
   timesheetReview: (submissionId: number) => request<TimesheetReview>(`/api/admin/timesheets/${submissionId}`),
   timesheetReviewScreenshot: (submissionId: number, attachmentId: number) =>
     request<Blob>(`/api/admin/timesheets/${submissionId}/attachments/${attachmentId}`),

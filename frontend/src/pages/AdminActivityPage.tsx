@@ -23,6 +23,7 @@ const EVENT_LABELS: Record<string, string> = {
   timesheet_submitted: 'Timesheet submitted',
   timesheet_approved: 'Timesheet approved',
   timesheet_returned: 'Timesheet sent back',
+  timesheets_exported: 'Timesheets downloaded',
   rates_requested: 'Pay rates requested',
   rates_approved: 'Pay rates approved',
   rates_rejected: 'Pay rates rejected',

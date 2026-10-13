@@ -67,6 +67,8 @@ def _ts_fields(interface: str) -> set[str]:
     (schemas.InquiryOut, "InquiryOut"),
     (schemas.ProfilePersonalIn, "ProfilePersonalIn"),
     (schemas.ProfileAssignmentIn, "ProfileAssignmentIn"),
+    (schemas.NotificationSettingOut, "NotificationSettingOut"),
+    (schemas.NotificationSettings, "NotificationSettings"),
 ])
 def test_types_match_schemas(model, interface: str) -> None:
     assert _ts_fields(interface) == set(model.model_fields), interface

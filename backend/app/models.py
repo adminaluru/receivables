@@ -58,6 +58,10 @@ class User(Base):
     # Stamped into every sign-in token. Bumped when the password changes or is reset, which makes
     # all older tokens invalid (signs the user out on other devices).
     token_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # Admins only: email this account when an employee submits a timesheet / expenses.
+    # Switched on and off by the super admin (Notifications page).
+    notify_timesheets: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    notify_expenses: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
     receipts: Mapped[list["Receipt"]] = relationship(back_populates="user", cascade="all, delete-orphan")
