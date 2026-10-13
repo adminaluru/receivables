@@ -186,18 +186,6 @@ def set_active(db: Session, actor: User, user_id: int, is_active: bool) -> User:
     return target
 
 
-def force_password_change(db: Session, actor: User, user_id: int) -> User:
-    """The account must choose a new password at its next sign-in (using its current one).
-    The admin never chooses or sees a password. Signs the account out everywhere."""
-    target = _account(db, user_id)
-    authorize(actor, Perm.FORCE_PASSWORD_CHANGE, target)
-    target.must_change_password = True
-    target.token_version += 1
-    audit.record(db, actor, AuditAction.PASSWORD_CHANGE_FORCED, target)
-    UserRepository(db).save()
-    return target
-
-
 def reset_password(db: Session, actor: User, user_id: int) -> tuple[User, IssuedPassword]:
     """For a forgotten password: issue a new system-generated temporary password (returned once)."""
     target = _account(db, user_id)

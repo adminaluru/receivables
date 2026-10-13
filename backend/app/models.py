@@ -221,7 +221,7 @@ class AuditAction:
     DEACTIVATED = "deactivated"
     REACTIVATED = "reactivated"
     TEMPORARY_PASSWORD_ISSUED = "temporary_password_issued"  # admin reset (the password itself is never stored)
-    PASSWORD_CHANGE_FORCED = "password_change_forced"
+    PASSWORD_CHANGE_FORCED = "password_change_forced"  # no longer offered; kept so older entries read correctly
     DELETED = "deleted"
     PROMOTED_TO_SUPER_ADMIN = "promoted_to_super_admin"      # startup, when no super admin existed
     RECOVERY_PASSWORD_RESET = "recovery_password_reset"      # scripts/recover_super_admin.py

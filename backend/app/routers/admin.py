@@ -89,11 +89,6 @@ def set_active(
     return user_service.set_active(db, admin, user_id, body.is_active)
 
 
-@router.post("/users/{user_id}/force-password-change", response_model=UserOut)
-def force_password_change(user_id: int, admin: User = Depends(require_admin), db: Session = Depends(get_db)) -> User:
-    return user_service.force_password_change(db, admin, user_id)
-
-
 @router.post("/users/{user_id}/reset-password", response_model=AccountWithPassword)
 def reset_password(user_id: int, admin: User = Depends(require_admin), db: Session = Depends(get_db)) -> AccountWithPassword:
     """New system-generated temporary password, shown once in this response."""

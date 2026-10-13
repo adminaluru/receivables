@@ -194,8 +194,6 @@ export const api = {
     request<UserOut>(`/api/admin/users/${id}`, { method: 'PATCH', body: json(changes) }),
   setUserActive: (id: number, is_active: boolean) =>
     request<UserOut>(`/api/admin/users/${id}/active`, { method: 'PATCH', body: json({ is_active }) }),
-  forcePasswordChange: (id: number) =>
-    request<UserOut>(`/api/admin/users/${id}/force-password-change`, { method: 'POST' }),
   resetUserPassword: (id: number) =>
     request<AccountWithPassword>(`/api/admin/users/${id}/reset-password`, { method: 'POST' }),
   /** Super admin only; the account must be deactivated and its email typed to confirm. */
