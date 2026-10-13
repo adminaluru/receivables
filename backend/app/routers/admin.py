@@ -4,11 +4,12 @@ activity log.
 
 Visibility (decided by the product owner): totals and reports include everything a user has
 entered — confirmed-but-unsubmitted receipts and not-yet-submitted hours too. Receipt images and
-details are visible only once submitted; daily timesheet entries and notes are never exposed."""
+details are visible only once submitted. Daily timesheet entries and notes are not shown on screen;
+they appear only in the timesheet download (ZIP), and every download is recorded in the activity log."""
 from datetime import date
 
 from fastapi import APIRouter, Depends, status
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from sqlalchemy.orm import Session
 
 from app.db import get_db
@@ -16,11 +17,14 @@ from app.images import mime_for
 from app.models import Inquiry, Role, TimesheetStatus, User
 from app.schemas import (
     AccountCreate, AccountUpdate, AccountWithPassword, ActiveUpdate, ActivitySummary, AuditEntryOut,
-    DeleteAccountRequest, EmployeeProfileOut, InquiryHandledUpdate, InquiryOut, MonthlyOverview, NewAdminAlert, RateRequestIn,
-    ProfileAssignmentIn, RateRequestReview, RateStatus, RejectRateRequest, ReceiptOut, ReturnTimesheetRequest, TimesheetReview, UserOut, WeeklyReport, WeekSummary,
+    DeleteAccountRequest, EmployeeProfileOut, InquiryHandledUpdate, InquiryOut, MonthlyOverview, NewAdminAlert,
+    NotificationSettingOut, NotificationSettings, NotificationUpdate, ProfileAssignmentIn, RateRequestIn,
+    RateRequestReview, RateStatus, ReceiptOut, RejectRateRequest, ReturnTimesheetRequest, TimesheetReview,
+    UserOut, WeekSummary, WeeklyReport,
 )
 from app.security import require_admin, require_super_admin
-from app.services import activity, audit, inquiries, overview, profiles, receipt_workflow, reports, timesheets
+from app.services import activity, audit, inquiries, notifications, overview, profiles, receipt_workflow, reports, timesheets
+from app.services.timesheet_export import export_timesheets
 from app.services import users as user_service
 from app.services.receipts import to_out
 
@@ -170,6 +174,19 @@ def user_timesheet_submissions(user_id: int, db: Session = Depends(get_db)) -> l
     return timesheets.user_submissions(db, user_service.get_managed_user(db, user_id).id)
 
 
+@router.get("/users/{user_id}/timesheets/export", response_class=Response,
+            responses={200: {"content": {"application/zip": {}}, "description": "ZIP of CSVs and screenshots"}})
+def export_user_timesheets(
+    user_id: int, start: date, end: date, admin: User = Depends(require_admin), db: Session = Depends(get_db)
+) -> Response:
+    """Download a period (e.g. a month or a week) as a ZIP: daily hours with notes, submission
+    totals and pay, and the attached screenshots."""
+    export = export_timesheets(db, user_id, start, end)
+    activity.record(admin.id, "timesheets_exported", target_user_id=user_id, start=start, end=end)
+    return Response(export.content, media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="{export.filename}"'})
+
+
 @router.get("/timesheets/{submission_id}", response_model=TimesheetReview)
 def timesheet_review(submission_id: int, db: Session = Depends(get_db)) -> TimesheetReview:
     return timesheets.get_review(db, submission_id)
@@ -227,6 +244,20 @@ def reject_rates(
     status = timesheets.reject_rates(db, uid, body.comment)
     activity.record(admin.id, "rates_rejected", target_user_id=uid)
     return status
+
+
+# ---------------------------------------------------------------- submission emails (super admin)
+@router.get("/notifications", response_model=NotificationSettings, dependencies=[Depends(require_super_admin)])
+def notification_settings(db: Session = Depends(get_db)) -> NotificationSettings:
+    """Which admins are emailed when employees submit timesheets or expenses."""
+    return notifications.settings(db)
+
+
+@router.put("/notifications/{admin_id}", response_model=NotificationSettingOut)
+def update_notification_setting(
+    admin_id: int, body: NotificationUpdate, admin: User = Depends(require_super_admin), db: Session = Depends(get_db)
+) -> NotificationSettingOut:
+    return notifications.update(db, admin, admin_id, body)
 
 
 # ---------------------------------------------------------------- website inquiries

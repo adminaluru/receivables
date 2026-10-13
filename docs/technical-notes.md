@@ -41,8 +41,10 @@ takes the days logged since the last one plus screenshots of the approved timesh
 days and **freezes hours, rates and pay** — the admin approves that exact amount and it never
 changes afterwards. A later batch's overtime counts the hours already submitted that week. Within a
 week the admin decides submissions oldest first; sending one back also sends back the later ones
-still waiting in that week (their overtime depended on it). Admins see weekly totals for everything,
-but never daily entries or notes.
+still waiting in that week (their overtime depended on it). On screen, admins see weekly totals but
+not daily entries or notes. The **timesheet download** (employee → Timesheets → Download, by month or
+week) is a ZIP with each day's hours and notes, submission totals and pay, and the screenshots; every
+download is recorded in the Activity log.
 
 **Receipt reading:** photos are shrunk (1600px) before the AI reads them; the original is stored.
 One AI call reads the receipt *and* categorises each item (a second call happens only for items it
@@ -56,6 +58,12 @@ Five wrong passwords for one account within 15 minutes block that account for th
 counted the same way, so the lock never reveals which accounts exist. Failed attempts store the
 email only as a hash. Limits are in `.env` (`LOGIN_*`); behind Cloudflare Tunnel set
 `TRUST_CF_CONNECTING_IP=true` so the limit applies per visitor rather than to the tunnel.
+
+**Submission emails** (super admin → Notifications): the super admin chooses, per admin (including
+themselves), who is emailed when an employee submits a timesheet and/or expenses. Off for everyone by
+default; changes are audited; deactivated admins are never emailed. Emails use the `SMTP_*` settings
+and link to the review page when `APP_BASE_URL` is set. Sending happens after the employee's request
+completes and never blocks or fails a submission.
 
 **Activity log** (admin → Activity): who signed in and what they did, per day — stored in the
 app's own database, counts only (no passwords or receipt content). Account management actions are

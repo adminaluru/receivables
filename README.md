@@ -17,8 +17,10 @@ expenses and hours and admins review and approve them.
 | **My profile**: role, responsibilities, client assignment, contact details | Manage users and admins |
 | Upload receipt photos; AI reads them, you review and confirm | Approve pay rates and timesheets |
 | Weekly and monthly reports of spending and hours | View each employee's reports and submitted receipts |
-| Log hours and submit timesheets with screenshots | Set each employee's role and client details |
+| Log hours and submit timesheets with screenshots | Download timesheets (month or week) with screenshots |
+| | Set each employee's role and client details |
 | | Read website inquiries; activity log and audit trail |
+| | Email alerts when employees submit timesheets or expenses (super admin chooses who gets them) |
 
 There is one **super admin** with full control, including managing admins.
 
@@ -91,7 +93,8 @@ All settings live in `backend\.env`; see `.env.example` for the full list.
 | `POSTGRES_*` | Database connection |
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` | The super admin account, created on first start |
 | `LLM_PROVIDER` / `LLM_MODEL` | Which AI reads receipts (`ollama`, `google_genai`, `mock`, …) |
-| `SMTP_*` / `INQUIRY_NOTIFY_TO` | Email alerts for website form submissions |
+| `SMTP_*` / `INQUIRY_NOTIFY_TO` | Email: website form alerts and admin submission alerts |
+| `APP_BASE_URL` | The app's address, so alert emails link straight to the review page |
 | `SERVE_FRONTEND` | `true` = the backend also serves the built website (single port, for hosting) |
 
 ## Tests

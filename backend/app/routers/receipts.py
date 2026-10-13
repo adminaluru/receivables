@@ -1,6 +1,6 @@
 """HTTP layer for receipts (role=user). No business logic and no database access here —
 parse the request, call the workflow service, shape the response."""
-from fastapi import APIRouter, Depends, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, UploadFile, status
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
@@ -10,7 +10,7 @@ from app.images import mime_for
 from app.models import User
 from app.schemas import ReceiptConfirm, ReceiptOut, SubmitWeekRequest, SubmitWeekResult, UploadAccepted
 from app.security import require_user
-from app.services import activity, receipt_queue
+from app.services import activity, notifications, receipt_queue
 from app.services import receipt_workflow as workflow
 from app.services.receipts import to_out
 
@@ -34,11 +34,13 @@ def upload_receipt(
 
 @router.post("/submit", response_model=SubmitWeekResult)
 def submit_week(
-    body: SubmitWeekRequest, user: User = Depends(require_user), db: Session = Depends(get_db)
+    body: SubmitWeekRequest, background: BackgroundTasks, user: User = Depends(require_user),
+    db: Session = Depends(get_db),
 ) -> SubmitWeekResult:
     """Send the week's confirmed receipts to the admin. They are locked afterwards."""
     result = workflow.submit_week(db, user.id, body.week_start)
     activity.record(user.id, "receipts_submitted", week_start=body.week_start, count=result.submitted_count)
+    background.add_task(notifications.expenses_submitted, user.id, result.week_start, result.submitted_count)
     return result
 
 

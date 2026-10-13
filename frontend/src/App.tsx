@@ -7,6 +7,7 @@ import { AdminActivityPage } from './pages/AdminActivityPage'
 import { AdminApprovalsPage } from './pages/AdminApprovalsPage'
 import { AdminAuditPage } from './pages/AdminAuditPage'
 import { AdminInquiriesPage } from './pages/AdminInquiriesPage'
+import { AdminNotificationsPage } from './pages/AdminNotificationsPage'
 import { AdminReceiptPage } from './pages/AdminReceiptPage'
 import { AdminTimesheetReviewPage } from './pages/AdminTimesheetReviewPage'
 import { AdminUserReportPage } from './pages/AdminUserReportPage'
@@ -67,8 +68,10 @@ export default function App() {
             <Route path="/change-password" element={<ChangePasswordPage />} />
 
             <Route element={<Layout role="user" />}>
+              {/* Employees always start on their profile, including when they open the app already signed in. */}
+              <Route path="/" element={<Navigate to="/profile" replace />} />
               <Route path="/profile" element={<ProfilePage />} />
-              <Route path="/" element={<OverviewPage />} />
+              <Route path="/overview" element={<OverviewPage />} />
               <Route path="/report" element={<DashboardPage />} />
               <Route path="/upload" element={<UploadPage />} />
               <Route path="/receipts" element={<ReceiptsPage />} />
@@ -85,6 +88,7 @@ export default function App() {
               <Route path="/admin/inquiries" element={<AdminInquiriesPage />} />
               <Route path="/admin/activity" element={<AdminActivityPage />} />
               <Route path="/admin/audit" element={<AdminAuditPage />} />
+              <Route path="/admin/notifications" element={<AdminNotificationsPage />} />
             </Route>
 
             <Route path="*" element={<NotFound />} />

@@ -592,3 +592,27 @@ class EmployeeProfileOut(ProfilePersonalIn, ProfileAssignmentIn):
     full_name: str
     role: str
     updated_at: datetime | None
+
+
+# ---------------------------------------------------------------- admin email notifications
+class NotificationSettingOut(BaseModel):
+    """One admin (or the super admin) and which submission emails they receive."""
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    email: str
+    full_name: str
+    role: str
+    is_active: bool
+    notify_timesheets: bool
+    notify_expenses: bool
+
+
+class NotificationSettings(BaseModel):
+    email_configured: bool  # False = SMTP not set up, so nothing is sent yet
+    admins: list[NotificationSettingOut]
+
+
+class NotificationUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    notify_timesheets: bool
+    notify_expenses: bool
