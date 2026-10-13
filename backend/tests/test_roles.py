@@ -37,7 +37,6 @@ def test_admin_cannot_touch_the_super_admin(client: TestClient, admin_headers: d
     _, h = regular_admin
     base = f"/api/admin/users/{SUPER_ID}"
     assert client.post(f"{base}/reset-password", headers=h).status_code == 403
-    assert client.post(f"{base}/force-password-change", headers=h).status_code == 403
     assert client.patch(base, headers=h, json={"full_name": "Hacked"}).status_code == 403
     assert client.patch(base, headers=h, json={"email": "mine@x.com"}).status_code == 403
     assert client.patch(f"{base}/active", headers=h, json={"is_active": False}).status_code == 403
@@ -92,11 +91,11 @@ def test_nobody_manages_their_own_account_through_admin_routes(client: TestClien
     uid, h = regular_admin
     assert client.patch(f"/api/admin/users/{uid}/active", headers=h, json={"is_active": False}).status_code == 403
     assert client.patch(f"/api/admin/users/{uid}", headers=h, json={"full_name": "Me"}).status_code == 403
-    assert client.post(f"/api/admin/users/{uid}/force-password-change", headers=h).status_code == 403
+    assert client.post(f"/api/admin/users/{uid}/reset-password", headers=h).status_code == 403
     # the super admin can't change itself from the UI either (recovery script only)
     assert client.patch(f"/api/admin/users/{SUPER_ID}", headers=admin_headers, json={"full_name": "Me"}).status_code == 403
     assert client.patch(f"/api/admin/users/{SUPER_ID}/active", headers=admin_headers, json={"is_active": False}).status_code == 403
-    assert client.post(f"/api/admin/users/{SUPER_ID}/force-password-change", headers=admin_headers).status_code == 403
+    assert client.post(f"/api/admin/users/{SUPER_ID}/reset-password", headers=admin_headers).status_code == 403
     assert client.request("DELETE", f"/api/admin/users/{SUPER_ID}", headers=admin_headers,
                           json={"confirm_email": ADMIN_EMAIL}).status_code == 403
     _super_unchanged(client)
@@ -118,7 +117,7 @@ def test_admin_cannot_read_or_alter_protected_audit_entries(client: TestClient, 
 def test_users_cannot_reach_any_admin_route(client: TestClient, admin_headers: dict) -> None:
     _, uh = make_user(client, admin_headers, "u@x.com")
     for method, url in (("GET", "/api/admin/admins"), ("POST", "/api/admin/admins"), ("GET", "/api/admin/audit"),
-                        ("POST", f"/api/admin/users/{SUPER_ID}/force-password-change")):
+                        ("POST", f"/api/admin/users/{SUPER_ID}/reset-password")):
         assert client.request(method, url, headers=uh, json={"email": "z@x.com"}).status_code == 403
 
 
@@ -208,25 +207,6 @@ def test_deactivate_and_reactivate_user_keeps_history(client: TestClient, admin_
     assert client.post("/api/auth/login", json={"email": "u@x.com", "password": "real-pass-12"}).status_code == 200
     actions = [e["action"] for e in _audit(client, h)]
     assert "deactivated" in actions and "reactivated" in actions
-
-
-def test_force_password_change_on_user_and_admin(client: TestClient, admin_headers: dict, regular_admin) -> None:
-    _, h = regular_admin
-    user_id, uh = make_user(client, admin_headers, "u@x.com")
-    other_admin, ah = make_admin(client, admin_headers, "ops2@x.com")
-    for target, headers, email, password in ((user_id, uh, "u@x.com", "real-pass-12"),
-                                             (other_admin, ah, "ops2@x.com", "admin-pass-12")):
-        r = client.post(f"/api/admin/users/{target}/force-password-change", headers=h)
-        assert r.status_code == 200 and "temporary_password" not in r.text  # the admin never sees a password
-        assert client.get(ME, headers=headers).status_code == 401              # signed out
-        again = client.post("/api/auth/login", json={"email": email, "password": password})
-        assert again.json()["must_change_password"] is True                    # their own password still works...
-        h2 = {"Authorization": f"Bearer {again.json()['access_token']}"}
-        blocked = "/api/admin/users" if target == other_admin else "/api/receipts"
-        assert client.get(blocked, headers=h2).status_code == 403              # nothing works until changed
-        r = client.post("/api/auth/change-password", headers=h2, json={"current_password": password, "new_password": "fresh-pass-99"})
-        assert r.status_code == 200                                            # ...until they choose a new one
-    assert sum(e["action"] == "password_change_forced" for e in _audit(client, admin_headers)) == 2
 
 
 def test_admin_resets_a_user_and_super_admin_resets_an_admin(client: TestClient, admin_headers: dict, regular_admin) -> None:

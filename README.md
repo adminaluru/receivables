@@ -18,6 +18,7 @@ expenses and hours and admins review and approve them.
 | Upload receipt photos; AI reads them, you review and confirm | Approve pay rates and timesheets |
 | Weekly and monthly reports of spending and hours | View each employee's reports and submitted receipts |
 | Log hours and submit timesheets with screenshots | Download timesheets (month or week) with screenshots |
+| Request advances; see what's paid and still owed on Overview | Approve advances, record payouts and repayments |
 | | Set each employee's role and client details |
 | | Read website inquiries; activity log and audit trail |
 | | Email alerts when employees submit timesheets or expenses (super admin chooses who gets them) |

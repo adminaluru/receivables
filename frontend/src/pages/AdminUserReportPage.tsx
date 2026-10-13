@@ -9,7 +9,8 @@ import {
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import { Link as RouterLink, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
-import type { ReceiptOut, TimesheetReview, UserOut } from '../api/types'
+import type { AdvanceSummary, ReceiptOut, TimesheetReview, UserOut } from '../api/types'
+import { AdvanceTable } from '../components/Advances'
 import { MonthlyOverviewView } from '../components/MonthlyOverviewView'
 import { PageHeader } from '../components/PageHeader'
 import { ProfileAssignmentForm } from '../components/ProfileAssignmentForm'
@@ -31,6 +32,12 @@ export function AdminUserReportPage() {
   const [hoursError, setHoursError] = useState('')
   const load = useCallback((day: string) => api.userWeeklyReport(userId, day), [userId])
   const loadOverview = useCallback((day: string) => api.userMonthlyOverview(userId, day), [userId])
+  const [advances, setAdvances] = useState<AdvanceSummary | null>(null)
+  const [advancesError, setAdvancesError] = useState('')
+  useEffect(() => {
+    api.userAdvances(userId).then(setAdvances)
+      .catch((e) => setAdvancesError(e instanceof Error ? e.message : 'Could not load advances'))
+  }, [userId])
 
   useEffect(() => {
     api.listUsers()
@@ -68,7 +75,12 @@ export function AdminUserReportPage() {
 
           {tab === 'profile' && <ProfileAssignmentForm userId={userId} />}
 
-          {tab === 'overview' && <MonthlyOverviewView load={loadOverview} forAdmin />}
+          {tab === 'overview' && (
+            <Stack spacing={2}>
+              <MonthlyOverviewView load={loadOverview} forAdmin advances={advances} />
+              <UserAdvances summary={advances} error={advancesError} />
+            </Stack>
+          )}
 
           {tab === 'spend' && (
             <WeeklyReportView load={load}>
@@ -158,6 +170,23 @@ function SubmittedReceipts({ userId, weekStart }: { userId: number; weekStart: s
           The weekly totals above include every receipt the user has confirmed, submitted or not.
         </Typography>
       </CardContent>
+    </Card>
+  )
+}
+
+/** Read-only list of one employee's advances, under their Overview. Managed on the Advances page. */
+function UserAdvances({ summary, error }: { summary: AdvanceSummary | null; error: string }) {
+  if (error) return <Alert severity="error">{error}</Alert>
+  if (!summary) return null
+  return (
+    <Card variant="outlined">
+      <CardContent sx={{ pb: 0 }}>
+        <Typography variant="subtitle1">Advances</Typography>
+        <Typography variant="body2" color="text.secondary">
+          Approve requests and record payouts and repayments on the <RouterLink to="/admin/advances">Advances</RouterLink> page.
+        </Typography>
+      </CardContent>
+      <AdvanceTable advances={summary.advances} empty="No advances for this employee." />
     </Card>
   )
 }

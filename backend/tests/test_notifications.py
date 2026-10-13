@@ -27,9 +27,9 @@ def outbox(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
     config.get_settings.cache_clear()
 
 
-def _set(client: TestClient, headers: dict, admin_id: int, timesheets: bool, expenses: bool):
+def _set(client: TestClient, headers: dict, admin_id: int, timesheets: bool, expenses: bool, advances: bool = False):
     return client.put(f"{SETTINGS}/{admin_id}", headers=headers,
-                      json={"notify_timesheets": timesheets, "notify_expenses": expenses})
+                      json={"notify_timesheets": timesheets, "notify_expenses": expenses, "notify_advances": advances})
 
 
 def _super_id(client: TestClient, headers: dict) -> int:
@@ -128,3 +128,24 @@ def test_only_the_super_admin_manages_notifications(client: TestClient, admin_he
     [entry] = [e for e in client.get("/api/admin/audit", headers=admin_headers).json()
                if e["target_email"] == "ops@x.com" and e["action"] == "edited"]
     assert entry["changes"] == {"notify_timesheets": {"from": False, "to": True}}
+
+
+def test_advance_request_emails_advance_subscribers(client: TestClient, admin_headers: dict, outbox: list) -> None:
+    ops_id, _ = make_admin(client, admin_headers, "ops@x.com")
+    _set(client, admin_headers, ops_id, False, False, True)
+    _set(client, admin_headers, _super_id(client, admin_headers), True, True, False)  # not advances
+    _, h = make_user(client, admin_headers, "jane@x.com")
+    r = client.post("/api/advances", headers=h, json={
+        "category": "Accommodation", "amount_cents": 125050, "reason": "Hotel for the Dallas project", "needed_by": None})
+    assert r.status_code == 201
+    [mail] = outbox
+    assert mail["to"] == ["ops@x.com"]
+    assert mail["subject"] == "Advance requested: jane, $1,250.50 (Accommodation)"
+    assert "Hotel for the Dallas project" in mail["body"] and "https://app.example.com/admin/advances" in mail["body"]
+
+
+def test_saving_switches_requires_all_three(client: TestClient, admin_headers: dict) -> None:
+    """An older page sending only two switches must not silently turn the third off."""
+    r = client.put(f"{SETTINGS}/{_super_id(client, admin_headers)}", headers=admin_headers,
+                   json={"notify_timesheets": True, "notify_expenses": True})
+    assert r.status_code == 422

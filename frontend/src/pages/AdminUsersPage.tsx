@@ -17,7 +17,7 @@ import { PageHeader } from '../components/PageHeader'
 type Kind = 'user' | 'admin'
 const formatWhen = (iso: string) => new Date(iso).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })
 
-/** A plain confirmation (deactivate, force password change…). */
+/** A plain confirmation (deactivate, reactivate…). */
 interface Pending {
   title: string
   body: string
@@ -83,14 +83,6 @@ export function AdminUsersPage() {
             confirm: 'Generate temporary password', run: () => resetPassword(target), done: '',
           })}>Reset password</Button>
         )}
-        {can(me!, 'force_password_change', target) && (
-          <Button size="small" onClick={() => setPending({
-            title: `Require ${name} to change their password?`,
-            body: 'They are signed out now and must choose a new password at their next sign-in, using their current one. You never see or choose it.',
-            confirm: 'Require change', run: () => api.forcePasswordChange(target.id),
-            done: `${target.email} must choose a new password at next sign-in.`,
-          })}>Force change</Button>
-        )}
         {can(me!, 'set_active', target) && (target.is_active ? (
           <Button size="small" color="error" onClick={() => setPending({
             title: `Deactivate ${name}?`,
@@ -118,7 +110,7 @@ export function AdminUsersPage() {
         title="Accounts"
         subtitle={isSuper
           ? 'Users and admins. As super admin you can also deactivate or remove admins and delete deactivated accounts.'
-          : 'Create users and admins, edit details, reset or force password changes, and deactivate users.'}
+          : 'Create users and admins, edit details, reset passwords, and deactivate users.'}
         actions={<>
           <Button variant="outlined" onClick={() => setCreateKind('admin')}>Create admin</Button>
           <Button variant="contained" onClick={() => setCreateKind('user')}>Create user</Button>

@@ -16,14 +16,15 @@ from app.db import get_db
 from app.images import mime_for
 from app.models import Inquiry, Role, TimesheetStatus, User
 from app.schemas import (
-    AccountCreate, AccountUpdate, AccountWithPassword, ActiveUpdate, ActivitySummary, AuditEntryOut,
-    DeleteAccountRequest, EmployeeProfileOut, InquiryHandledUpdate, InquiryOut, MonthlyOverview, NewAdminAlert,
-    NotificationSettingOut, NotificationSettings, NotificationUpdate, ProfileAssignmentIn, RateRequestIn,
-    RateRequestReview, RateStatus, ReceiptOut, RejectRateRequest, ReturnTimesheetRequest, TimesheetReview,
-    UserOut, WeekSummary, WeeklyReport,
+    AccountCreate, AccountUpdate, AccountWithPassword, ActiveUpdate, ActivitySummary, AdvanceOut, AdvancePaidIn,
+    AdvanceRecordIn, AdvanceRejectIn, AdvanceSummary, AuditEntryOut, DeleteAccountRequest, EmployeeProfileOut,
+    InquiryHandledUpdate, InquiryOut, MonthlyOverview, NewAdminAlert, NotificationSettingOut,
+    NotificationSettings, NotificationUpdate, ProfileAssignmentIn, RateRequestIn, RateRequestReview, RateStatus,
+    ReceiptOut, RejectRateRequest, RepaymentIn, ReturnTimesheetRequest, TimesheetReview, UserOut, WeekSummary,
+    WeeklyReport,
 )
 from app.security import require_admin, require_super_admin
-from app.services import activity, audit, inquiries, notifications, overview, profiles, receipt_workflow, reports, timesheets
+from app.services import activity, advances, audit, inquiries, notifications, overview, profiles, receipt_workflow, reports, timesheets
 from app.services.timesheet_export import export_timesheets
 from app.services import users as user_service
 from app.services.receipts import to_out
@@ -87,11 +88,6 @@ def set_active(
     user_id: int, body: ActiveUpdate, admin: User = Depends(require_admin), db: Session = Depends(get_db)
 ) -> User:
     return user_service.set_active(db, admin, user_id, body.is_active)
-
-
-@router.post("/users/{user_id}/force-password-change", response_model=UserOut)
-def force_password_change(user_id: int, admin: User = Depends(require_admin), db: Session = Depends(get_db)) -> User:
-    return user_service.force_password_change(db, admin, user_id)
 
 
 @router.post("/users/{user_id}/reset-password", response_model=AccountWithPassword)
@@ -244,6 +240,62 @@ def reject_rates(
     status = timesheets.reject_rates(db, uid, body.comment)
     activity.record(admin.id, "rates_rejected", target_user_id=uid)
     return status
+
+
+# ---------------------------------------------------------------- advances
+@router.get("/advances", response_model=list[AdvanceOut])
+def list_advances(status_filter: str | None = None, user_id: int | None = None,
+                  db: Session = Depends(get_db)) -> list[AdvanceOut]:
+    """All advances, newest first. `status_filter`: requested, approved, rejected, paid, settled,
+    outstanding (paid, not yet repaid) or all."""
+    return advances.list_advances(db, status_filter, user_id)
+
+
+@router.get("/users/{user_id}/advances", response_model=AdvanceSummary)
+def user_advances(user_id: int, db: Session = Depends(get_db)) -> AdvanceSummary:
+    return advances.user_summary(db, user_id)
+
+
+@router.post("/advances", response_model=AdvanceOut, status_code=status.HTTP_201_CREATED)
+def record_advance(body: AdvanceRecordIn, admin: User = Depends(require_admin), db: Session = Depends(get_db)) -> AdvanceOut:
+    """Record an advance that was already given to an employee (skips the request step)."""
+    advance = advances.record_paid_advance(db, admin, body)
+    activity.record(admin.id, "advance_recorded", advance_id=advance.id, target_user_id=body.user_id)
+    return advance
+
+
+@router.post("/advances/{advance_id}/approve", response_model=AdvanceOut)
+def approve_advance(advance_id: int, admin: User = Depends(require_admin), db: Session = Depends(get_db)) -> AdvanceOut:
+    advance = advances.approve(db, admin, advance_id)
+    activity.record(admin.id, "advance_approved", advance_id=advance_id)
+    return advance
+
+
+@router.post("/advances/{advance_id}/reject", response_model=AdvanceOut)
+def reject_advance(
+    advance_id: int, body: AdvanceRejectIn, admin: User = Depends(require_admin), db: Session = Depends(get_db)
+) -> AdvanceOut:
+    advance = advances.reject(db, admin, advance_id, body.comment)
+    activity.record(admin.id, "advance_rejected", advance_id=advance_id)
+    return advance
+
+
+@router.post("/advances/{advance_id}/paid", response_model=AdvanceOut)
+def mark_advance_paid(
+    advance_id: int, body: AdvancePaidIn, admin: User = Depends(require_admin), db: Session = Depends(get_db)
+) -> AdvanceOut:
+    advance = advances.mark_paid(db, admin, advance_id, body)
+    activity.record(admin.id, "advance_paid", advance_id=advance_id)
+    return advance
+
+
+@router.post("/advances/{advance_id}/repayments", response_model=AdvanceOut)
+def record_repayment(
+    advance_id: int, body: RepaymentIn, admin: User = Depends(require_admin), db: Session = Depends(get_db)
+) -> AdvanceOut:
+    advance = advances.record_repayment(db, admin, advance_id, body)
+    activity.record(admin.id, "advance_repayment_recorded", advance_id=advance_id, amount_cents=body.amount_cents)
+    return advance
 
 
 # ---------------------------------------------------------------- submission emails (super admin)

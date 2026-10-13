@@ -62,6 +62,7 @@ class User(Base):
     # Switched on and off by the super admin (Notifications page).
     notify_timesheets: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     notify_expenses: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    notify_advances: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
     receipts: Mapped[list["Receipt"]] = relationship(back_populates="user", cascade="all, delete-orphan")
@@ -221,7 +222,7 @@ class AuditAction:
     DEACTIVATED = "deactivated"
     REACTIVATED = "reactivated"
     TEMPORARY_PASSWORD_ISSUED = "temporary_password_issued"  # admin reset (the password itself is never stored)
-    PASSWORD_CHANGE_FORCED = "password_change_forced"
+    PASSWORD_CHANGE_FORCED = "password_change_forced"  # no longer offered; kept so older entries read correctly
     DELETED = "deleted"
     PROMOTED_TO_SUPER_ADMIN = "promoted_to_super_admin"      # startup, when no super admin existed
     RECOVERY_PASSWORD_RESET = "recovery_password_reset"      # scripts/recover_super_admin.py
@@ -334,3 +335,74 @@ class EmployeeProfile(Base):
     assignment_end: Mapped[date | None] = mapped_column(Date, nullable=True)
 
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
+
+
+class AdvanceCategory:
+    SALARY = "Salary"
+    TRAVEL = "Travel"
+    ACCOMMODATION = "Accommodation"
+    EXPENSES = "Expenses"
+    OTHER = "Other"
+    ALL = (SALARY, TRAVEL, ACCOMMODATION, EXPENSES, OTHER)
+
+
+class AdvanceStatus:
+    REQUESTED = "requested"  # employee asked; waiting for an admin
+    APPROVED = "approved"    # admin agreed; not paid out yet
+    REJECTED = "rejected"    # admin said no (with a reason)
+    PAID = "paid"            # money given to the employee; repayments reduce the balance
+    SETTLED = "settled"      # repayments cover the full amount (set automatically)
+
+
+class Advance(Base):
+    """Money the company gives an employee ahead of time (salary, travel, accommodation, ...).
+    The employee requests it (or an admin records it), an admin approves and marks it paid, then
+    admins record repayments until the balance reaches zero. Amounts are integer cents."""
+    __tablename__ = "advances"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    category: Mapped[str] = mapped_column(String(30))
+    amount_cents: Mapped[int] = mapped_column(Integer)
+    reason: Mapped[str] = mapped_column(Text, default="")
+    needed_by: Mapped[date | None] = mapped_column(Date, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default=AdvanceStatus.REQUESTED, index=True)
+
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    # Set when an admin records the advance directly instead of the employee requesting it.
+    recorded_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    decided_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    admin_comment: Mapped[str] = mapped_column(Text, default="")
+    paid_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    payment_method: Mapped[str] = mapped_column(String(50), default="")
+    payment_reference: Mapped[str] = mapped_column(String(100), default="")
+
+    repayments: Mapped[list["AdvanceRepayment"]] = relationship(
+        back_populates="advance", cascade="all, delete-orphan", order_by="AdvanceRepayment.repaid_on"
+    )
+
+    @property
+    def repaid_cents(self) -> int:
+        return sum(r.amount_cents for r in self.repayments)
+
+    @property
+    def balance_cents(self) -> int:
+        """What the employee still owes: only once the advance has been paid out."""
+        return self.amount_cents - self.repaid_cents if self.status in (AdvanceStatus.PAID, AdvanceStatus.SETTLED) else 0
+
+
+class AdvanceRepayment(Base):
+    """Part of an advance paid back (or deducted from pay), recorded by an admin."""
+    __tablename__ = "advance_repayments"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    advance_id: Mapped[int] = mapped_column(ForeignKey("advances.id", ondelete="CASCADE"), index=True)
+    amount_cents: Mapped[int] = mapped_column(Integer)
+    repaid_on: Mapped[date] = mapped_column(Date)
+    method: Mapped[str] = mapped_column(String(50), default="")
+    note: Mapped[str] = mapped_column(Text, default="")
+    recorded_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+    advance: Mapped[Advance] = relationship(back_populates="repayments")

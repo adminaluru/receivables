@@ -1,4 +1,5 @@
-// Super admin: choose which admins are emailed when an employee submits a timesheet or expenses.
+// Super admin: choose which admins are emailed when an employee submits a timesheet or expenses,
+// or requests an advance.
 // Each switch saves at once; changes are recorded in the audit trail.
 import { useEffect, useState } from 'react'
 import {
@@ -12,7 +13,7 @@ import { useAuth } from '../auth/AuthContext'
 import { ROLE_LABEL } from '../auth/roles'
 import { PageHeader } from '../components/PageHeader'
 
-type Kind = 'notify_timesheets' | 'notify_expenses'
+type Kind = 'notify_timesheets' | 'notify_expenses' | 'notify_advances'
 
 export function AdminNotificationsPage() {
   const { user } = useAuth()
@@ -32,7 +33,9 @@ export function AdminNotificationsPage() {
     setSaving(`${admin.id}-${kind}`)
     setError('')
     try {
-      const saved = await api.setNotifications(admin.id, next.notify_timesheets, next.notify_expenses)
+      const saved = await api.setNotifications(admin.id, {
+        notify_timesheets: next.notify_timesheets, notify_expenses: next.notify_expenses, notify_advances: next.notify_advances,
+      })
       setSettings((s) => s && { ...s, admins: s.admins.map((a) => (a.id === saved.id ? saved : a)) })
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save the setting')
@@ -49,7 +52,7 @@ export function AdminNotificationsPage() {
   return (
     <Stack spacing={2}>
       <PageHeader title="Notifications"
-        subtitle="Choose which admins get an email when an employee submits a timesheet or expenses." />
+        subtitle="Choose which admins get an email when an employee submits a timesheet or expenses, or requests an advance." />
       {error && <Alert severity="error">{error}</Alert>}
       {settings && !settings.email_configured && (
         <Alert severity="warning">
@@ -68,6 +71,7 @@ export function AdminNotificationsPage() {
                   <TableCell>Role</TableCell>
                   <TableCell align="center">Timesheet submissions</TableCell>
                   <TableCell align="center">Expense submissions</TableCell>
+                  <TableCell align="center">Advance requests</TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
@@ -86,6 +90,7 @@ export function AdminNotificationsPage() {
                     </TableCell>
                     <TableCell align="center">{sw(a, 'notify_timesheets', 'Timesheet')}</TableCell>
                     <TableCell align="center">{sw(a, 'notify_expenses', 'Expense')}</TableCell>
+                    <TableCell align="center">{sw(a, 'notify_advances', 'Advance')}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>

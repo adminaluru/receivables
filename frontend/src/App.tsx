@@ -4,6 +4,7 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-route
 import { AuthProvider } from './auth/AuthContext'
 import { Layout } from './components/Layout'
 import { AdminActivityPage } from './pages/AdminActivityPage'
+import { AdminAdvancesPage } from './pages/AdminAdvancesPage'
 import { AdminApprovalsPage } from './pages/AdminApprovalsPage'
 import { AdminAuditPage } from './pages/AdminAuditPage'
 import { AdminInquiriesPage } from './pages/AdminInquiriesPage'
@@ -77,6 +78,7 @@ export default function App() {
               <Route path="/receipts" element={<ReceiptsPage />} />
               <Route path="/receipts/:id" element={<ReviewPage />} />
               <Route path="/timesheets" element={<TimesheetPage />} />
+              <Route path="/advances" element={<Navigate to="/overview" replace />} />
             </Route>
 
             <Route element={<Layout role="admin" />}>
@@ -85,6 +87,7 @@ export default function App() {
               <Route path="/admin/users/:id/receipts/:receiptId" element={<AdminReceiptPage />} />
               <Route path="/admin/timesheets/:submissionId" element={<AdminTimesheetReviewPage />} />
               <Route path="/admin/approvals" element={<AdminApprovalsPage />} />
+              <Route path="/admin/advances" element={<AdminAdvancesPage />} />
               <Route path="/admin/inquiries" element={<AdminInquiriesPage />} />
               <Route path="/admin/activity" element={<AdminActivityPage />} />
               <Route path="/admin/audit" element={<AdminAuditPage />} />
