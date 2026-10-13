@@ -2,6 +2,11 @@
 // FastAPI error bodies into readable messages. All API calls go through here.
 import type {
   AccountWithPassword,
+  AdvanceOut,
+  AdvancePaidIn,
+  AdvanceRecordIn,
+  AdvanceRequestIn,
+  AdvanceSummary,
   ActivitySummary,
   AuditEntry,
   EmployeeProfileOut,
@@ -18,6 +23,7 @@ import type {
   RateStatus,
   ReceiptDraft,
   ReceiptOut,
+  RepaymentIn,
   SubmitWeekResult,
   TimesheetHistoryRow,
   TimesheetReview,
@@ -219,6 +225,22 @@ export const api = {
     request<RateStatus>(`/api/admin/users/${userId}/rates/approve`, { method: 'POST', body: json(seen) }),
   rejectRates: (userId: number, comment: string) =>
     request<RateStatus>(`/api/admin/users/${userId}/rates/reject`, { method: 'POST', body: json({ comment }) }),
+  // the employee's own advances
+  myAdvances: () => request<AdvanceSummary>('/api/advances'),
+  requestAdvance: (body: AdvanceRequestIn) => request<AdvanceOut>('/api/advances', { method: 'POST', body: json(body) }),
+  cancelAdvance: (id: number) => request<void>(`/api/advances/${id}`, { method: 'DELETE' }),
+  // admin: advances
+  advances: (status: string = 'all', userId?: number) =>
+    request<AdvanceOut[]>(`/api/admin/advances?status_filter=${status}${userId ? `&user_id=${userId}` : ''}`),
+  userAdvances: (userId: number) => request<AdvanceSummary>(`/api/admin/users/${userId}/advances`),
+  recordAdvance: (body: AdvanceRecordIn) => request<AdvanceOut>('/api/admin/advances', { method: 'POST', body: json(body) }),
+  approveAdvance: (id: number) => request<AdvanceOut>(`/api/admin/advances/${id}/approve`, { method: 'POST' }),
+  rejectAdvance: (id: number, comment: string) =>
+    request<AdvanceOut>(`/api/admin/advances/${id}/reject`, { method: 'POST', body: json({ comment }) }),
+  markAdvancePaid: (id: number, body: AdvancePaidIn) =>
+    request<AdvanceOut>(`/api/admin/advances/${id}/paid`, { method: 'POST', body: json(body) }),
+  recordRepayment: (id: number, body: RepaymentIn) =>
+    request<AdvanceOut>(`/api/admin/advances/${id}/repayments`, { method: 'POST', body: json(body) }),
   // the employee's own profile (landing page)
   myProfile: () => request<EmployeeProfileOut>('/api/profile'),
   updateMyContact: (body: ProfilePersonalIn) =>
@@ -231,9 +253,8 @@ export const api = {
   submitInquiry: (body: InquiryIn) => request<{ ok: boolean }>('/api/inquiries', { method: 'POST', body: json(body) }),
   // super admin: who is emailed when employees submit timesheets or expenses
   notificationSettings: () => request<NotificationSettings>('/api/admin/notifications'),
-  setNotifications: (adminId: number, notify_timesheets: boolean, notify_expenses: boolean) =>
-    request<NotificationSettingOut>(`/api/admin/notifications/${adminId}`,
-      { method: 'PUT', body: json({ notify_timesheets, notify_expenses }) }),
+  setNotifications: (adminId: number, flags: Pick<NotificationSettingOut, 'notify_timesheets' | 'notify_expenses' | 'notify_advances'>) =>
+    request<NotificationSettingOut>(`/api/admin/notifications/${adminId}`, { method: 'PUT', body: json(flags) }),
   // admin: website inquiries
   inquiries: () => request<InquiryOut[]>('/api/admin/inquiries'),
   setInquiryHandled: (id: number, handled: boolean) =>

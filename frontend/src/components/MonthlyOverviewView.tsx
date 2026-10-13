@@ -9,7 +9,7 @@ import { Alert, Box, Button, Card, CardContent, IconButton, Skeleton, Stack, Tab
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft'
 import ChevronRightIcon from '@mui/icons-material/ChevronRight'
 import { Link as RouterLink } from 'react-router-dom'
-import type { MonthlyOverview, OverviewWeek } from '../api/types'
+import type { AdvanceSummary, MonthlyOverview, OverviewWeek } from '../api/types'
 import { HBarList } from './Charts'
 import { ChartLegend, DonutChart, StackedColumnChart } from './OverviewCharts'
 import { CHART } from '../utils/chartColors'
@@ -51,9 +51,11 @@ interface Props {
   load: (day: string) => Promise<MonthlyOverview>
   /** Admin view: read-only wording, no "log hours" / "set rates" calls to action. */
   forAdmin?: boolean
+  /** The employee's advances: adds an "Advance paid" card next to Expenses (all time, not just this month). */
+  advances?: AdvanceSummary | null
 }
 
-export function MonthlyOverviewView({ load, forAdmin = false }: Props) {
+export function MonthlyOverviewView({ load, forAdmin = false, advances }: Props) {
   const [day, setDay] = useState(() => toIsoDay(new Date()))
   const [data, setData] = useState<MonthlyOverview | null>(null)
   const [error, setError] = useState('')
@@ -120,7 +122,7 @@ export function MonthlyOverviewView({ load, forAdmin = false }: Props) {
         </Alert>
       ))}
 
-      <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', lg: 'repeat(4, 1fr)' } }}>
+      <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', lg: `repeat(${advances ? 5 : 4}, 1fr)` } }}>
         <StatTile label="Hours worked" value={formatMinutes(data.total_minutes)} accent={CHART.regular}
           detail={`${formatMinutes(data.regular_minutes)} regular`} />
         <StatTile label="Overtime" value={formatMinutes(data.overtime_minutes)} accent={CHART.overtime}
@@ -132,6 +134,11 @@ export function MonthlyOverviewView({ load, forAdmin = false }: Props) {
         <StatTile label="Expenses" value={formatCents(data.expense_cents)} accent={CHART.expense}
           detail={`${data.receipt_count} confirmed receipt${data.receipt_count === 1 ? '' : 's'}`
             + (data.pending_review_count ? ` · ${data.pending_review_count} awaiting review` : '')} />
+        {advances && (
+          <StatTile label="Advance paid" value={formatCents(advances.paid_cents)} accent={CHART.waiting}
+            detail={advances.paid_cents === 0 ? 'No advances paid'
+              : `${formatCents(advances.outstanding_cents)} outstanding · ${formatCents(advances.repaid_cents)} repaid`} />
+        )}
       </Box>
 
       <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' } }}>

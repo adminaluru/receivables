@@ -1,7 +1,7 @@
-"""Email alerts to admins when an employee submits a timesheet or expenses.
+"""Email alerts to admins when an employee submits a timesheet or expenses, or requests an advance.
 
 Who receives them is chosen by the super admin, per admin and per kind (users.notify_timesheets /
-users.notify_expenses; the super admin can include themselves). Emails go out through the same SMTP
+notify_expenses / notify_advances; the super admin can include themselves). Emails go out through the same SMTP
 settings as the website forms. Sending runs after the employee's request has finished (FastAPI
 background task) with its own database session, and never raises: a mail problem never affects
 the submission itself."""
@@ -14,7 +14,7 @@ from app import mailer
 from app.config import get_settings
 from app.db import session_factory
 from app.errors import NotFound
-from app.models import AuditAction, Role, TimesheetStatus, User
+from app.models import Advance, AuditAction, Role, TimesheetStatus, User
 from app.repositories.receipts import ReceiptRepository
 from app.repositories.timesheets import TimesheetRepository
 from app.repositories.users import UserRepository
@@ -40,9 +40,11 @@ def update(db: Session, actor: User, admin_id: int, body: NotificationUpdate) ->
     if target is None or target.role not in Role.ADMINS:
         raise NotFound("Admin not found")
     changes = audit.diff(notify_timesheets=(target.notify_timesheets, body.notify_timesheets),
-                         notify_expenses=(target.notify_expenses, body.notify_expenses))
+                         notify_expenses=(target.notify_expenses, body.notify_expenses),
+                         notify_advances=(target.notify_advances, body.notify_advances))
     if changes:
         target.notify_timesheets, target.notify_expenses = body.notify_timesheets, body.notify_expenses
+        target.notify_advances = body.notify_advances
         audit.record(db, actor, AuditAction.EDITED, target, changes)
         repo.save()
     return NotificationSettingOut.model_validate(target)
@@ -130,4 +132,27 @@ def expenses_submitted(user_id: int, week_start: date, count: int) -> None:
             f"Submitted receipts that week: {len(submitted)}, totalling {_money(total)}",
             "",
             f"View them: {link}" if link else "View them in Receivables: Users, then the employee, then Weekly spend.",
+        ])
+
+
+def advance_requested(advance_id: int) -> None:
+    """Email admins who opted in that an employee asked for an advance."""
+    with session_factory()() as db:
+        recipients = _recipients(db, "notify_advances")
+        if not recipients or not mailer.is_configured():
+            return
+        advance = db.get(Advance, advance_id)
+        user = UserRepository(db).get(advance.user_id) if advance else None
+        if advance is None or user is None:
+            return
+        link = _link("/admin/advances")
+        _send(recipients, f"Advance requested: {_name(user)}, {_money(advance.amount_cents)} ({advance.category})", [
+            f"{_name(user)} ({user.email}) requested an advance.",
+            "",
+            f"Amount:    {_money(advance.amount_cents)}",
+            f"Category:  {advance.category}",
+            f"Needed by: {_day(advance.needed_by) or 'not specified'}",
+            f"Reason:    {advance.reason}",
+            "",
+            f"Approve or reject it: {link}" if link else "Approve or reject it in Receivables under Advances.",
         ])

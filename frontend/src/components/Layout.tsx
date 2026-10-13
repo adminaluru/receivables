@@ -3,6 +3,7 @@ import type { ReactElement } from 'react'
 import {
   AppBar, Avatar, Box, Button, Container, Divider, IconButton, ListItemIcon, Menu, MenuItem, Stack, Toolbar, Typography,
 } from '@mui/material'
+import AccountBalanceWalletOutlinedIcon from '@mui/icons-material/AccountBalanceWalletOutlined'
 import AccountCircleOutlinedIcon from '@mui/icons-material/AccountCircleOutlined'
 import AssessmentOutlinedIcon from '@mui/icons-material/AssessmentOutlined'
 import CloudUploadOutlinedIcon from '@mui/icons-material/CloudUploadOutlined'
@@ -47,6 +48,7 @@ const NAV: Record<Portal, NavItem[]> = {
   admin: [
     { to: '/admin', label: 'Users', icon: <PeopleOutlineIcon fontSize="small" />, match: ['/admin/users/'] },
     { to: '/admin/approvals', label: 'Approvals', icon: <FactCheckOutlinedIcon fontSize="small" />, match: ['/admin/timesheets/'] },
+    { to: '/admin/advances', label: 'Advances', icon: <AccountBalanceWalletOutlinedIcon fontSize="small" /> },
     { to: '/admin/inquiries', label: 'Inquiries', icon: <MailOutlinedIcon fontSize="small" /> },
     { to: '/admin/activity', label: 'Activity', icon: <InsightsOutlinedIcon fontSize="small" /> },
     { to: '/admin/audit', label: 'Audit', icon: <HistoryOutlinedIcon fontSize="small" /> },

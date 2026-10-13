@@ -59,6 +59,13 @@ counted the same way, so the lock never reveals which accounts exist. Failed att
 email only as a hash. Limits are in `.env` (`LOGIN_*`); behind Cloudflare Tunnel set
 `TRUST_CF_CONNECTING_IP=true` so the limit applies per visitor rather than to the tunnel.
 
+**Advances** (money an employee takes ahead of time: salary, travel, accommodation, expenses, other):
+the employee requests one from Overview (or an admin records one already given); an admin approves or
+rejects it, marks it paid (date, method, reference), then records repayments (e.g. deducted from pay)
+until the balance is zero, when it becomes *settled* automatically. Overview shows an **Advance paid**
+card (total paid, outstanding, repaid) and the list; admins manage everything under **Advances**.
+Every step is in the Activity log; new requests can email admins (Notifications).
+
 **Submission emails** (super admin → Notifications): the super admin chooses, per admin (including
 themselves), who is emailed when an employee submits a timesheet and/or expenses. Off for everyone by
 default; changes are audited; deactivated admins are never emailed. Emails use the `SMTP_*` settings

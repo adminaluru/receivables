@@ -605,6 +605,7 @@ class NotificationSettingOut(BaseModel):
     is_active: bool
     notify_timesheets: bool
     notify_expenses: bool
+    notify_advances: bool
 
 
 class NotificationSettings(BaseModel):
@@ -616,3 +617,103 @@ class NotificationUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     notify_timesheets: bool
     notify_expenses: bool
+    notify_advances: bool
+
+
+# ---------------------------------------------------------------- advances
+AdvanceCategoryName = Literal["Salary", "Travel", "Accommodation", "Expenses", "Other"]
+PaymentMethod = Literal["Bank transfer", "Cash", "Check", "Other"]
+RepaymentMethod = Literal["Deducted from pay", "Bank transfer", "Cash", "Check", "Settled with expenses", "Other"]
+# $1,000,000 in cents: a sanity ceiling, not a policy.
+_MAX_ADVANCE_CENTS = 100_000_000
+
+
+class AdvanceRequestIn(BaseModel):
+    """An employee asks for an advance."""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    category: AdvanceCategoryName
+    amount_cents: int = Field(gt=0, le=_MAX_ADVANCE_CENTS)
+    reason: str = Field(min_length=1, max_length=1000)
+    needed_by: date | None = None
+
+
+class AdvancePaidIn(BaseModel):
+    """Payout details, when an admin marks an approved advance as paid."""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    paid_on: date
+    payment_method: PaymentMethod
+    payment_reference: str = Field(default="", max_length=100)
+
+    @model_validator(mode="after")
+    def _not_in_future(self) -> "AdvancePaidIn":
+        if self.paid_on > date.today():
+            raise ValueError("The paid date can't be in the future")
+        return self
+
+
+class AdvanceRecordIn(AdvancePaidIn):
+    """An admin records an advance that was already given (no request step)."""
+    user_id: int
+    category: AdvanceCategoryName
+    amount_cents: int = Field(gt=0, le=_MAX_ADVANCE_CENTS)
+    reason: str = Field(min_length=1, max_length=1000)
+
+
+class AdvanceRejectIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    comment: str = Field(min_length=1, max_length=1000)
+
+
+class RepaymentIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    amount_cents: int = Field(gt=0, le=_MAX_ADVANCE_CENTS)
+    repaid_on: date
+    method: RepaymentMethod
+    note: str = Field(default="", max_length=500)
+
+    @model_validator(mode="after")
+    def _not_in_future(self) -> "RepaymentIn":
+        if self.repaid_on > date.today():
+            raise ValueError("The repayment date can't be in the future")
+        return self
+
+
+class RepaymentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    amount_cents: int
+    repaid_on: date
+    method: str
+    note: str
+    created_at: datetime
+
+
+class AdvanceOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    user_id: int
+    user_email: str
+    user_name: str
+    category: str
+    amount_cents: int
+    reason: str
+    needed_by: date | None
+    status: str
+    requested_at: datetime
+    recorded_by_admin: bool
+    decided_at: datetime | None
+    admin_comment: str
+    paid_on: date | None
+    payment_method: str
+    payment_reference: str
+    repaid_cents: int
+    balance_cents: int
+    repayments: list[RepaymentOut]
+
+
+class AdvanceSummary(BaseModel):
+    """An employee's advances and their totals (paid out, repaid, still owed)."""
+    paid_cents: int
+    repaid_cents: int
+    outstanding_cents: int
+    advances: list[AdvanceOut]

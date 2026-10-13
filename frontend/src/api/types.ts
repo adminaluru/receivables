@@ -402,10 +402,85 @@ export interface NotificationSettingOut {
   is_active: boolean
   notify_timesheets: boolean
   notify_expenses: boolean
+  notify_advances: boolean
 }
 
 export interface NotificationSettings {
   /** false = SMTP isn't set up in backend/.env, so nothing is sent yet. */
   email_configured: boolean
   admins: NotificationSettingOut[]
+}
+
+// ---------------------------------------------------------------- advances
+export type AdvanceCategory = 'Salary' | 'Travel' | 'Accommodation' | 'Expenses' | 'Other'
+export type AdvanceStatus = 'requested' | 'approved' | 'rejected' | 'paid' | 'settled'
+export type PaymentMethod = 'Bank transfer' | 'Cash' | 'Check' | 'Other'
+export type RepaymentMethod = 'Deducted from pay' | 'Bank transfer' | 'Cash' | 'Check' | 'Settled with expenses' | 'Other'
+
+export interface AdvanceRequestIn {
+  category: AdvanceCategory
+  amount_cents: number
+  reason: string
+  /** YYYY-MM-DD, optional. */
+  needed_by: string | null
+}
+
+export interface AdvancePaidIn {
+  paid_on: string
+  payment_method: PaymentMethod
+  payment_reference: string
+}
+
+/** An admin records an advance that was already given (it starts as paid). */
+export interface AdvanceRecordIn extends AdvancePaidIn {
+  user_id: number
+  category: AdvanceCategory
+  amount_cents: number
+  reason: string
+}
+
+export interface RepaymentIn {
+  amount_cents: number
+  repaid_on: string
+  method: RepaymentMethod
+  note: string
+}
+
+export interface RepaymentOut {
+  id: number
+  amount_cents: number
+  repaid_on: string
+  method: string
+  note: string
+  created_at: string
+}
+
+export interface AdvanceOut {
+  id: number
+  user_id: number
+  user_email: string
+  user_name: string
+  category: AdvanceCategory
+  amount_cents: number
+  reason: string
+  needed_by: string | null
+  status: AdvanceStatus
+  requested_at: string
+  recorded_by_admin: boolean
+  decided_at: string | null
+  admin_comment: string
+  paid_on: string | null
+  payment_method: string
+  payment_reference: string
+  repaid_cents: number
+  /** Still owed; 0 until the advance is paid out. */
+  balance_cents: number
+  repayments: RepaymentOut[]
+}
+
+export interface AdvanceSummary {
+  paid_cents: number
+  repaid_cents: number
+  outstanding_cents: number
+  advances: AdvanceOut[]
 }
