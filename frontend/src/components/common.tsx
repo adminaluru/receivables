@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react'
-import { Box, Chip, CircularProgress, Typography } from '@mui/material'
+import { Box, Button, Chip, CircularProgress, Stack, Typography } from '@mui/material'
+import DescriptionOutlinedIcon from '@mui/icons-material/DescriptionOutlined'
+import DownloadOutlinedIcon from '@mui/icons-material/DownloadOutlined'
+import OpenInNewIcon from '@mui/icons-material/OpenInNew'
+import PictureAsPdfOutlinedIcon from '@mui/icons-material/PictureAsPdfOutlined'
 import type { SxProps, Theme } from '@mui/material'
 import { api } from '../api/client'
 import type { ReceiptStatus, TimesheetStatus } from '../api/types'
@@ -55,52 +59,78 @@ export function MoneyStat({ label, cents, warn = false }: { label: string; cents
   return <Stat label={label} value={formatPay(cents)} warn={warn} />
 }
 
-interface AuthImageProps {
-  /** Fetches the image with the auth header. */
+interface AuthFileProps {
+  /** Fetches the file with the auth header. */
   load: () => Promise<Blob>
-  /** Changes whenever `load` would fetch a different image. */
+  /** Changes whenever `load` would fetch a different file. */
   cacheKey: string
+  /** Alt text, and the file name used for Download. */
   alt: string
+  /** Small tile: PDFs and Word files show an icon instead of the document. */
+  thumbnail?: boolean
   sx?: SxProps<Theme>
 }
 
-/** Image endpoints need the auth header, so fetch as a blob and show it via an object URL. */
-export function AuthImage({ load, cacheKey, alt, sx }: AuthImageProps) {
-  const [url, setUrl] = useState<string | null>(null)
+/** File endpoints need the auth header, so fetch as a blob and show it via an object URL.
+ * Images are shown as images, PDFs in the browser's PDF viewer, anything else (Word) as a
+ * card with a Download button. */
+export function AuthFile({ load, cacheKey, alt, thumbnail, sx }: AuthFileProps) {
+  const [file, setFile] = useState<{ url: string; type: string } | null>(null)
   const [failed, setFailed] = useState(false)
 
   useEffect(() => {
     let objectUrl: string | null = null
     let cancelled = false
-    setUrl(null)
+    setFile(null)
     setFailed(false)
     load()
       .then((blob) => {
         if (cancelled) return
         objectUrl = URL.createObjectURL(blob)
-        setUrl(objectUrl)
+        setFile({ url: objectUrl, type: blob.type })
       })
       .catch(() => !cancelled && setFailed(true))
     return () => {
       cancelled = true
       if (objectUrl) URL.revokeObjectURL(objectUrl)
     }
-    // `load` is a new function on every render; `cacheKey` says when the image really changes.
+    // `load` is a new function on every render; `cacheKey` says when the file really changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cacheKey])
 
-  if (failed) return <Typography color="text.secondary">Image unavailable</Typography>
-  if (!url) return <CircularProgress size={24} />
+  if (failed) return <Typography color="text.secondary">File unavailable</Typography>
+  if (!file) return <CircularProgress size={24} />
+  const frame = { width: '100%', borderRadius: 1, bgcolor: 'grey.100' }
+  if (file.type.startsWith('image/')) {
+    return <Box component="img" src={file.url} alt={alt} sx={{ ...frame, maxHeight: '75vh', objectFit: 'contain', ...sx } as SxProps<Theme>} />
+  }
+
+  const isPdf = file.type === 'application/pdf'
+  const kind = isPdf ? 'PDF' : 'Word document'
+  if (thumbnail || !isPdf) {
+    const Icon = isPdf ? PictureAsPdfOutlinedIcon : DescriptionOutlinedIcon
+    return (
+      <Stack spacing={1} sx={{ ...frame, alignItems: 'center', justifyContent: 'center', p: 2, minHeight: 140, ...sx } as SxProps<Theme>}>
+        <Icon color={isPdf ? 'error' : 'primary'} sx={{ fontSize: thumbnail ? 48 : 64 }} />
+        <Typography variant="body2" color="text.secondary">{kind}</Typography>
+        {!thumbnail && <Typography variant="body2" sx={{ wordBreak: 'break-all', textAlign: 'center' }}>{alt}</Typography>}
+        {!thumbnail && (
+          <Button variant="contained" startIcon={<DownloadOutlinedIcon />} href={file.url} download={alt}>Download</Button>
+        )}
+      </Stack>
+    )
+  }
   return (
-    <Box
-      component="img"
-      src={url}
-      alt={alt}
-      sx={{ width: '100%', maxHeight: '75vh', objectFit: 'contain', borderRadius: 1, bgcolor: 'grey.100', ...sx }}
-    />
+    <Stack spacing={1}>
+      <Box component="iframe" src={file.url} title={alt} sx={{ ...frame, border: 0, height: '75vh', ...sx } as SxProps<Theme>} />
+      <Stack direction="row" spacing={1}>
+        <Button size="small" startIcon={<OpenInNewIcon />} href={file.url} target="_blank" rel="noopener">Open in new tab</Button>
+        <Button size="small" startIcon={<DownloadOutlinedIcon />} href={file.url} download={alt}>Download</Button>
+      </Stack>
+    </Stack>
   )
 }
 
 export function ReceiptImage({ receiptId }: { receiptId: number }) {
-  return <AuthImage load={() => api.receiptImage(receiptId)} cacheKey={`receipt-${receiptId}`} alt="Receipt" />
+  return <AuthFile load={() => api.receiptImage(receiptId)} cacheKey={`receipt-${receiptId}`} alt="Receipt" />
 }

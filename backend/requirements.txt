@@ -16,6 +16,7 @@ PyJWT==2.15.1
 
 # --- Images ---
 Pillow==12.3.0           # shrink/rotate photos before the AI reads them
+pypdfium2==5.14.0        # render page 1 of a PDF receipt for the AI
 
 # --- Agents ---
 langchain==1.4.3

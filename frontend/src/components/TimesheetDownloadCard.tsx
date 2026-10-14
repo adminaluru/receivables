@@ -1,5 +1,5 @@
 // Admin download of one employee's timesheets for a month or a week: a ZIP with each day's hours
-// and notes, submission totals and pay, and the attached screenshots.
+// and notes, submission totals and pay, and the attached files (screenshots, PDFs, Word documents).
 import { useState } from 'react'
 import { Alert, Button, Card, CardContent, Stack, TextField, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material'
 import DownloadIcon from '@mui/icons-material/Download'
@@ -66,7 +66,7 @@ export function TimesheetDownloadCard({ userId, userLabel }: { userId: number; u
       <CardContent>
         <Typography variant="subtitle1">Download timesheets</Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-          A ZIP file with each day's hours and notes, submission totals and pay, and the attached screenshots.
+          A ZIP file with each day's hours and notes, submission totals and pay, and the attached files (screenshots, PDFs, Word documents).
         </Typography>
         {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ alignItems: { sm: 'center' } }}>

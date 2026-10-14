@@ -58,10 +58,10 @@ def test_week_export_has_daily_notes_totals_and_screenshots(client: TestClient, 
 
     [sub] = _rows(zf, "submissions.csv")
     assert sub["Days worked"] == "3" and sub["Total hours"] == "24.00" and sub["Regular hours"] == "24.00"
-    assert sub["Hourly rate"] == "20.00" and sub["Total pay"] == "480.00" and sub["Screenshots"] == "1"
+    assert sub["Hourly rate"] == "20.00" and sub["Total pay"] == "480.00" and sub["Attachments"] == "1"
 
-    shots = [n for n in zf.namelist() if n.startswith("screenshots/")]
-    assert shots == [f"screenshots/2026-09-27_submission-{sub['Submission ID']}/01_approved.png"]
+    shots = [n for n in zf.namelist() if n.startswith("attachments/")]
+    assert shots == [f"attachments/2026-09-27_submission-{sub['Submission ID']}/01_approved.png"]
     assert zf.read(shots[0]) == PNG
     assert "Period: 2026-09-27 to 2026-10-03" in zf.read("README.txt").decode()
 
@@ -73,12 +73,12 @@ def test_month_export_includes_only_that_months_days(client: TestClient, admin_h
     assert days == ["2026-09-28", "2026-09-29", "2026-09-30"]
     # the submission (Sep 28 – Sep 30) is listed with its screenshot
     assert len(_rows(september, "submissions.csv")) == 1
-    assert any(n.startswith("screenshots/") for n in september.namelist())
+    assert any(n.startswith("attachments/") for n in september.namelist())
 
     october = _open(_export(client, admin_headers, uid, "2026-10-01", "2026-10-31"))
     assert [d["Date"] for d in _rows(october, "daily-hours.csv") if d["Date"] != "Total"] == ["2026-10-01"]
     assert _rows(october, "submissions.csv") == []  # Thu is not submitted yet
-    assert not any(n.startswith("screenshots/") for n in october.namelist())
+    assert not any(n.startswith("attachments/") for n in october.namelist())
 
 
 def test_notes_cannot_run_as_spreadsheet_formulas(client: TestClient, admin_headers: dict) -> None:

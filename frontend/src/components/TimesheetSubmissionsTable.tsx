@@ -12,7 +12,7 @@ interface Props<T extends TimesheetSubmission> {
   showUser?: boolean
   /** Adds a Week column — needed when rows span several weeks. */
   showWeek?: boolean
-  /** Renders the last cell of each row (e.g. a Review or Screenshots button). */
+  /** Renders the last cell of each row (e.g. a Review or Attachments button). */
   action?: (row: T) => ReactNode
   empty?: string
 }
@@ -52,7 +52,7 @@ export function TimesheetSubmissionsTable<T extends TimesheetSubmission>(
               <TableCell sx={{ whiteSpace: 'nowrap' }}>
                 {formatDayRange(s.first_day, s.last_day, s.week_start, s.week_end)}
                 <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
-                  {s.days_worked} day{s.days_worked === 1 ? '' : 's'} · {s.attachments.length} screenshot{s.attachments.length === 1 ? '' : 's'}
+                  {s.days_worked} day{s.days_worked === 1 ? '' : 's'} · {s.attachments.length} file{s.attachments.length === 1 ? '' : 's'}
                 </Typography>
               </TableCell>
               <TableCell>

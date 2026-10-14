@@ -105,7 +105,7 @@ def timesheet_submitted(user_id: int, week_start: date) -> None:
             f"Days:      {_day(s.first_day)} – {_day(s.last_day)} ({s.days_worked} day{'s' if s.days_worked != 1 else ''})",
             f"Hours:     {_hours(s.total_minutes)} ({_hours(s.regular_minutes)} regular, {_hours(s.overtime_minutes)} overtime)",
             f"Pay:       {_money(pay)}",
-            f"Screenshots attached: {len(s.attachments)}",
+            f"Files attached: {len(s.attachments)}",
             "",
             f"Review and approve: {link}" if link else "Review it in Receivables under Approvals.",
         ])

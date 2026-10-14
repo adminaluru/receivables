@@ -25,7 +25,9 @@ interface Row {
   note: string
 }
 
-const ACCEPT = 'image/jpeg,image/png,image/webp'
+// Screenshots, PDFs and Word documents (the server checks the actual file contents too).
+const ACCEPT = 'image/jpeg,image/png,image/webp,application/pdf,.pdf,.docx,.doc,'
+  + 'application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/msword'
 
 const rowsFrom = (w: TimesheetWeek): Row[] => w.days.map((d) => ({ hours: minutesToInput(d.minutes), note: d.note }))
 
@@ -134,24 +136,24 @@ export function TimesheetPage() {
     }), 'Timesheet saved.')
   }
 
-  /** Save any edits first, then open the submit dialog (screenshots + confirm). */
+  /** Save any edits first, then open the submit dialog (attachments + confirm). */
   async function openSubmit() {
     if (dirty && !(await save())) return
     setSubmitOpen(true)
   }
 
-  async function uploadScreenshots(e: ChangeEvent<HTMLInputElement>) {
+  async function uploadAttachments(e: ChangeEvent<HTMLInputElement>) {
     const files = Array.from(e.target.files ?? [])
     e.target.value = ''
     for (const file of files) {
-      // Keep unsaved hour edits on screen while screenshots upload.
-      await act(() => api.addTimesheetScreenshot(week!.week_start, file), 'Screenshot attached.', true)
+      // Keep unsaved hour edits on screen while files upload.
+      await act(() => api.addTimesheetScreenshot(week!.week_start, file), `${file.name} attached.`, true)
     }
   }
 
-  const removeScreenshot = (id: number) => {
-    if (!window.confirm('Remove this screenshot?')) return
-    void act(() => api.removeTimesheetScreenshot(week.week_start, id), 'Screenshot removed.', true)
+  const removeAttachment = (id: number) => {
+    if (!window.confirm('Remove this file?')) return
+    void act(() => api.removeTimesheetScreenshot(week.week_start, id), 'File removed.', true)
   }
 
   async function submit() {
@@ -299,7 +301,7 @@ export function TimesheetPage() {
           <TimesheetSubmissionsTable
             rows={week.submissions}
             empty="Nothing submitted for this week yet."
-            action={(s) => <Button size="small" onClick={() => setViewing(s)}>Screenshots</Button>}
+            action={(s) => <Button size="small" onClick={() => setViewing(s)}>Attachments</Button>}
           />
         </CardContent>
       </Card>
@@ -314,7 +316,7 @@ export function TimesheetPage() {
       </Card>
 
       <Dialog open={viewing !== null} onClose={() => setViewing(null)} fullWidth maxWidth="md">
-        <DialogTitle>Submitted screenshots</DialogTitle>
+        <DialogTitle>Submitted attachments</DialogTitle>
         <DialogContent>
           {viewing && (
             <ScreenshotGallery
@@ -369,17 +371,17 @@ export function TimesheetPage() {
               </Alert>
             )}
             <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center' }}>
-              <Typography variant="subtitle2">Screenshots of the approved timesheet (required)</Typography>
+              <Typography variant="subtitle2">Approved timesheet: screenshot, PDF or Word document (required)</Typography>
               <Button size="small" startIcon={<AttachFileIcon />} disabled={busy} onClick={() => fileRef.current?.click()}>
-                Attach screenshot
+                Attach file
               </Button>
-              <input ref={fileRef} type="file" accept={ACCEPT} multiple hidden onChange={uploadScreenshots} />
+              <input ref={fileRef} type="file" accept={ACCEPT} multiple hidden onChange={uploadAttachments} />
             </Stack>
             <ScreenshotGallery
               attachments={week.pending_attachments}
               load={(id) => api.timesheetScreenshot(week.week_start, id)}
               cachePrefix={`ts-${week.week_start}`}
-              onRemove={removeScreenshot}
+              onRemove={removeAttachment}
             />
           </Stack>
         </DialogContent>
@@ -387,7 +389,7 @@ export function TimesheetPage() {
           <Button disabled={busy} onClick={() => setSubmitOpen(false)}>Cancel</Button>
           <Button variant="contained" color="success" onClick={() => void submit()}
             disabled={busy || pendingDays.length === 0 || week.pending_attachments.length === 0}>
-            {week.pending_attachments.length === 0 ? 'Attach a screenshot to submit' : `Submit ${formatMinutes(pendingTotal)}`}
+            {week.pending_attachments.length === 0 ? 'Attach a file to submit' : `Submit ${formatMinutes(pendingTotal)}`}
           </Button>
         </DialogActions>
       </Dialog>

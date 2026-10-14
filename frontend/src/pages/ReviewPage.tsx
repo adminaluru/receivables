@@ -143,7 +143,7 @@ export function ReviewPage() {
       <PageHeader
         title={receipt.status === 'confirmed' ? 'Edit receipt' : 'Review receipt'}
         badge={<StatusChip status={receipt.status} />}
-        subtitle="Check the items, amounts and categories against the photo, then confirm."
+        subtitle="Check the items, amounts and categories against the receipt, then confirm."
       />
 
       {receipt.status === 'processing' && (

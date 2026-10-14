@@ -372,7 +372,7 @@ function DeleteAccountDialog({ account, onClose, onDeleted }: { account: UserOut
           <Stack spacing={2} sx={{ mt: 1 }}>
             {error && <Alert severity="error">{error}</Alert>}
             <Alert severity="error">
-              This removes the account and <strong>all of its data</strong>: receipts, timesheets, screenshots and uploaded
+              This removes the account and <strong>all of its data</strong>: receipts, timesheets, attached files and uploaded
               photos. It can't be undone. The audit trail keeps a record that it happened.
             </Alert>
             <TextField label={`Type ${account?.email ?? ''} to confirm`} value={typed} autoFocus

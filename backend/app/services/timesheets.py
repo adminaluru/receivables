@@ -22,7 +22,7 @@ from app import storage
 from app.config import get_settings
 from app.errors import Conflict, InvalidInput, NotFound
 from app.hours import split_totals, split_week
-from app.images import check_image_upload
+from app.images import check_attachment_upload
 from app.models import TimeEntry, TimesheetAttachment, TimesheetStatus, TimesheetSubmission, User
 from app.money import pay_cents, week_end_saturday, week_start_sunday
 from app.repositories.timesheets import TimesheetRepository
@@ -376,16 +376,17 @@ def month_hours(db: Session, user_id: int, first: date, last: date) -> MonthHour
 
 # ---------------------------------------------------------------- user: screenshots + submit
 def add_attachment(db: Session, user_id: int, week_start: date, data: bytes, filename: str) -> TimesheetWeek:
-    """Attach a screenshot to the week's next submission. Idempotent per image bytes."""
+    """Attach a file (screenshot, PDF or Word document) to the week's next submission.
+    Idempotent per file bytes."""
     _require_sunday(week_start)
-    _mime, ext = check_image_upload(data)
+    _mime, ext = check_attachment_upload(data)
     repo = TimesheetRepository(db)
     draft = _get_or_create_draft(db, user_id, week_start)
 
     digest = hashlib.sha256(data).hexdigest()
     if repo.find_attachment_by_hash(draft.id, digest) is None:
         if len(draft.attachments) >= MAX_ATTACHMENTS_PER_SUBMISSION:
-            raise InvalidInput(f"At most {MAX_ATTACHMENTS_PER_SUBMISSION} screenshots per submission")
+            raise InvalidInput(f"At most {MAX_ATTACHMENTS_PER_SUBMISSION} files per submission")
         path = storage.save_image(user_id, digest, ext, data, subdir=Path("timesheets") / week_start.isoformat())
         repo.add_attachment(TimesheetAttachment(
             submission_id=draft.id, image_path=str(path), image_sha256=digest, original_filename=filename[:255],
@@ -415,7 +416,7 @@ def _delete_attachment(db: Session, attachment: TimesheetAttachment) -> None:
 def remove_attachment(db: Session, user_id: int, week_start: date, attachment_id: int) -> TimesheetWeek:
     attachment = _own_attachment(db, user_id, week_start, attachment_id)
     if attachment.submission.status != TimesheetStatus.DRAFT:
-        raise Conflict("This screenshot was submitted and can't be removed")
+        raise Conflict("This file was submitted and can't be removed")
     _delete_attachment(db, attachment)
     return _load_week(db, user_id, week_start)
 
@@ -440,7 +441,7 @@ def submit_week(db: Session, user_id: int, week_start: date) -> TimesheetWeek:
         raise InvalidInput("There are no new hours to submit for this week")
     draft = repo.get_draft(user_id, week_start)
     if draft is None or not draft.attachments:
-        raise InvalidInput("Attach at least one screenshot of the approved timesheet before submitting")
+        raise InvalidInput("Attach the approved timesheet (a screenshot, PDF or Word document) before submitting")
     submissions = repo.list_submissions_for_week(user_id, week_start)
 
     # Hours owed for these days in the context of the whole week, minus what earlier batches froze.
