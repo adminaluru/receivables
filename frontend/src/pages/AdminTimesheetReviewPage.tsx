@@ -1,4 +1,4 @@
-// Admin reviews one submission: the days it covers, hours and pay as submitted, the screenshots
+// Admin reviews one submission: the days it covers, hours and pay as submitted, the attached files
 // that back them up, and Approve / Send back (with a comment the user will see).
 import { useCallback, useEffect, useState } from 'react'
 import {
@@ -94,7 +94,7 @@ export function AdminTimesheetReviewPage() {
 
       <Card variant="outlined">
         <CardContent>
-          <Typography variant="subtitle1" gutterBottom>Approved timesheet screenshots</Typography>
+          <Typography variant="subtitle1" gutterBottom>Approved timesheet attachments</Typography>
           <ScreenshotGallery
             attachments={review.attachments}
             load={(id) => api.timesheetReviewScreenshot(submissionId, id)}

@@ -1,4 +1,4 @@
-// Upload one or more receipt photos. The API returns immediately (202); AI reading runs in
+// Upload one or more receipts (photos or PDFs). The API returns immediately (202); AI reading runs in
 // the background, so this page polls each receipt until it is ready for review.
 import { useEffect, useRef, useState } from 'react'
 import type { ChangeEvent, DragEvent } from 'react'
@@ -22,7 +22,7 @@ interface Tracked {
 }
 
 const POLL_MS = 3000
-const ACCEPT = 'image/jpeg,image/png,image/webp'
+const ACCEPT = 'image/jpeg,image/png,image/webp,application/pdf,.pdf'
 
 export function UploadPage() {
   const [items, setItems] = useState<Tracked[]>([])
@@ -75,7 +75,7 @@ export function UploadPage() {
 
   return (
     <Stack spacing={2}>
-      <PageHeader title="Upload receipts" subtitle="Add photos of your receipts. The AI reads each one; you review it before it counts." />
+      <PageHeader title="Upload receipts" subtitle="Add photos or PDFs of your receipts. The AI reads each one; you review it before it counts." />
       <Card
         variant="outlined"
         onDragOver={(e) => { e.preventDefault(); setDragOver(true) }}
@@ -85,13 +85,13 @@ export function UploadPage() {
       >
         <CardContent sx={{ textAlign: 'center', py: 5 }}>
           <CloudUploadIcon color="primary" sx={{ fontSize: 48 }} />
-          <Typography sx={{ mt: 1 }}>Drag photos here, or</Typography>
+          <Typography sx={{ mt: 1 }}>Drag photos or PDFs here, or</Typography>
           <Button variant="contained" sx={{ mt: 1 }} onClick={() => inputRef.current?.click()}>
             Choose files
           </Button>
           <input ref={inputRef} type="file" accept={ACCEPT} multiple hidden onChange={onPick} />
           <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
-            JPEG, PNG or WEBP · up to 10 MB each · on a phone this opens the camera
+            JPEG, PNG, WEBP or PDF (the AI reads the first page) · up to 10 MB each · on a phone you can use the camera
           </Typography>
         </CardContent>
       </Card>

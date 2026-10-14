@@ -5,7 +5,7 @@ import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import { useNavigate, useParams } from 'react-router-dom'
 import { api } from '../api/client'
 import type { ReceiptOut } from '../api/types'
-import { AuthImage, SubmittedChip } from '../components/common'
+import { AuthFile, SubmittedChip } from '../components/common'
 import { PageHeader } from '../components/PageHeader'
 import { ReceiptDetails } from '../components/ReceiptDetails'
 
@@ -32,7 +32,7 @@ export function AdminReceiptPage() {
           <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', md: '5fr 7fr' }, alignItems: 'start' }}>
             <Card variant="outlined">
               <CardContent>
-                <AuthImage load={() => api.userReceiptImage(userId, receiptId)} cacheKey={`admin-receipt-${userId}-${receiptId}`} alt="Receipt" />
+                <AuthFile load={() => api.userReceiptImage(userId, receiptId)} cacheKey={`admin-receipt-${userId}-${receiptId}`} alt="Receipt" />
               </CardContent>
             </Card>
             <Card variant="outlined"><CardContent><ReceiptDetails receipt={receipt} /></CardContent></Card>

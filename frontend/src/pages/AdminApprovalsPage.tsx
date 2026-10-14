@@ -28,7 +28,7 @@ export function AdminApprovalsPage() {
 
   return (
     <Stack spacing={2}>
-      <PageHeader title="Approvals" subtitle="Pay rate requests, and timesheets: each row is one submission. Compare the hours with the screenshots, then approve or send back. Within a week, decide submissions oldest first." />
+      <PageHeader title="Approvals" subtitle="Pay rate requests, and timesheets: each row is one submission. Compare the hours with the attached timesheet, then approve or send back. Within a week, decide submissions oldest first." />
       <RateRequestsCard />
       <Tabs value={status} onChange={(_, v: QueueStatus) => setStatus(v)}>
         <Tab value="submitted" label="Waiting" />

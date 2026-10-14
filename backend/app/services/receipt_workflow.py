@@ -15,7 +15,7 @@ from app import storage
 from app.agents import receipt_graph
 from app.db import session_factory
 from app.errors import Conflict, InvalidInput, NotFound
-from app.images import check_image_upload, mime_for
+from app.images import check_receipt_upload, mime_for
 from app.models import Receipt, ReceiptStatus
 from app.money import week_start_sunday
 from app.repositories.receipts import ReceiptRepository
@@ -46,7 +46,7 @@ def list_own(db: Session, user_id: int, status: str | None = None) -> list[Recei
 def upload(db: Session, user_id: int, data: bytes, filename: str) -> tuple[UploadAccepted, Receipt | None]:
     """Store the image and create a PROCESSING receipt. Returns the receipt to process, or None
     for a duplicate. Idempotent per user + image bytes (prevents double-counting spend)."""
-    _mime, ext = check_image_upload(data)
+    _mime, ext = check_receipt_upload(data)
 
     repo = ReceiptRepository(db)
     digest = hashlib.sha256(data).hexdigest()

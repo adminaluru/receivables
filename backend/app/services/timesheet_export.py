@@ -3,7 +3,8 @@
     daily-hours.csv   every day logged in the period: hours, the employee's note, submission status
     submissions.csv   each submission touching the period: days, regular/overtime hours, rates, pay,
                       status, dates and the admin's comment (hours and pay are as submitted)
-    screenshots/      the screenshots attached to those submissions, one folder per submission
+    attachments/      the files (screenshots, PDFs, Word documents) attached to those submissions,
+                      one folder per submission
     README.txt        who, which period, when it was generated
 
 CSV files are UTF-8 with a byte-order mark so Excel opens them correctly, and cells that start like
@@ -128,12 +129,12 @@ def export_timesheets(db: Session, user_id: int, first: date, last: date) -> Exp
         zf.writestr("submissions.csv", _csv(
             ["Submission ID", "Week starting (Sunday)", "First day", "Last day", "Days worked", "Total hours",
              "Regular hours", "Overtime hours", "Hourly rate", "Overtime rate", "Regular pay", "Overtime pay",
-             "Total pay", "Status", "Submitted at", "Decided at", "Admin comment", "Screenshots"],
+             "Total pay", "Status", "Submitted at", "Decided at", "Admin comment", "Attachments"],
             _submission_rows(subs)))
         for s in subs:
-            folder = f"screenshots/{s.week_start.isoformat()}_submission-{s.id}"
+            folder = f"attachments/{s.week_start.isoformat()}_submission-{s.id}"
             for n, a in enumerate(s.attachments, start=1):
-                name = f"{n:02d}_{_safe_filename(a.original_filename, f'screenshot{Path(a.image_path).suffix}')}"
+                name = f"{n:02d}_{_safe_filename(a.original_filename, f'attachment{Path(a.image_path).suffix}')}"
                 if storage.image_exists(a.image_path):
                     zf.writestr(f"{folder}/{name}", storage.read_image(a.image_path))
                 else:
@@ -146,8 +147,8 @@ def export_timesheets(db: Session, user_id: int, first: date, last: date) -> Exp
             f"daily-hours.csv  {len(entries)} day(s) logged in the period, with notes and status.",
             f"submissions.csv  {len(subs)} submission(s) covering days in the period. Hours and pay are",
             "                 as submitted; a submission may include days just outside the period.",
-            "screenshots/     the screenshots attached to each submission.",
-            *(["", "Screenshot files that could not be found on the server:", *missing] if missing else []),
+            "attachments/     the files attached to each submission (screenshots, PDFs, Word documents).",
+            *(["", "Attached files that could not be found on the server:", *missing] if missing else []),
         ]))
 
     name = f"timesheets_{_slug(user.full_name or user.email.split('@')[0])}_{first.isoformat()}_to_{last.isoformat()}.zip"

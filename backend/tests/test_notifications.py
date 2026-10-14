@@ -63,7 +63,7 @@ def test_timesheet_submission_emails_opted_in_admins(client: TestClient, admin_h
     assert mail["subject"].startswith("Timesheet submitted: jane")
     body = mail["body"]
     assert "jane@x.com" in body and "3 days" in body and "25h (25h regular, 0h overtime)" in body
-    assert "$500.00" in body and "Screenshots attached: 1" in body
+    assert "$500.00" in body and "Files attached: 1" in body
     assert "Review and approve: https://app.example.com/admin/timesheets/" in body
 
 
