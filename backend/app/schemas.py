@@ -99,9 +99,13 @@ class ChangePasswordRequest(BaseModel):
 # Account-management payloads forbid unknown fields: a smuggled "role" (or anything else) is a 422,
 # never silently ignored. The role of a new account comes from the route (/users or /admins).
 class AccountCreate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    """First and last name are stored together as `full_name`. The employee ID is saved to the
+    profile and is required for users (see services/users.create_account)."""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     email: EmailStr
-    full_name: str = Field(default="", max_length=255)
+    first_name: str = Field(min_length=1, max_length=120)
+    last_name: str = Field(min_length=1, max_length=120)
+    employee_code: str = Field(default="", max_length=50)
 
 
 class AccountUpdate(BaseModel):
@@ -132,6 +136,20 @@ class UserOut(BaseModel):
     must_change_password: bool
     temp_password_expires_at: datetime | None = None
     created_at: datetime
+
+
+class AccountListItem(BaseModel):
+    """A row of the admin list. The super admin's account status (active, temporary password,
+    created) is shown only to the super admin: for everyone else those fields are null."""
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    email: str
+    full_name: str
+    role: str
+    is_active: bool | None
+    must_change_password: bool | None
+    temp_password_expires_at: datetime | None = None
+    created_at: datetime | None
 
 
 class AccountWithPassword(BaseModel):
@@ -246,8 +264,9 @@ class TimeEntryIn(BaseModel):
 
 
 class TimesheetWeekIn(BaseModel):
-    """A whole Sunday→Saturday week, saved at once. Days left out, or sent with 0 minutes and
-    no note, are cleared — so saving the same body twice gives the same result."""
+    """A whole Sunday→Saturday week, saved at once. Days left out are cleared; a day sent with
+    0 minutes is kept as a logged 0-hour day (submitted and locked like any other). Saving the
+    same body twice gives the same result."""
     week_start: date
     days: list[TimeEntryIn] = Field(default_factory=list, max_length=7)
 
@@ -260,6 +279,7 @@ class TimesheetDay(BaseModel):
     note: str
     submission_id: int | None          # set = part of a submission waiting for / given approval
     locked: bool                       # true for submitted days; they can't be edited
+    logged: bool                       # the user entered this day, even as 0 hours (false = left blank)
 
 
 class PayRates(BaseModel):
@@ -324,6 +344,7 @@ class TimesheetSubmissionOut(BaseModel):
     submitted_at: datetime | None
     decided_at: datetime | None
     admin_comment: str
+    acknowledged_at: datetime | None   # sent back: when the user acknowledged it (None = not yet)
     attachments: list[TimesheetAttachmentOut]
 
 
@@ -717,3 +738,21 @@ class AdvanceSummary(BaseModel):
     repaid_cents: int
     outstanding_cents: int
     advances: list[AdvanceOut]
+
+
+# ---------------------------------------------------------------- the user's notifications feed
+class FeedItem(BaseModel):
+    """One thing the user sent or started (a timesheet batch, a week of expenses, an advance,
+    a pay-rate request): where it stands and whose move it is."""
+    kind: Literal["timesheet", "expenses", "advance", "pay_rates"]
+    key: str                                   # stable id for the UI, e.g. "timesheet-12"
+    title: str                                 # "Timesheet · Mon Sep 28 – Wed Sep 30"
+    detail: str                                # "24h · $480.00"
+    status: str                                # machine status, e.g. "returned"
+    status_label: str                          # "Sent back"
+    next_action: Literal["you", "admin", "none"]
+    action: str                                # what happens next, in words
+    comment: str = ""                          # the admin's comment, if any
+    link: str                                  # app path where the user can act or look
+    happened_at: datetime | None               # the latest change, for ordering
+

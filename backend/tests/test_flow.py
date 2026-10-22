@@ -28,7 +28,7 @@ def test_no_public_signup_and_auth_required(client: TestClient) -> None:
 
 
 def test_new_user_must_change_password_first(client: TestClient, admin_headers: dict) -> None:
-    temp = client.post("/api/admin/users", headers=admin_headers, json={"email": "new@x.com"}).json()["temporary_password"]
+    temp = client.post("/api/admin/users", headers=admin_headers, json={"email": "new@x.com", "first_name": "Pat", "last_name": "Lee", "employee_code": "E-1"}).json()["temporary_password"]
     h = login(client, "new@x.com", temp)
     r = client.get("/api/receipts", headers=h)
     assert r.status_code == 403 and "Password change" in r.json()["detail"]

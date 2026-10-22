@@ -46,7 +46,7 @@ export function ReceiptsPage() {
   return (
     <Stack spacing={2}>
       <PageHeader
-        title="Receipts"
+        title="Expenses"
         subtitle="Review what the AI read, fix anything it got wrong, and delete or re-upload before submitting."
         actions={<Button component={RouterLink} to="/upload" variant="contained">Upload</Button>}
       />

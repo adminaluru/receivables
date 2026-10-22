@@ -134,7 +134,7 @@ function SubmittedReceipts({ userId, weekStart }: { userId: number; weekStart: s
   return (
     <Card variant="outlined">
       <CardContent>
-        <Typography variant="subtitle1" gutterBottom>Submitted receipts this week</Typography>
+        <Typography variant="subtitle1" gutterBottom>Submitted expenses this week</Typography>
         {error ? <Alert severity="error">{error}</Alert>
           : receipts === null ? <Typography color="text.secondary">Loading…</Typography>
           : receipts.length === 0 ? <Typography color="text.secondary">No receipts submitted for this week.</Typography>

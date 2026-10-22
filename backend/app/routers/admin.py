@@ -8,7 +8,7 @@ details are visible only once submitted. Daily timesheet entries and notes are n
 they appear only in the timesheet download (ZIP), and every download is recorded in the activity log."""
 from datetime import date
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, BackgroundTasks, Depends, status
 from fastapi.responses import FileResponse, Response
 from sqlalchemy.orm import Session
 
@@ -16,7 +16,7 @@ from app.db import get_db
 from app.images import mime_for
 from app.models import Inquiry, Role, TimesheetStatus, User
 from app.schemas import (
-    AccountCreate, AccountUpdate, AccountWithPassword, ActiveUpdate, ActivitySummary, AdvanceOut, AdvancePaidIn,
+    AccountCreate, AccountListItem, AccountUpdate, AccountWithPassword, ActiveUpdate, ActivitySummary, AdvanceOut, AdvancePaidIn,
     AdvanceRecordIn, AdvanceRejectIn, AdvanceSummary, AuditEntryOut, DeleteAccountRequest, EmployeeProfileOut,
     InquiryHandledUpdate, InquiryOut, MonthlyOverview, NewAdminAlert, NotificationSettingOut,
     NotificationSettings, NotificationUpdate, ProfileAssignmentIn, RateRequestIn, RateRequestReview, RateStatus,
@@ -45,10 +45,11 @@ def list_users(db: Session = Depends(get_db)) -> list[User]:
     return user_service.list_users(db)
 
 
-@router.get("/admins", response_model=list[UserOut])
-def list_admins(db: Session = Depends(get_db)) -> list[User]:
-    """Admins and the super admin (super admin first)."""
-    return user_service.list_admins(db)
+@router.get("/admins", response_model=list[AccountListItem])
+def list_admins(admin: User = Depends(require_admin), db: Session = Depends(get_db)) -> list[AccountListItem]:
+    """Admins and the super admin (super admin first). The super admin's account status is shown
+    to the super admin only."""
+    return user_service.list_admins(db, admin)
 
 
 @router.post("/users", response_model=AccountWithPassword, status_code=status.HTTP_201_CREATED)
@@ -70,9 +71,9 @@ def update_account(
 
 
 @router.get("/users/{user_id}/profile", response_model=EmployeeProfileOut)
-def get_profile(user_id: int, db: Session = Depends(get_db)) -> EmployeeProfileOut:
+def get_profile(user_id: int, admin: User = Depends(require_admin), db: Session = Depends(get_db)) -> EmployeeProfileOut:
     """Role, responsibilities, client placement and the employee's own contact details."""
-    return profiles.profile_for_admin(db, user_id)
+    return profiles.profile_for_admin(db, admin, user_id)
 
 
 @router.put("/users/{user_id}/profile", response_model=EmployeeProfileOut)
@@ -85,15 +86,24 @@ def update_profile(
 
 @router.patch("/users/{user_id}/active", response_model=UserOut)
 def set_active(
-    user_id: int, body: ActiveUpdate, admin: User = Depends(require_admin), db: Session = Depends(get_db)
+    user_id: int, body: ActiveUpdate, background: BackgroundTasks,
+    admin: User = Depends(require_admin), db: Session = Depends(get_db),
 ) -> User:
-    return user_service.set_active(db, admin, user_id, body.is_active)
+    target, changed = user_service.set_active(db, admin, user_id, body.is_active)
+    if changed:
+        background.add_task(notifications.admin_acted_on_admin, admin.id, target.id,
+                            "reactivated" if body.is_active else "deactivated")
+    return target
 
 
 @router.post("/users/{user_id}/reset-password", response_model=AccountWithPassword)
-def reset_password(user_id: int, admin: User = Depends(require_admin), db: Session = Depends(get_db)) -> AccountWithPassword:
+def reset_password(
+    user_id: int, background: BackgroundTasks, admin: User = Depends(require_admin), db: Session = Depends(get_db)
+) -> AccountWithPassword:
     """New system-generated temporary password, shown once in this response."""
-    return _with_password(*user_service.reset_password(db, admin, user_id))
+    result = _with_password(*user_service.reset_password(db, admin, user_id))
+    background.add_task(notifications.admin_acted_on_admin, admin.id, user_id, "password_reset")
+    return result
 
 
 @router.delete("/users/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -196,21 +206,24 @@ def timesheet_screenshot(submission_id: int, attachment_id: int, db: Session = D
 
 @router.post("/timesheets/{submission_id}/approve", response_model=TimesheetReview)
 def approve_timesheet(
-    submission_id: int, admin: User = Depends(require_admin), db: Session = Depends(get_db)
+    submission_id: int, background: BackgroundTasks,
+    admin: User = Depends(require_admin), db: Session = Depends(get_db),
 ) -> TimesheetReview:
     review = timesheets.approve(db, submission_id, admin)
     activity.record(admin.id, "timesheet_approved", submission_id=submission_id)
+    background.add_task(notifications.timesheet_status_to_employee, submission_id)
     return review
 
 
 @router.post("/timesheets/{submission_id}/return", response_model=TimesheetReview)
 def return_timesheet(
-    submission_id: int, body: ReturnTimesheetRequest,
+    submission_id: int, body: ReturnTimesheetRequest, background: BackgroundTasks,
     admin: User = Depends(require_admin), db: Session = Depends(get_db),
 ) -> TimesheetReview:
     """Send the submission back with a comment; its days become editable again."""
     review = timesheets.send_back(db, submission_id, admin, body.comment)
     activity.record(admin.id, "timesheet_returned", submission_id=submission_id)
+    background.add_task(notifications.timesheet_status_to_employee, submission_id)
     return review
 
 
@@ -326,6 +339,7 @@ def set_inquiry_handled(inquiry_id: int, body: InquiryHandledUpdate, db: Session
 
 # ---------------------------------------------------------------- activity log
 @router.get("/activity", response_model=ActivitySummary)
-def activity_summary(days: int = 14, db: Session = Depends(get_db)) -> ActivitySummary:
-    """Who used the app and how, over the last `days` days (1-90)."""
-    return activity.summary(db, days)
+def activity_summary(days: int = 14, admin: User = Depends(require_admin), db: Session = Depends(get_db)) -> ActivitySummary:
+    """Who used the app and how, over the last `days` days (1-90). The super admin's own events
+    are listed for the super admin only."""
+    return activity.summary(db, days, admin)

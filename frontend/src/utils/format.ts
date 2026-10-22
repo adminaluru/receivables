@@ -10,6 +10,14 @@ export const centsToInput = (cents: number): string => (cents / 100).toFixed(2)
 /** Pay that may be unknown (a pay rate is not set): null → '—'. */
 export const formatPay = (cents: number | null): string => (cents === null ? '—' : formatCents(cents))
 
+/** A `?week=YYYY-MM-DD` link parameter (from Notifications), or null when absent or malformed. */
+export const weekFromLink = (value: string | null): string | null =>
+  value !== null && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null
+
+/** A moment as date and time, e.g. 'Oct 22, 2026, 9:05 AM'. */
+export const formatWhen = (iso: string): string =>
+  new Date(iso).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })
+
 /** First–last day of a timesheet submission, e.g. 'Mon, Sep 28 – Wed, Sep 30'. */
 export function formatDayRange(first: string | null, last: string | null, fallbackStart: string, fallbackEnd: string): string {
   const opts: Intl.DateTimeFormatOptions = { weekday: 'short', month: 'short', day: 'numeric' }

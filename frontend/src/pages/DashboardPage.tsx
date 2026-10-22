@@ -4,13 +4,13 @@ import {
 } from '@mui/material'
 import CloudUploadOutlinedIcon from '@mui/icons-material/CloudUploadOutlined'
 import SendIcon from '@mui/icons-material/Send'
-import { Link as RouterLink } from 'react-router-dom'
+import { Link as RouterLink, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
 import type { ReceiptOut, WeeklyReport } from '../api/types'
 import { SubmittedChip } from '../components/common'
 import { PageHeader } from '../components/PageHeader'
 import { WeeklyReportView } from '../components/WeeklyReportView'
-import { formatCents, formatDay } from '../utils/format'
+import { formatCents, formatDay, weekFromLink } from '../utils/format'
 
 /** The user's own weekly report, plus the receipts that make up the selected week and the
  *  action to submit them to the admin. */
@@ -21,6 +21,7 @@ export function DashboardPage() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const load = useCallback((day: string) => api.myWeeklyReport(day), [])
+  const [params] = useSearchParams()
 
   useEffect(() => {
     api.listReceipts().then(setReceipts).catch(() => setReceipts([]))
@@ -52,12 +53,12 @@ export function DashboardPage() {
         subtitle="What you spent this week by category and day. Submit the week's receipts when they're ready."
         actions={<Button component={RouterLink} to="/upload" variant="contained" startIcon={<CloudUploadOutlinedIcon />}>Upload</Button>}
       />
-      <WeeklyReportView load={load} reviewLink="/receipts" reloadKey={version}>
+      <WeeklyReportView load={load} reviewLink="/receipts" reloadKey={version} initialDay={weekFromLink(params.get('week'))}>
         {(report) => (
           <Card variant="outlined">
             <CardContent>
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ justifyContent: 'space-between', alignItems: { sm: 'center' }, mb: 1 }}>
-                <Typography variant="subtitle1">Receipts this week</Typography>
+                <Typography variant="subtitle1">Expenses this week</Typography>
                 {report.unsubmitted_count > 0 && (
                   <Button variant="contained" size="small" startIcon={<SendIcon />} disabled={busy} onClick={() => submitWeek(report)}>
                     Submit week ({report.unsubmitted_count})

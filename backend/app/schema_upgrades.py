@@ -13,7 +13,7 @@ SQLite.
 import logging
 
 from sqlalchemy import Column, Engine, inspect, select, text
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from app.models import Receipt, TimeEntry, TimesheetStatus, TimesheetSubmission, User
 
@@ -77,8 +77,12 @@ def _drop_unique_constraints(engine: Engine) -> None:
 def _link_whole_week_submissions(engine: Engine) -> None:
     """Submissions made before days were linked covered their whole week. Link those days
     (and record the day range) once, so they stay locked and the rest of the week opens up."""
+    # load_only: columns added by later Alembic migrations don't exist yet at this point.
     with Session(engine) as db:
-        legacy = db.scalars(select(TimesheetSubmission).where(
+        legacy = db.scalars(select(TimesheetSubmission).options(load_only(
+            TimesheetSubmission.id, TimesheetSubmission.user_id, TimesheetSubmission.week_start,
+            TimesheetSubmission.first_day, TimesheetSubmission.last_day, TimesheetSubmission.days_worked,
+        )).where(
             TimesheetSubmission.status.in_((TimesheetStatus.SUBMITTED, TimesheetStatus.APPROVED)),
             TimesheetSubmission.first_day.is_(None),
         )).all()

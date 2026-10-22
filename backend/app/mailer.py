@@ -7,8 +7,8 @@ from email.utils import formataddr, formatdate, make_msgid
 
 from app.config import get_settings
 
-# Shown as the sender's name in inboxes ("Receivables <mytimesheets@...>").
-_SENDER_NAME = "Receivables"
+# Shown as the sender's name in inboxes ("Hourwise <mytimesheets@...>").
+_SENDER_NAME = "Hourwise"
 
 _TIMEOUT_SECONDS = 20
 

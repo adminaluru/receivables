@@ -25,6 +25,14 @@ export interface TokenResponse {
   must_change_password: boolean
 }
 
+/** New account. `employee_code` is required for users and optional for admins. */
+export interface AccountCreate {
+  email: string
+  first_name: string
+  last_name: string
+  employee_code: string
+}
+
 export interface UserOut {
   id: number
   email: string
@@ -35,6 +43,19 @@ export interface UserOut {
   /** Set while the account holds a system-generated temporary password. */
   temp_password_expires_at: string | null
   created_at: string
+}
+
+/** A row of the account lists. For anyone but the super admin, the super admin's account
+ *  status (active, temporary password, created) comes back as null. */
+export interface AccountListItem {
+  id: number
+  email: string
+  full_name: string
+  role: Role
+  is_active: boolean | null
+  must_change_password: boolean | null
+  temp_password_expires_at: string | null
+  created_at: string | null
 }
 
 /** Returned once when an account is created or its password reset; never retrievable again. */
@@ -186,6 +207,8 @@ export interface TimesheetDay {
   submission_id: number | null
   /** Part of a submission waiting for or given approval; can't be edited. */
   locked: boolean
+  /** The user entered this day, even as 0 hours. false = left blank. */
+  logged: boolean
 }
 
 /** Status of a submission ('draft' = days not submitted yet). */
@@ -269,6 +292,8 @@ export interface TimesheetSubmission {
   submitted_at: string | null
   decided_at: string | null
   admin_comment: string
+  /** Sent back: when the user acknowledged the pop-up (null = not yet). */
+  acknowledged_at: string | null
   attachments: TimesheetAttachment[]
 }
 
@@ -483,4 +508,20 @@ export interface AdvanceSummary {
   repaid_cents: number
   outstanding_cents: number
   advances: AdvanceOut[]
+}
+
+/** One item in the user's notifications feed: something they sent or started, and whose move it is. */
+export interface FeedItem {
+  kind: 'timesheet' | 'expenses' | 'advance' | 'pay_rates'
+  key: string
+  title: string
+  detail: string
+  status: string
+  status_label: string
+  next_action: 'you' | 'admin' | 'none'
+  action: string
+  comment: string
+  /** App path where the user can act or look. */
+  link: string
+  happened_at: string | null
 }

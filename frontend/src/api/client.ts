@@ -1,6 +1,8 @@
 // Single HTTP client: attaches the bearer token, applies a timeout, and turns
 // FastAPI error bodies into readable messages. All API calls go through here.
 import type {
+  AccountCreate,
+  AccountListItem,
   AccountWithPassword,
   AdvanceOut,
   AdvancePaidIn,
@@ -10,6 +12,7 @@ import type {
   ActivitySummary,
   AuditEntry,
   EmployeeProfileOut,
+  FeedItem,
   InquiryIn,
   InquiryOut,
   MonthlyOverview,
@@ -28,6 +31,7 @@ import type {
   TimesheetHistoryRow,
   TimesheetReview,
   TimesheetStatus,
+  TimesheetSubmission,
   TimesheetWeek,
   TimesheetWeekIn,
   TokenResponse,
@@ -171,6 +175,12 @@ export const api = {
   saveTimesheet: (week: TimesheetWeekIn) =>
     request<TimesheetWeek>('/api/timesheets/weekly', { method: 'PUT', body: json(week) }),
   myTimesheetHistory: () => request<TimesheetHistoryRow[]>('/api/timesheets/history'),
+  /** Everything the user sent or started, with its status and whose move it is. Newest first. */
+  myFeed: () => request<FeedItem[]>('/api/feed'),
+  /** Sent-back submissions the user hasn't acknowledged yet (shown as a pop-up). */
+  myUnacknowledgedReturns: () => request<TimesheetSubmission[]>('/api/timesheets/returned'),
+  acknowledgeReturn: (submissionId: number) =>
+    request<TimesheetSubmission>(`/api/timesheets/submissions/${submissionId}/acknowledge`, { method: 'POST' }),
   myRates: () => request<RateStatus>('/api/timesheets/rates'),
   /** Ask for new rates; they are used for pay only after the admin approves them. */
   requestRates: (rates: PayRates) => request<RateStatus>('/api/timesheets/rates', { method: 'PUT', body: json(rates) }),
@@ -189,12 +199,13 @@ export const api = {
 
   // admin
   listUsers: () => request<UserOut[]>('/api/admin/users'),
-  listAdmins: () => request<UserOut[]>('/api/admin/admins'),
+  /** Super admin first. Only the super admin sees the super admin's account status. */
+  listAdmins: () => request<AccountListItem[]>('/api/admin/admins'),
   /** Temporary passwords are system-generated and come back ONCE, in this response. */
-  createUser: (email: string, full_name: string) =>
-    request<AccountWithPassword>('/api/admin/users', { method: 'POST', body: json({ email, full_name }) }),
-  createAdmin: (email: string, full_name: string) =>
-    request<AccountWithPassword>('/api/admin/admins', { method: 'POST', body: json({ email, full_name }) }),
+  createUser: (body: AccountCreate) =>
+    request<AccountWithPassword>('/api/admin/users', { method: 'POST', body: json(body) }),
+  createAdmin: (body: AccountCreate) =>
+    request<AccountWithPassword>('/api/admin/admins', { method: 'POST', body: json(body) }),
   /** Edit name and/or email (works for users and admins; never the super admin). */
   updateAccount: (id: number, changes: { email?: string; full_name?: string }) =>
     request<UserOut>(`/api/admin/users/${id}`, { method: 'PATCH', body: json(changes) }),

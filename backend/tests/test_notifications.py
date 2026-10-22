@@ -36,6 +36,11 @@ def _super_id(client: TestClient, headers: dict) -> int:
     return next(a["id"] for a in client.get(SETTINGS, headers=headers).json()["admins"] if a["email"] == ADMIN_EMAIL)
 
 
+def _to_admins(outbox: list[dict], employee: str = "jane@x.com") -> list[dict]:
+    """Mail other than the employee's own status emails."""
+    return [m for m in outbox if m["to"] != [employee]]
+
+
 def _submit_timesheet(client: TestClient, admin_headers: dict, email: str = "jane@x.com") -> None:
     _, h = make_worker(client, admin_headers, email)
     _save(client, h, [0, 8, 8, 9])
@@ -48,7 +53,7 @@ def test_nobody_is_emailed_until_switched_on(client: TestClient, admin_headers: 
     assert settings["email_configured"] is True
     assert all(not a["notify_timesheets"] and not a["notify_expenses"] for a in settings["admins"])
     _submit_timesheet(client, admin_headers)
-    assert outbox == []
+    assert _to_admins(outbox) == []
 
 
 def test_timesheet_submission_emails_opted_in_admins(client: TestClient, admin_headers: dict, outbox: list) -> None:
@@ -58,7 +63,7 @@ def test_timesheet_submission_emails_opted_in_admins(client: TestClient, admin_h
     assert _set(client, admin_headers, ops_id, True, False).status_code == 200
 
     _submit_timesheet(client, admin_headers)
-    [mail] = outbox
+    [mail] = _to_admins(outbox)
     assert sorted(mail["to"]) == sorted([ADMIN_EMAIL, "ops@x.com"])
     assert mail["subject"].startswith("Timesheet submitted: jane")
     body = mail["body"]
@@ -92,7 +97,7 @@ def test_deactivated_admins_are_not_emailed(client: TestClient, admin_headers: d
     _set(client, admin_headers, ops_id, True, True)
     client.patch(f"/api/admin/users/{ops_id}/active", headers=admin_headers, json={"is_active": False})
     _submit_timesheet(client, admin_headers)
-    assert outbox == []
+    assert _to_admins(outbox) == []
 
 
 def test_no_smtp_means_no_email_and_submission_still_works(client: TestClient, admin_headers: dict,
@@ -140,7 +145,7 @@ def test_advance_request_emails_advance_subscribers(client: TestClient, admin_he
     assert r.status_code == 201
     [mail] = outbox
     assert mail["to"] == ["ops@x.com"]
-    assert mail["subject"] == "Advance requested: jane, $1,250.50 (Accommodation)"
+    assert mail["subject"] == "Advance requested: jane Test, $1,250.50 (Accommodation)"
     assert "Hotel for the Dallas project" in mail["body"] and "https://app.example.com/admin/advances" in mail["body"]
 
 
@@ -149,3 +154,37 @@ def test_saving_switches_requires_all_three(client: TestClient, admin_headers: d
     r = client.put(f"{SETTINGS}/{_super_id(client, admin_headers)}", headers=admin_headers,
                    json={"notify_timesheets": True, "notify_expenses": True})
     assert r.status_code == 422
+
+
+# ------------------------------------------------------------------ super admin: admins acting on admins
+def test_super_admin_is_emailed_when_an_admin_resets_or_deactivates_another_admin(
+        client: TestClient, admin_headers: dict, outbox: list) -> None:
+    _, ops = make_admin(client, admin_headers, "ops@x.com")
+    other, _ = make_admin(client, admin_headers, "ops2@x.com")
+    outbox.clear()
+
+    client.post(f"/api/admin/users/{other}/reset-password", headers=ops)
+    client.patch(f"/api/admin/users/{other}/active", headers=ops, json={"is_active": False})
+    client.patch(f"/api/admin/users/{other}/active", headers=ops, json={"is_active": False})  # no change: no email
+    client.patch(f"/api/admin/users/{other}/active", headers=ops, json={"is_active": True})
+    assert [m["to"] for m in outbox] == [[ADMIN_EMAIL]] * 3
+    assert [m["subject"] for m in outbox] == [
+        "Admin password reset: ops2 Test (by ops Test)",
+        "Admin deactivated: ops2 Test (by ops Test)",
+        "Admin reactivated: ops2 Test (by ops Test)",
+    ]
+    reset = outbox[0]["body"]
+    assert "ops Test (ops@x.com) reset the password of the admin account of ops2 Test (ops2@x.com)" in reset
+    assert "https://app.example.com/admin/audit" in reset
+
+
+def test_no_alert_for_the_super_admins_own_actions_or_for_employees(
+        client: TestClient, admin_headers: dict, outbox: list) -> None:
+    _, ops = make_admin(client, admin_headers, "ops@x.com")
+    other, _ = make_admin(client, admin_headers, "ops2@x.com")
+    uid, _ = make_user(client, admin_headers, "jane@x.com")
+    outbox.clear()
+    client.post(f"/api/admin/users/{other}/reset-password", headers=admin_headers)  # the super admin did it
+    client.post(f"/api/admin/users/{uid}/reset-password", headers=ops)  # an employee, not an admin
+    client.patch(f"/api/admin/users/{uid}/active", headers=ops, json={"is_active": False})
+    assert outbox == []

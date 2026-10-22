@@ -1,0 +1,53 @@
+"""Background thread for email: every minute it retries queued emails that failed
+(services/email_outbox.py) and sends the Thursday/Friday timesheet reminders when they are due
+(services/reminders.py). Off when EMAIL_WORKER_ENABLED=false (the tests call the services directly).
+"""
+import logging
+import threading
+from zoneinfo import ZoneInfo
+
+from app.config import get_settings
+from app.services import email_outbox, reminders
+
+logger = logging.getLogger(__name__)
+
+_CHECK_EVERY_SECONDS = 60
+
+_worker: threading.Thread | None = None
+_stopping = threading.Event()
+
+
+def _tick() -> None:
+    try:
+        reminders.send_if_due()
+    except Exception:  # never let one bad check stop future reminders or retries
+        logger.exception("Timesheet reminder check failed")
+    try:
+        email_outbox.deliver_due()
+    except Exception:
+        logger.exception("Email retry check failed")
+
+
+def _run() -> None:
+    while not _stopping.is_set():
+        _tick()
+        _stopping.wait(_CHECK_EVERY_SECONDS)
+
+
+def start() -> None:
+    global _worker
+    s = get_settings()
+    if not s.email_worker_enabled or (_worker is not None and _worker.is_alive()):
+        return
+    ZoneInfo(s.reminder_timezone)  # a bad REMINDER_TIMEZONE fails at startup, not silently later
+    _stopping.clear()
+    _worker = threading.Thread(target=_run, name="mail-worker", daemon=True)
+    _worker.start()
+
+
+def stop() -> None:
+    global _worker
+    _stopping.set()
+    if _worker is not None:
+        _worker.join(timeout=5)
+    _worker = None

@@ -15,8 +15,9 @@ from app.config import get_settings
 from app.errors import Conflict, Forbidden, InvalidInput, NotFound, Unauthorized
 from app.models import AuditAction, Role, User
 from app.permissions import Perm, authorize, authorize_create
+from app.repositories.profiles import ProfileRepository
 from app.repositories.users import UserRepository
-from app.schemas import AccountCreate, AccountUpdate, TokenResponse
+from app.schemas import AccountCreate, AccountListItem, AccountUpdate, TokenResponse
 from app.security import create_access_token, hash_password, verify_password
 from app.services import activity, audit, login_limits
 from app.timeutil import as_utc
@@ -109,8 +110,15 @@ def list_users(db: Session) -> list[User]:
     return UserRepository(db).list_by_role(Role.USER)
 
 
-def list_admins(db: Session) -> list[User]:
-    return UserRepository(db).list_admins()
+def list_admins(db: Session, viewer: User) -> list[AccountListItem]:
+    """Admins and the super admin, super admin first. Only the super admin sees their own account
+    status; other admins see just who the super admin is (name, email, role)."""
+    rows = [AccountListItem.model_validate(a) for a in UserRepository(db).list_admins()]
+    if viewer.role == Role.SUPER_ADMIN:
+        return rows
+    return [r.model_copy(update={"is_active": None, "must_change_password": None,
+                                 "temp_password_expires_at": None, "created_at": None})
+            if r.role == Role.SUPER_ADMIN else r for r in rows]
 
 
 def get_managed_user(db: Session, user_id: int) -> User:
@@ -142,13 +150,22 @@ def create_account(db: Session, actor: User, body: AccountCreate, role: str) -> 
     """Create a user or an admin with a system-generated temporary password (returned once)."""
     authorize_create(actor, role)
     repo = UserRepository(db)
+    profiles = ProfileRepository(db)
     email = normalise_email(body.email)
     _check_email_free(repo, email)
-    user = User(email=email, full_name=body.full_name.strip(), role=role, password_hash="!", token_version=0)
+    code = body.employee_code
+    if role == Role.USER and not code:
+        raise InvalidInput("Employee ID is required")
+    if code and profiles.get_by_employee_code(code) is not None:
+        raise Conflict("Another account already has this employee ID")
+    user = User(email=email, full_name=f"{body.first_name} {body.last_name}", role=role,
+                password_hash="!", token_version=0)
     issued = _issue_temp_password(user)
     repo.stage(user)
+    if code:
+        profiles.get_or_new(user.id).employee_code = code
     audit.record(db, actor, AuditAction.CREATED, user,
-                 {"email": email, "full_name": user.full_name, "role": role,
+                 {"email": email, "full_name": user.full_name, "employee_code": code, "role": role,
                   "temporary_password_expires_at": issued.expires_at})
     repo.save()
     db.refresh(user)
@@ -172,18 +189,18 @@ def update_details(db: Session, actor: User, user_id: int, body: AccountUpdate) 
     return target
 
 
-def set_active(db: Session, actor: User, user_id: int, is_active: bool) -> User:
+def set_active(db: Session, actor: User, user_id: int, is_active: bool) -> tuple[User, bool]:
     """Deactivate or reactivate. A deactivated account can't sign in and its sessions stop working
-    at once; its history stays in reports."""
+    at once; its history stays in reports. Returns the account and whether anything changed."""
     target = _account(db, user_id)
     authorize(actor, Perm.SET_ACTIVE, target)
     if target.is_active == is_active:
-        return target
+        return target, False
     target.is_active = is_active
     audit.record(db, actor, AuditAction.REACTIVATED if is_active else AuditAction.DEACTIVATED, target,
                  audit.diff(is_active=(not is_active, is_active)))
     UserRepository(db).save()
-    return target
+    return target, True
 
 
 def reset_password(db: Session, actor: User, user_id: int) -> tuple[User, IssuedPassword]:

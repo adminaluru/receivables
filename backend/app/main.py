@@ -17,8 +17,8 @@ from app.db import get_engine, session_factory
 from app.errors import DomainError
 from app.frontend import mount_frontend
 from app.migrations import migrate
-from app.routers import admin, advances, auth, inquiries, overview, profile, receipts, reports, timesheets
-from app.services import receipt_queue, users
+from app.routers import admin, advances, auth, feed, inquiries, overview, profile, receipts, reports, timesheets
+from app.services import mail_worker, receipt_queue, users
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("receipt_app")
@@ -50,12 +50,14 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     resumed = receipt_queue.requeue_unfinished()
     if resumed:
         logger.warning("Resumed reading %d receipt(s) interrupted by a restart", resumed)
+    mail_worker.start()  # email retries + Thursday/Friday timesheet reminders
     yield
+    mail_worker.stop()
     if receipt_queue.stop():
         close_graph()  # only once no receipt is mid-read (closing it under the worker would fail that receipt)
 
 
-app = FastAPI(title="Receivables", version="0.2.0", lifespan=lifespan)
+app = FastAPI(title="Hourwise", version="0.2.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=get_settings().cors_origin_list,
@@ -78,6 +80,7 @@ app.include_router(timesheets.router)
 app.include_router(overview.router)
 app.include_router(profile.router)
 app.include_router(advances.router)
+app.include_router(feed.router)
 app.include_router(admin.router)
 app.include_router(inquiries.router)
 

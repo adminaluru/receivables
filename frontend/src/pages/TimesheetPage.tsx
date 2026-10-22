@@ -8,6 +8,7 @@ import {
   TableBody, TableCell, TableContainer, TableFooter, TableHead, TableRow, TextField, Typography,
 } from '@mui/material'
 import AttachFileIcon from '@mui/icons-material/AttachFile'
+import { useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
 import type { RateStatus, TimesheetHistoryRow, TimesheetSubmission, TimesheetWeek } from '../api/types'
 import { HoursStat, MoneyStat, TimesheetStatusChip } from '../components/common'
@@ -17,7 +18,7 @@ import { TimesheetHistoryTable } from '../components/TimesheetHistoryTable'
 import { TimesheetSubmissionsTable } from '../components/TimesheetSubmissionsTable'
 import { WeekNavigator } from '../components/WeekNavigator'
 import {
-  formatDay, formatMinutes, formatPay, hoursInputToMinutes, inputToCents, minutesToInput, toIsoDay,
+  formatDay, formatMinutes, formatPay, hoursInputToMinutes, inputToCents, minutesToInput, toIsoDay, weekFromLink,
 } from '../utils/format'
 
 interface Row {
@@ -29,10 +30,18 @@ interface Row {
 const ACCEPT = 'image/jpeg,image/png,image/webp,application/pdf,.pdf,.docx,.doc,'
   + 'application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/msword'
 
-const rowsFrom = (w: TimesheetWeek): Row[] => w.days.map((d) => ({ hours: minutesToInput(d.minutes), note: d.note }))
+// A day logged as 0 hours shows "0"; only a day never entered is blank.
+const rowsFrom = (w: TimesheetWeek): Row[] => w.days.map((d) => ({
+  hours: d.logged && d.minutes === 0 ? '0' : minutesToInput(d.minutes), note: d.note,
+}))
+
+/** Whether the row counts as logged: any hours typed (0 included) or a note. Blank rows are not sent. */
+const isEntered = (r: Row): boolean => r.hours.trim() !== '' || r.note.trim() !== ''
 
 export function TimesheetPage() {
-  const [day, setDay] = useState(() => toIsoDay(new Date()))
+  const [params] = useSearchParams()
+  // Opens on ?week= when linked from Notifications, otherwise on this week.
+  const [day, setDay] = useState(() => weekFromLink(params.get('week')) ?? toIsoDay(new Date()))
   const [week, setWeek] = useState<TimesheetWeek | null>(null)
   const [rows, setRows] = useState<Row[]>([])
   const [history, setHistory] = useState<TimesheetHistoryRow[]>([])
@@ -73,7 +82,8 @@ export function TimesheetPage() {
   const minutes = rows.map((r) => hoursInputToMinutes(r.hours))
   const editable = (i: number) => !week.days[i].locked
   const invalid = minutes.some((m, i) => editable(i) && m === null)
-  const dirty = rows.some((r, i) => editable(i) && (minutes[i] !== week.days[i].minutes || r.note.trim() !== week.days[i].note))
+  const dirty = rows.some((r, i) => editable(i) && (minutes[i] !== week.days[i].minutes
+    || r.note.trim() !== week.days[i].note || isEntered(r) !== week.days[i].logged))
   const enteredTotal = minutes.reduce<number>((sum, m) => sum + (m ?? 0), 0)
   const submissionStatus = new Map(week.submissions.map((s) => [s.id, s.status]))
   const latest = week.submissions.at(-1)
@@ -83,9 +93,12 @@ export function TimesheetPage() {
   // Future days may be logged but not submitted (the server enforces it; this mirrors it in the UI).
   const isFuture = (workDate: string) => workDate > today
   // Submittable hours as typed — days up to today (saved automatically when the user clicks Submit).
-  const pendingTyped = minutes.reduce<number>(
-    (sum, m, i) => sum + (editable(i) && !isFuture(week.days[i].work_date) ? m ?? 0 : 0), 0)
-  const unsubmittedDays = week.days.filter((d) => !d.locked && d.minutes > 0)
+  const submittable = (i: number) => editable(i) && !isFuture(week.days[i].work_date) && isEntered(rows[i])
+  const pendingTyped = minutes.reduce<number>((sum, m, i) => sum + (submittable(i) ? m ?? 0 : 0), 0)
+  const canSubmit = week.days.some((_, i) => submittable(i))
+  // 0-hour days need no pay rate; the server only asks for one when there are hours to pay.
+  const needsRates = week.rates.hourly_rate_cents === null && pendingTyped > 0
+  const unsubmittedDays = week.days.filter((d) => !d.locked && d.logged)
   const pendingDays = unsubmittedDays.filter((d) => !isFuture(d.work_date))
   const heldBackDays = unsubmittedDays.filter((d) => isFuture(d.work_date))
   const pendingTotal = pendingDays.reduce((sum, d) => sum + d.minutes, 0)
@@ -129,9 +142,10 @@ export function TimesheetPage() {
     // Submitted days are kept by the server as they are, so only the editable days are sent.
     return act(() => api.saveTimesheet({
       week_start: week.week_start,
+      // Blank days are left out (cleared); a day typed as 0 is kept as a logged 0-hour day.
       days: week.days
         .map((d, i) => ({ work_date: d.work_date, minutes: minutes[i] ?? 0, note: rows[i].note.trim(), i }))
-        .filter(({ i }) => !week.days[i].locked)
+        .filter(({ i }) => !week.days[i].locked && isEntered(rows[i]))
         .map(({ work_date, minutes: m, note }) => ({ work_date, minutes: m, note })),
     }), 'Timesheet saved.')
   }
@@ -285,8 +299,8 @@ export function TimesheetPage() {
               <Button variant="outlined" disabled={!dirty || invalid || busy} onClick={() => void save()}>
                 Save week
               </Button>
-              <Button variant="contained" color="success" disabled={pendingTyped === 0 || invalid || busy || week.rates.hourly_rate_cents === null}
-                title={week.rates.hourly_rate_cents === null ? 'Your pay rates need admin approval first' : undefined}
+              <Button variant="contained" color="success" disabled={!canSubmit || invalid || busy || needsRates}
+                title={needsRates ? 'Your pay rates need admin approval first' : undefined}
                 onClick={() => void openSubmit()}>
                 Submit for approval
               </Button>

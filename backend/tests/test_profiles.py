@@ -18,13 +18,14 @@ ASSIGNMENT = {
 CONTACT = {"phone": "555-0199", "address": "22 Oak Ave", "emergency_contact_name": "Sam", "emergency_contact_phone": "555-0111"}
 
 
-def test_new_employee_sees_an_empty_profile(client: TestClient, admin_headers: dict) -> None:
+def test_new_employee_sees_only_their_employee_id(client: TestClient, admin_headers: dict) -> None:
     uid, user = make_user(client, admin_headers, "u@x.com")
     r = client.get(MINE, headers=user)
     assert r.status_code == 200
     body = r.json()
     assert body["user_id"] == uid and body["email"] == "u@x.com" and body["role"] == "user"
-    assert body["client_name"] == "" and body["start_date"] is None and body["updated_at"] is None
+    assert body["employee_code"] == "E-u@x.com"  # set when the account was created
+    assert body["client_name"] == "" and body["start_date"] is None
 
 
 def test_admin_sets_assignment_and_employee_sees_it(client: TestClient, admin_headers: dict) -> None:
@@ -122,3 +123,30 @@ def test_admin_profile_rules(client: TestClient, admin_headers: dict, change: di
     uid, _ = make_user(client, admin_headers, "u@x.com")
     r = client.put(f"/api/admin/users/{uid}/profile", headers=admin_headers, json={**ASSIGNMENT, **change})
     assert r.status_code == 422 and message in r.text
+
+
+# ------------------------------------------------------------------ employee ID
+def test_employee_id_is_required_for_users_and_unique(client: TestClient, admin_headers: dict) -> None:
+    names = {"first_name": "Pat", "last_name": "Lee"}
+    missing = client.post("/api/admin/users", headers=admin_headers, json={"email": "a@x.com", **names})
+    assert missing.status_code == 400
+    blank_name = client.post("/api/admin/users", headers=admin_headers,
+                             json={"email": "a@x.com", "first_name": " ", "last_name": "Lee", "employee_code": "E-9"})
+    assert blank_name.status_code == 422
+
+    r = client.post("/api/admin/users", headers=admin_headers, json={"email": "a@x.com", **names, "employee_code": " E-9 "})
+    assert r.status_code == 201 and r.json()["user"]["full_name"] == "Pat Lee"
+    uid = r.json()["user"]["id"]
+    assert client.get(f"/api/admin/users/{uid}/profile", headers=admin_headers).json()["employee_code"] == "E-9"
+    dup = client.post("/api/admin/users", headers=admin_headers, json={"email": "b@x.com", **names, "employee_code": "e-9"})
+    assert dup.status_code == 409
+    # admins don't need one
+    assert client.post("/api/admin/admins", headers=admin_headers, json={"email": "c@x.com", **names}).status_code == 201
+
+    # the profile form keeps the same rules
+    other, _ = make_user(client, admin_headers, "d@x.com")
+    url = f"/api/admin/users/{other}/profile"
+    assert client.put(url, headers=admin_headers, json={**ASSIGNMENT, "employee_code": ""}).status_code == 400
+    assert client.put(url, headers=admin_headers, json={**ASSIGNMENT, "employee_code": "E-9"}).status_code == 409
+    assert client.put(f"/api/admin/users/{uid}/profile", headers=admin_headers,
+                      json={**ASSIGNMENT, "employee_code": "E-9"}).status_code == 200

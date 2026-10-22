@@ -59,6 +59,7 @@ def _ts_fields(interface: str) -> set[str]:
 
 @pytest.mark.parametrize("model, interface", [
     (schemas.UserOut, "UserOut"),
+    (schemas.AccountListItem, "AccountListItem"),
     (schemas.TokenResponse, "TokenResponse"),
     (schemas.AccountWithPassword, "AccountWithPassword"),
     (schemas.AuditEntryOut, "AuditEntry"),

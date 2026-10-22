@@ -45,7 +45,7 @@ def _submitted_week(client: TestClient, admin_headers: dict, notes: dict[int, st
 def test_week_export_has_daily_notes_totals_and_screenshots(client: TestClient, admin_headers: dict) -> None:
     uid, _ = _submitted_week(client, admin_headers, notes={1: "Client onsite", 4: "Half day"})
     r = _export(client, admin_headers, uid, SUNDAY, WEEK_END)
-    assert 'filename="timesheets_u_2026-09-27_to_2026-10-03.zip"' in r.headers["content-disposition"]
+    assert 'filename="timesheets_u-test_2026-09-27_to_2026-10-03.zip"' in r.headers["content-disposition"]
     zf = _open(r)
 
     daily = _rows(zf, "daily-hours.csv")

@@ -33,6 +33,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
     # Never send real email from tests, whatever backend/.env says; tests that need it turn it on.
     for name in ("SMTP_HOST", "SMTP_USERNAME", "SMTP_PASSWORD", "SMTP_FROM", "INQUIRY_NOTIFY_TO", "APP_BASE_URL"):
         monkeypatch.setenv(name, "")
+    monkeypatch.setenv("EMAIL_WORKER_ENABLED", "false")  # no background mail thread; tests call the services
 
     from app import config, db
     from app.agents import receipt_graph
@@ -75,7 +76,8 @@ def _create_account(client: TestClient, creator_headers: dict[str, str], email: 
     """Create an account (kind = "users" | "admins"), sign in with the one-time temporary password,
     set `password`; returns (id, auth headers)."""
     r = client.post(f"/api/admin/{kind}", headers=creator_headers,
-                    json={"email": email, "full_name": email.split("@")[0]})
+                    json={"email": email, "first_name": email.split("@")[0], "last_name": "Test",
+                          "employee_code": f"E-{email}" if kind == "users" else ""})
     assert r.status_code == 201, r.text
     body = r.json()
     uid, temp = body["user"]["id"], body["temporary_password"]

@@ -17,6 +17,7 @@ import { ChangePasswordPage } from './pages/ChangePasswordPage'
 import { DashboardPage } from './pages/DashboardPage'
 import { LandingPage } from './pages/LandingPage'
 import { LoginPage } from './pages/LoginPage'
+import { NotificationsPage } from './pages/NotificationsPage'
 import { OverviewPage } from './pages/OverviewPage'
 import { ProfilePage } from './pages/ProfilePage'
 import { ReceiptsPage } from './pages/ReceiptsPage'
@@ -69,8 +70,8 @@ export default function App() {
             <Route path="/change-password" element={<ChangePasswordPage />} />
 
             <Route element={<Layout role="user" />}>
-              {/* Employees always start on their profile, including when they open the app already signed in. */}
-              <Route path="/" element={<Navigate to="/profile" replace />} />
+              {/* Employees always start on their overview, including when they open the app already signed in. */}
+              <Route path="/" element={<Navigate to="/overview" replace />} />
               <Route path="/profile" element={<ProfilePage />} />
               <Route path="/overview" element={<OverviewPage />} />
               <Route path="/report" element={<DashboardPage />} />
@@ -78,6 +79,7 @@ export default function App() {
               <Route path="/receipts" element={<ReceiptsPage />} />
               <Route path="/receipts/:id" element={<ReviewPage />} />
               <Route path="/timesheets" element={<TimesheetPage />} />
+              <Route path="/notifications" element={<NotificationsPage />} />
               <Route path="/advances" element={<Navigate to="/overview" replace />} />
             </Route>
 

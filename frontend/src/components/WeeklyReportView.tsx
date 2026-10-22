@@ -18,10 +18,12 @@ interface Props {
   children?: (report: WeeklyReport) => ReactNode
   /** Change this to re-fetch the current week (e.g. after the user submits it). */
   reloadKey?: number
+  /** Any day of the week to open on (default: this week). */
+  initialDay?: string | null
 }
 
-export function WeeklyReportView({ load, reviewLink, children, reloadKey = 0 }: Props) {
-  const [day, setDay] = useState(() => toIsoDay(new Date()))
+export function WeeklyReportView({ load, reviewLink, children, reloadKey = 0, initialDay }: Props) {
+  const [day, setDay] = useState(() => initialDay ?? toIsoDay(new Date()))
   const [report, setReport] = useState<WeeklyReport | null>(null)
   const [error, setError] = useState('')
 
