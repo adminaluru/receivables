@@ -82,9 +82,9 @@ def test_password_change_rules(client: TestClient, admin_headers: dict) -> None:
 
 def test_admin_account_rules(client: TestClient, admin_headers: dict) -> None:
     make_user(client, admin_headers, "u@x.com")
-    dup = client.post("/api/admin/users", headers=admin_headers, json={"email": "U@X.com"})
+    dup = client.post("/api/admin/users", headers=admin_headers, json={"email": "U@X.com", "first_name": "Pat", "last_name": "Lee", "employee_code": "E-2"})
     assert dup.status_code == 409  # same email, different case
-    bad = client.post("/api/admin/users", headers=admin_headers, json={"email": "not-an-email"})
+    bad = client.post("/api/admin/users", headers=admin_headers, json={"email": "not-an-email", "first_name": "Pat", "last_name": "Lee", "employee_code": "E-3"})
     assert bad.status_code == 422
     # temporary passwords are system-generated: an admin-chosen one is an unknown field
     chosen = client.post("/api/admin/users", headers=admin_headers, json={"email": "v@x.com", "temporary_password": "temp-pass-1"})

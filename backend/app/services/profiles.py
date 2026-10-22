@@ -3,8 +3,8 @@ work for. Admins maintain the role and client details (audited, like other accou
 employee maintains their own contact details."""
 from sqlalchemy.orm import Session
 
-from app.errors import NotFound
-from app.models import AuditAction, EmployeeProfile, User
+from app.errors import Conflict, InvalidInput, NotFound
+from app.models import AuditAction, EmployeeProfile, Role, User
 from app.permissions import Perm, authorize
 from app.repositories.profiles import ProfileRepository
 from app.repositories.users import UserRepository
@@ -58,6 +58,11 @@ def update_assignment(db: Session, actor: User, user_id: int, body: ProfileAssig
     target = _user(db, user_id)
     authorize(actor, Perm.EDIT, target)
     repo = ProfileRepository(db)
+    code = _clean(body.employee_code)
+    if target.role == Role.USER and not code:
+        raise InvalidInput("Employee ID is required")
+    if code and (holder := repo.get_by_employee_code(code)) is not None and holder.user_id != target.id:
+        raise Conflict("Another account already has this employee ID")
     profile = repo.get_or_new(target.id)
     changes = audit.diff(**{f: (getattr(profile, f), _clean(getattr(body, f))) for f in _ASSIGNMENT})
     if changes:

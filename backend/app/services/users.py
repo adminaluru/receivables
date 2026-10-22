@@ -15,6 +15,7 @@ from app.config import get_settings
 from app.errors import Conflict, Forbidden, InvalidInput, NotFound, Unauthorized
 from app.models import AuditAction, Role, User
 from app.permissions import Perm, authorize, authorize_create
+from app.repositories.profiles import ProfileRepository
 from app.repositories.users import UserRepository
 from app.schemas import AccountCreate, AccountUpdate, TokenResponse
 from app.security import create_access_token, hash_password, verify_password
@@ -142,13 +143,22 @@ def create_account(db: Session, actor: User, body: AccountCreate, role: str) -> 
     """Create a user or an admin with a system-generated temporary password (returned once)."""
     authorize_create(actor, role)
     repo = UserRepository(db)
+    profiles = ProfileRepository(db)
     email = normalise_email(body.email)
     _check_email_free(repo, email)
-    user = User(email=email, full_name=body.full_name.strip(), role=role, password_hash="!", token_version=0)
+    code = body.employee_code
+    if role == Role.USER and not code:
+        raise InvalidInput("Employee ID is required")
+    if code and profiles.get_by_employee_code(code) is not None:
+        raise Conflict("Another account already has this employee ID")
+    user = User(email=email, full_name=f"{body.first_name} {body.last_name}", role=role,
+                password_hash="!", token_version=0)
     issued = _issue_temp_password(user)
     repo.stage(user)
+    if code:
+        profiles.get_or_new(user.id).employee_code = code
     audit.record(db, actor, AuditAction.CREATED, user,
-                 {"email": email, "full_name": user.full_name, "role": role,
+                 {"email": email, "full_name": user.full_name, "employee_code": code, "role": role,
                   "temporary_password_expires_at": issued.expires_at})
     repo.save()
     db.refresh(user)

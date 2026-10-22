@@ -69,7 +69,13 @@ export function AdminTimesheetReviewPage() {
       {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
       {review.status === 'approved' && review.decided_at && <Alert severity="success">Approved {formatWhen(review.decided_at)}.</Alert>}
       {review.status === 'returned' && (
-        <Alert severity="warning">Sent back{review.decided_at && ` ${formatWhen(review.decided_at)}`}: {review.admin_comment}</Alert>
+        <Alert severity="warning">
+          Sent back{review.decided_at && ` ${formatWhen(review.decided_at)}`}: {review.admin_comment}
+          <br />
+          {review.acknowledged_at
+            ? `The user acknowledged it ${formatWhen(review.acknowledged_at)}.`
+            : 'The user has not acknowledged it yet.'}
+        </Alert>
       )}
 
       <Card variant="outlined">

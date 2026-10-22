@@ -107,7 +107,7 @@ def timesheet_submitted(user_id: int, week_start: date) -> None:
             f"Pay:       {_money(pay)}",
             f"Files attached: {len(s.attachments)}",
             "",
-            f"Review and approve: {link}" if link else "Review it in Receivables under Approvals.",
+            f"Review and approve: {link}" if link else "Review it in Hourwise under Approvals.",
         ])
 
 
@@ -131,7 +131,7 @@ def expenses_submitted(user_id: int, week_start: date, count: int) -> None:
             "",
             f"Submitted receipts that week: {len(submitted)}, totalling {_money(total)}",
             "",
-            f"View them: {link}" if link else "View them in Receivables: Users, then the employee, then Weekly spend.",
+            f"View them: {link}" if link else "View them in Hourwise: Users, then the employee, then Weekly spend.",
         ])
 
 
@@ -154,5 +154,5 @@ def advance_requested(advance_id: int) -> None:
             f"Needed by: {_day(advance.needed_by) or 'not specified'}",
             f"Reason:    {advance.reason}",
             "",
-            f"Approve or reject it: {link}" if link else "Approve or reject it in Receivables under Advances.",
+            f"Approve or reject it: {link}" if link else "Approve or reject it in Hourwise under Advances.",
         ])

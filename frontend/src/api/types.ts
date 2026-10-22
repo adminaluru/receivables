@@ -25,6 +25,14 @@ export interface TokenResponse {
   must_change_password: boolean
 }
 
+/** New account. `employee_code` is required for users and optional for admins. */
+export interface AccountCreate {
+  email: string
+  first_name: string
+  last_name: string
+  employee_code: string
+}
+
 export interface UserOut {
   id: number
   email: string
@@ -186,6 +194,8 @@ export interface TimesheetDay {
   submission_id: number | null
   /** Part of a submission waiting for or given approval; can't be edited. */
   locked: boolean
+  /** The user entered this day, even as 0 hours. false = left blank. */
+  logged: boolean
 }
 
 /** Status of a submission ('draft' = days not submitted yet). */
@@ -269,6 +279,8 @@ export interface TimesheetSubmission {
   submitted_at: string | null
   decided_at: string | null
   admin_comment: string
+  /** Sent back: when the user acknowledged the pop-up (null = not yet). */
+  acknowledged_at: string | null
   attachments: TimesheetAttachment[]
 }
 

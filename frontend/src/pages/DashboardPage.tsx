@@ -57,7 +57,7 @@ export function DashboardPage() {
           <Card variant="outlined">
             <CardContent>
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ justifyContent: 'space-between', alignItems: { sm: 'center' }, mb: 1 }}>
-                <Typography variant="subtitle1">Receipts this week</Typography>
+                <Typography variant="subtitle1">Expenses this week</Typography>
                 {report.unsubmitted_count > 0 && (
                   <Button variant="contained" size="small" startIcon={<SendIcon />} disabled={busy} onClick={() => submitWeek(report)}>
                     Submit week ({report.unsubmitted_count})

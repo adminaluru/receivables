@@ -1,6 +1,6 @@
-# Receivables — Kalven Technologies, Inc
+# Hourwise — Kalven Technologies, Inc
 
-The Kalven Technologies public website and **Receivables**, an internal app where employees track
+The Kalven Technologies public website and **Hourwise**, an internal app where employees track
 expenses and hours and admins review and approve them.
 
 ## What's inside
@@ -10,7 +10,7 @@ expenses and hours and admins review and approve them.
 - Contact Us and Free Business Assessment forms. Submissions are saved and, when email is set
   up, sent to the team.
 
-**Receivables app** (sign-in)
+**Hourwise app** (sign-in)
 
 | Employees | Admins |
 |---|---|

@@ -75,7 +75,8 @@ def _create_account(client: TestClient, creator_headers: dict[str, str], email: 
     """Create an account (kind = "users" | "admins"), sign in with the one-time temporary password,
     set `password`; returns (id, auth headers)."""
     r = client.post(f"/api/admin/{kind}", headers=creator_headers,
-                    json={"email": email, "full_name": email.split("@")[0]})
+                    json={"email": email, "first_name": email.split("@")[0], "last_name": "Test",
+                          "employee_code": f"E-{email}" if kind == "users" else ""})
     assert r.status_code == 201, r.text
     body = r.json()
     uid, temp = body["user"]["id"], body["temporary_password"]

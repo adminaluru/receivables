@@ -1,5 +1,5 @@
 // Home page of the Kalven Technologies public site, rebuilt from kalventech.com: vision, service
-// pillars, company profile, Explore links and Customer Speak, plus the way into Receivables.
+// pillars, company profile, Explore links and Customer Speak, plus the way into Hourwise.
 // Rendered inside SiteLayout (header and footer); every link stays inside this app.
 import { Box, Button, Card, CardContent, Container, Stack, Typography } from '@mui/material'
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward'

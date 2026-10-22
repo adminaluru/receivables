@@ -66,8 +66,8 @@ def test_no_one_can_take_the_super_admin_email(client: TestClient, admin_headers
     user_id, _ = make_user(client, admin_headers, "u@x.com")
     for headers in (h, admin_headers):
         assert client.patch(f"/api/admin/users/{user_id}", headers=headers, json={"email": variant}).status_code == 403
-        assert client.post("/api/admin/users", headers=headers, json={"email": variant}).status_code == 403
-        assert client.post("/api/admin/admins", headers=headers, json={"email": variant}).status_code == 403
+        assert client.post("/api/admin/users", headers=headers, json={"email": variant, "first_name": "Pat", "last_name": "Lee", "employee_code": "E-4"}).status_code == 403
+        assert client.post("/api/admin/admins", headers=headers, json={"email": variant, "first_name": "Pat", "last_name": "Lee", "employee_code": "E-4"}).status_code == 403
     assert client.patch(f"/api/admin/users/{other_admin}", headers=admin_headers, json={"email": variant}).status_code == 403
     _super_unchanged(client)
 
@@ -145,7 +145,7 @@ def test_database_refuses_to_edit_or_delete_audit_entries(client: TestClient, ad
 # ================================================================== happy paths
 def test_create_user_with_one_time_temporary_password(client: TestClient, admin_headers: dict, regular_admin) -> None:
     _, h = regular_admin
-    r = client.post("/api/admin/users", headers=h, json={"email": "  New@X.com ", "full_name": "New"})
+    r = client.post("/api/admin/users", headers=h, json={"email": "  New@X.com ", "first_name": "New", "last_name": "Hire", "employee_code": "E-NEW"})
     assert r.status_code == 201
     body = r.json()
     temp, user = body["temporary_password"], body["user"]
@@ -164,7 +164,7 @@ def test_create_user_with_one_time_temporary_password(client: TestClient, admin_
 
 def test_admin_creates_admin_and_super_admin_is_alerted(client: TestClient, admin_headers: dict, regular_admin) -> None:
     _, h = regular_admin
-    r = client.post("/api/admin/admins", headers=h, json={"email": "Lead@X.com", "full_name": "Lead"})
+    r = client.post("/api/admin/admins", headers=h, json={"email": "Lead@X.com", "first_name": "Lead", "last_name": "Admin"})
     assert r.status_code == 201 and r.json()["user"]["role"] == "admin"
     alerts = client.get("/api/admin/audit/new-admins", headers=admin_headers).json()
     assert [(a["admin_email"], a["created_by_email"]) for a in alerts] == [("lead@x.com", "ops@x.com"), ("ops@x.com", ADMIN_EMAIL)]
@@ -184,7 +184,7 @@ def test_admin_edits_users_and_other_admins(client: TestClient, admin_headers: d
     assert client.patch(f"/api/admin/users/{user_id}", headers=h, json={"email": "ops2@x.com"}).status_code == 409
     edited = next(e for e in _audit(client, h) if e["action"] == "edited")
     assert edited["changes"] == {"email": {"from": "u@x.com", "to": "renamed@x.com"},
-                                 "full_name": {"from": "u", "to": "Renamed"}}
+                                 "full_name": {"from": "u Test", "to": "Renamed"}}
     assert edited["actor_email"] == "ops@x.com"
     assert any(e["action"] == "edited" and e["target_role"] == "admin" for e in _audit(client, admin_headers))
 
@@ -228,7 +228,7 @@ def test_temporary_passwords_expire(client: TestClient, admin_headers: dict) -> 
     from app.db import session_factory
     from app.models import User
 
-    r = client.post("/api/admin/users", headers=admin_headers, json={"email": "late@x.com"}).json()
+    r = client.post("/api/admin/users", headers=admin_headers, json={"email": "late@x.com", "first_name": "Pat", "last_name": "Lee", "employee_code": "E-5"}).json()
     with session_factory()() as db:
         user = db.get(User, r["user"]["id"])
         user.temp_password_expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)

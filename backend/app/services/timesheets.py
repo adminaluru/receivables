@@ -103,7 +103,7 @@ def _submission_out(s: TimesheetSubmission) -> TimesheetSubmissionOut:
         regular_pay_cents=s.regular_pay_cents, overtime_pay_cents=s.overtime_pay_cents,
         total_pay_cents=_sum_or_none(s.regular_pay_cents, s.overtime_pay_cents),
         submitted_at=s.submitted_at, decided_at=s.decided_at, admin_comment=s.admin_comment,
-        attachments=_attachments(s),
+        acknowledged_at=s.acknowledged_at, attachments=_attachments(s),
     )
 
 
@@ -122,6 +122,7 @@ def _build_week(week_start: date, entries: list[TimeEntry], submissions: list[Ti
         day_rows.append(TimesheetDay(
             work_date=d, minutes=m, regular_minutes=s.regular_minutes, overtime_minutes=s.overtime_minutes,
             note=entry.note if entry else "", submission_id=submission_id, locked=submission_id is not None,
+            logged=entry is not None,
         ))
 
     # Pay = frozen pay of submitted batches + approved rates × hours not submitted yet
@@ -175,14 +176,15 @@ def _history_rows(week: TimesheetWeek, locked_subs: list[TimesheetSubmission]) -
         for s in week.submissions
         if s.status in _LOCKING
     ]
-    pending = [d for d in week.days if not d.locked and d.minutes > 0]
+    pending = [d for d in week.days if not d.locked and d.logged]
     if pending:
         regular, overtime = _new_hours_split([d.minutes for d in week.days], [True] * 7, locked_subs)
         regular_pay = _pay(regular, week.rates.hourly_rate_cents)
         overtime_pay = _pay(overtime, week.rates.overtime_rate_cents)
         rows.append(TimesheetHistoryRow(
             submission_id=None, week_start=week.week_start, week_end=week.week_end,
-            first_day=pending[0].work_date, last_day=pending[-1].work_date, days_worked=len(pending),
+            first_day=pending[0].work_date, last_day=pending[-1].work_date,
+            days_worked=sum(1 for d in pending if d.minutes > 0),
             total_minutes=regular + overtime, regular_minutes=regular, overtime_minutes=overtime,
             status=TimesheetStatus.DRAFT, regular_pay_cents=regular_pay, overtime_pay_cents=overtime_pay,
             total_pay_cents=_sum_or_none(regular_pay, overtime_pay),
@@ -264,10 +266,11 @@ def save_week(db: Session, user_id: int, body: TimesheetWeekIn) -> TimesheetWeek
             continue
         editable.append(day)
 
+    # A day sent with 0 minutes is kept: the user logged it as not worked, and it is submitted
+    # and locked like any other day. Only days left out of the body are blank.
     repo.replace_unsubmitted(user_id, ws, [
         TimeEntry(user_id=user_id, work_date=d.work_date, week_start=ws, minutes=d.minutes, note=d.note.strip())
         for d in editable
-        if d.minutes > 0 or d.note.strip()
     ])
     return _load_week(db, user_id, ws)
 
@@ -433,7 +436,7 @@ def submit_week(db: Session, user_id: int, week_start: date) -> TimesheetWeek:
     _require_sunday(week_start)
     repo = TimesheetRepository(db)
     today = date.today()
-    unsubmitted = [e for e in repo.list_for_week(user_id, week_start) if e.submission_id is None and e.minutes > 0]
+    unsubmitted = [e for e in repo.list_for_week(user_id, week_start) if e.submission_id is None]
     pending_entries = [e for e in unsubmitted if e.work_date <= today]
     if not pending_entries:
         if unsubmitted:
@@ -453,14 +456,15 @@ def submit_week(db: Session, user_id: int, week_start: date) -> TimesheetWeek:
 
     # Pay is frozen now, so an approved rate is required — an approved timesheet always shows its pay.
     rates = week.rates
-    if rates.hourly_rate_cents is None or (overtime > 0 and rates.overtime_rate_cents is None):
+    if (regular > 0 and rates.hourly_rate_cents is None) or (overtime > 0 and rates.overtime_rate_cents is None):
         raise InvalidInput("Your pay rates need admin approval before you can submit hours. "
                            "Request them under Pay rates; the admin will approve them.")
 
     for entry in pending_entries:
         entry.submission_id = draft.id
     draft.status = TimesheetStatus.SUBMITTED
-    draft.first_day, draft.last_day, draft.days_worked = days[0].work_date, days[-1].work_date, len(days)
+    draft.first_day, draft.last_day = days[0].work_date, days[-1].work_date
+    draft.days_worked = sum(1 for d in days if d.minutes > 0)  # logged 0-hour days are not "worked"
     draft.total_minutes, draft.regular_minutes, draft.overtime_minutes = regular + overtime, regular, overtime
     draft.hourly_rate_cents = rates.hourly_rate_cents
     draft.overtime_rate_cents = rates.overtime_rate_cents
@@ -470,6 +474,25 @@ def submit_week(db: Session, user_id: int, week_start: date) -> TimesheetWeek:
     draft.decided_at, draft.decided_by_id, draft.admin_comment = None, None, ""
     repo.save(draft)
     return _load_week(db, user_id, week_start)
+
+
+def unacknowledged_returns(db: Session, user_id: int) -> list[TimesheetSubmissionOut]:
+    """Submissions the admin sent back that the user hasn't acknowledged yet, oldest first.
+    The app shows them in a pop-up that only closes once each one is acknowledged."""
+    return [_submission_out(s) for s in TimesheetRepository(db).list_submissions(user_id)
+            if s.status == TimesheetStatus.RETURNED and s.acknowledged_at is None]
+
+
+def acknowledge_return(db: Session, user_id: int, submission_id: int) -> TimesheetSubmissionOut:
+    """The user has read the admin's comment. Idempotent: acknowledging again keeps the first time."""
+    repo = TimesheetRepository(db)
+    submission = repo.get_submission(submission_id)
+    if submission is None or submission.user_id != user_id or submission.status != TimesheetStatus.RETURNED:
+        raise NotFound("Sent-back submission not found")
+    if submission.acknowledged_at is None:
+        submission.acknowledged_at = datetime.now(timezone.utc)
+        repo.save(submission)
+    return _submission_out(submission)
 
 
 # ---------------------------------------------------------------- admin

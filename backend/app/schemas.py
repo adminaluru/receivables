@@ -99,9 +99,13 @@ class ChangePasswordRequest(BaseModel):
 # Account-management payloads forbid unknown fields: a smuggled "role" (or anything else) is a 422,
 # never silently ignored. The role of a new account comes from the route (/users or /admins).
 class AccountCreate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    """First and last name are stored together as `full_name`. The employee ID is saved to the
+    profile and is required for users (see services/users.create_account)."""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     email: EmailStr
-    full_name: str = Field(default="", max_length=255)
+    first_name: str = Field(min_length=1, max_length=120)
+    last_name: str = Field(min_length=1, max_length=120)
+    employee_code: str = Field(default="", max_length=50)
 
 
 class AccountUpdate(BaseModel):
@@ -246,8 +250,9 @@ class TimeEntryIn(BaseModel):
 
 
 class TimesheetWeekIn(BaseModel):
-    """A whole Sunday→Saturday week, saved at once. Days left out, or sent with 0 minutes and
-    no note, are cleared — so saving the same body twice gives the same result."""
+    """A whole Sunday→Saturday week, saved at once. Days left out are cleared; a day sent with
+    0 minutes is kept as a logged 0-hour day (submitted and locked like any other). Saving the
+    same body twice gives the same result."""
     week_start: date
     days: list[TimeEntryIn] = Field(default_factory=list, max_length=7)
 
@@ -260,6 +265,7 @@ class TimesheetDay(BaseModel):
     note: str
     submission_id: int | None          # set = part of a submission waiting for / given approval
     locked: bool                       # true for submitted days; they can't be edited
+    logged: bool                       # the user entered this day, even as 0 hours (false = left blank)
 
 
 class PayRates(BaseModel):
@@ -324,6 +330,7 @@ class TimesheetSubmissionOut(BaseModel):
     submitted_at: datetime | None
     decided_at: datetime | None
     admin_comment: str
+    acknowledged_at: datetime | None   # sent back: when the user acknowledged it (None = not yet)
     attachments: list[TimesheetAttachmentOut]
 
 

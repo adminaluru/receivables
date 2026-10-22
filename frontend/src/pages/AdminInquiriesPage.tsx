@@ -1,5 +1,5 @@
 // Inbox for the public website's forms (Contact Us, Free Business Assessment), newest first.
-// Admins open a message, reply by email, and mark it handled.
+// Admins open a message, reply by email, and close it.
 import { Fragment, useEffect, useState } from 'react'
 import {
   Alert, Box, Button, Card, Chip, Collapse, IconButton, LinearProgress, Stack, Tab, Table, TableBody, TableCell,
@@ -69,13 +69,13 @@ export function AdminInquiriesPage() {
 
       <Card>
         <Tabs value={filter} onChange={(_e, v: Filter) => setFilter(v)} sx={{ px: 1.5, borderBottom: 1, borderColor: 'divider' }}>
-          <Tab value="open" label={`Open${rows ? ` (${openCount})` : ''}`} />
-          <Tab value="handled" label="Handled" />
+          <Tab value="open" label={`Inbox${rows ? ` (${openCount})` : ''}`} />
+          <Tab value="handled" label="Closed" />
           <Tab value="all" label="All" />
         </Tabs>
         {!rows ? (!error && <LinearProgress />) : shown.length === 0 ? (
           <Typography color="text.secondary" sx={{ p: 2.5 }}>
-            {filter === 'open' ? 'No open inquiries.' : 'Nothing here yet.'}
+            {filter === 'open' ? 'Your inbox is empty.' : 'Nothing here yet.'}
           </Typography>
         ) : (
           <TableContainer>
@@ -114,7 +114,7 @@ export function AdminInquiriesPage() {
                           <Tooltip title={chip.tip}><Chip size="small" color={chip.color} variant="outlined" label={chip.label} /></Tooltip>
                         </TableCell>
                         <TableCell align="right">
-                          <Chip size="small" label={i.handled_at ? 'Handled' : 'Open'} color={i.handled_at ? 'default' : 'primary'}
+                          <Chip size="small" label={i.handled_at ? 'Closed' : 'Inbox'} color={i.handled_at ? 'default' : 'primary'}
                             variant={i.handled_at ? 'outlined' : 'filled'} />
                         </TableCell>
                       </TableRow>
@@ -135,12 +135,12 @@ export function AdminInquiriesPage() {
                               <Stack direction="row" spacing={1}>
                                 <Button size="small" variant="contained" startIcon={<ReplyIcon />} href={replyLink(i)}>Reply by email</Button>
                                 <Button size="small" variant="outlined" disabled={busyId === i.id} onClick={() => toggleHandled(i)}>
-                                  {i.handled_at ? 'Reopen' : 'Mark handled'}
+                                  {i.handled_at ? 'Move to inbox' : 'Close'}
                                 </Button>
                               </Stack>
                               {i.handled_at && (
                                 <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
-                                  Marked handled {formatWhen(i.handled_at)}
+                                  Closed {formatWhen(i.handled_at)}
                                 </Typography>
                               )}
                             </Box>

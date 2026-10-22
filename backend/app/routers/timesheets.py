@@ -13,6 +13,7 @@ from app.schemas import (
     RateRequestIn,
     RateStatus,
     TimesheetHistoryRow,
+    TimesheetSubmissionOut,
     TimesheetWeek,
     TimesheetWeekIn,
 )
@@ -42,6 +43,24 @@ def save_my_week(
 def my_history(user: User = Depends(require_user), db: Session = Depends(get_db)) -> list[TimesheetHistoryRow]:
     """One row per submission, plus a row per week for days not submitted yet; newest week first."""
     return timesheets.history(db, user.id)
+
+
+@router.get("/returned", response_model=list[TimesheetSubmissionOut])
+def my_unacknowledged_returns(
+    user: User = Depends(require_user), db: Session = Depends(get_db)
+) -> list[TimesheetSubmissionOut]:
+    """Submissions the admin sent back that the user hasn't acknowledged yet (shown as a pop-up)."""
+    return timesheets.unacknowledged_returns(db, user.id)
+
+
+@router.post("/submissions/{submission_id}/acknowledge", response_model=TimesheetSubmissionOut)
+def acknowledge_my_return(
+    submission_id: int, user: User = Depends(require_user), db: Session = Depends(get_db)
+) -> TimesheetSubmissionOut:
+    """The user has read why it was sent back. Idempotent."""
+    submission = timesheets.acknowledge_return(db, user.id, submission_id)
+    activity.record(user.id, "timesheet_return_acknowledged", submission_id=submission_id)
+    return submission
 
 
 @router.get("/rates", response_model=RateStatus)

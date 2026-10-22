@@ -1,7 +1,7 @@
-// The Receivables logo mark and name. One place, so the app bar, sign-in and favicon agree.
+// The Hourwise logo mark and name. One place, so the app bar, sign-in and favicon agree.
 import { Box, Stack, Typography } from '@mui/material'
 
-export const APP_NAME = 'Receivables'
+export const APP_NAME = 'Hourwise'
 
 /** Rounded square with a stylised receipt edge. */
 export function BrandMark({ size = 32 }: { size?: number }) {

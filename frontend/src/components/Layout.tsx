@@ -22,6 +22,7 @@ import { Link as RouterLink, Navigate, Outlet, useLocation } from 'react-router-
 import { useAuth } from '../auth/AuthContext'
 import { homeFor, isAdminRole } from '../auth/roles'
 import { Brand } from './Brand'
+import { SentBackDialog } from './SentBackDialog'
 
 /** Which side of the app a layout serves. The admin portal is open to admins and the super admin. */
 type Portal = 'user' | 'admin'
@@ -42,7 +43,7 @@ const NAV: Record<Portal, NavItem[]> = {
     { to: '/overview', label: 'Overview', icon: <DashboardOutlinedIcon fontSize="small" /> },
     { to: '/report', label: 'Weekly report', icon: <AssessmentOutlinedIcon fontSize="small" /> },
     { to: '/upload', label: 'Upload', icon: <CloudUploadOutlinedIcon fontSize="small" /> },
-    { to: '/receipts', label: 'Receipts', icon: <ReceiptLongOutlinedIcon fontSize="small" />, match: ['/receipts/'] },
+    { to: '/receipts', label: 'Expenses', icon: <ReceiptLongOutlinedIcon fontSize="small" />, match: ['/receipts/'] },
     { to: '/timesheets', label: 'Timesheets', icon: <ScheduleOutlinedIcon fontSize="small" /> },
   ],
   admin: [
@@ -131,6 +132,7 @@ export function Layout({ role }: { role: Portal }) {
       <Container maxWidth="lg" sx={{ py: { xs: 2.5, sm: 4 } }}>
         <Outlet />
       </Container>
+      {role === 'user' && <SentBackDialog />}
     </Box>
   )
 }

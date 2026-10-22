@@ -140,7 +140,7 @@ def test_advance_request_emails_advance_subscribers(client: TestClient, admin_he
     assert r.status_code == 201
     [mail] = outbox
     assert mail["to"] == ["ops@x.com"]
-    assert mail["subject"] == "Advance requested: jane, $1,250.50 (Accommodation)"
+    assert mail["subject"] == "Advance requested: jane Test, $1,250.50 (Accommodation)"
     assert "Hotel for the Dallas project" in mail["body"] and "https://app.example.com/admin/advances" in mail["body"]
 
 

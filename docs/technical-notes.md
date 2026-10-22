@@ -1,4 +1,4 @@
-# Receivables — technical notes
+# Hourwise — technical notes
 
 Detailed design, security and operations notes. For an overview and quick start, see the
 [README](../README.md).

@@ -104,7 +104,7 @@ export function ProfileAssignmentForm({ userId }: { userId: number }) {
                   <MenuItem key={t} value={t}>{t}</MenuItem>
                 ))}
               </TextField>
-              <TextField label="Employee ID" {...bind('employee_code')} />
+              <TextField label="Employee ID" required={profile?.role === 'user'} {...bind('employee_code')} />
               <TextField label="Start date" {...dateProps} {...bind('start_date')} />
               <TextField label="Work location" {...bind('work_location')} />
               <TextField label="Reports to" {...bind('reports_to')} />

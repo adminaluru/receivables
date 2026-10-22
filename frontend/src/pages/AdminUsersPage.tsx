@@ -198,7 +198,9 @@ function CreateAccountDialog({ kind, onClose, onCreated }: {
   kind: Kind | null; onClose: () => void; onCreated: (result: AccountWithPassword) => void
 }) {
   const [email, setEmail] = useState('')
-  const [name, setName] = useState('')
+  const [firstName, setFirstName] = useState('')
+  const [lastName, setLastName] = useState('')
+  const [employeeCode, setEmployeeCode] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -207,8 +209,9 @@ function CreateAccountDialog({ kind, onClose, onCreated }: {
     setError('')
     setBusy(true)
     try {
-      const result = kind === 'admin' ? await api.createAdmin(email, name) : await api.createUser(email, name)
-      setEmail(''); setName('')
+      const body = { email, first_name: firstName, last_name: lastName, employee_code: employeeCode }
+      const result = kind === 'admin' ? await api.createAdmin(body) : await api.createUser(body)
+      setEmail(''); setFirstName(''); setLastName(''); setEmployeeCode('')
       onCreated(result)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not create the account')
@@ -227,7 +230,15 @@ function CreateAccountDialog({ kind, onClose, onCreated }: {
             {kind === 'admin' && (
               <Alert severity="info">Admins can manage users and approve timesheets. The super admin is notified of every new admin.</Alert>
             )}
-            <TextField label="Full name" value={name} onChange={(e) => setName(e.target.value)} />
+            <Stack direction="row" spacing={2}>
+              <TextField label="First name" required fullWidth value={firstName} onChange={(e) => setFirstName(e.target.value)}
+                slotProps={{ htmlInput: { maxLength: 120 } }} />
+              <TextField label="Last name" required fullWidth value={lastName} onChange={(e) => setLastName(e.target.value)}
+                slotProps={{ htmlInput: { maxLength: 120 } }} />
+            </Stack>
+            <TextField label="Employee ID" required={kind === 'user'} value={employeeCode}
+              onChange={(e) => setEmployeeCode(e.target.value)} slotProps={{ htmlInput: { maxLength: 50 } }}
+              helperText={kind === 'user' ? 'Must be unique.' : 'Optional for admins.'} />
             <TextField label="Email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
             <Typography variant="caption" color="text.secondary">
               A temporary password is generated for you and shown once. It expires, and they must replace it at first sign-in.

@@ -55,7 +55,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         close_graph()  # only once no receipt is mid-read (closing it under the worker would fail that receipt)
 
 
-app = FastAPI(title="Receivables", version="0.2.0", lifespan=lifespan)
+app = FastAPI(title="Hourwise", version="0.2.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=get_settings().cors_origin_list,

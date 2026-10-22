@@ -364,3 +364,63 @@ def test_rates_requested_but_not_approved_mean_no_pay_figure(client: TestClient,
     week = _save(client, h, [0, 8]).json()
     assert week["regular_pay_cents"] is None and week["total_pay_cents"] is None
     assert week["overtime_pay_cents"] == 0  # no OT hours: nothing to pay, rate or not
+
+
+# ------------------------------------------------------------------ logged 0-hour days
+def test_zero_hour_days_are_kept_submitted_and_locked(client: TestClient, admin_headers: dict) -> None:
+    _, h = make_worker(client, admin_headers, "u@x.com")
+    r = client.put("/api/timesheets/weekly", headers=h, json=_week([0, 8, 0, 8], zero_days=frozenset({2})))
+    days = r.json()["days"]
+    assert [(d["minutes"], d["logged"]) for d in days[:4]] == [(0, False), (480, True), (0, True), (480, True)]
+
+    _attach(client, h)
+    week = _submit(client, h).json()
+    sub = week["submissions"][0]
+    assert (sub["first_day"], sub["last_day"], sub["days_worked"]) == ("2026-09-28", "2026-09-30", 2)
+    assert [d["locked"] for d in week["days"][:4]] == [False, True, True, True]  # the 0-hour Tuesday too
+    client.post(f"/api/admin/timesheets/{sub['id']}/approve", headers=admin_headers)
+
+    # after approval the 0 can't be changed to hours
+    edit = client.put("/api/timesheets/weekly", headers=h, json=_week([0, 8, 5, 8]))
+    assert edit.status_code == 409
+    week = client.get("/api/timesheets/weekly", headers=h, params={"day": SUNDAY.isoformat()}).json()
+    assert (week["days"][2]["minutes"], week["days"][2]["locked"], week["days"][2]["logged"]) == (0, True, True)
+
+
+def test_a_week_of_only_zero_hours_can_be_submitted_without_pay_rates(client: TestClient, admin_headers: dict) -> None:
+    _, h = make_user(client, admin_headers, "u@x.com")  # no approved rates
+    _save_zero = _week([0, 0, 0], zero_days=frozenset({1, 2}))
+    client.put("/api/timesheets/weekly", headers=h, json=_save_zero)
+    _attach(client, h)
+    sub = _submit(client, h).json()["submissions"][0]
+    assert (sub["total_minutes"], sub["days_worked"], sub["total_pay_cents"]) == (0, 0, 0)
+    # but real hours still need approved rates
+    client.put("/api/timesheets/weekly", headers=h, json=_week([0, 0, 0, 8], zero_days=frozenset({1, 2})))
+    _attach(client, h, PNG + b"2")
+    assert _submit(client, h).status_code == 400
+
+
+# ------------------------------------------------------------------ sent-back acknowledgement
+def test_sent_back_timesheet_waits_for_acknowledgement(client: TestClient, admin_headers: dict) -> None:
+    _, h = make_worker(client, admin_headers, "u@x.com")
+    _, other = make_worker(client, admin_headers, "v@x.com")
+    _save(client, h, [0, 8])
+    _attach(client, h)
+    sub_id = _submit(client, h).json()["submissions"][0]["id"]
+    assert client.get("/api/timesheets/returned", headers=h).json() == []
+    # only a sent-back submission can be acknowledged
+    assert client.post(f"/api/timesheets/submissions/{sub_id}/acknowledge", headers=h).status_code == 404
+
+    client.post(f"/api/admin/timesheets/{sub_id}/return", headers=admin_headers, json={"comment": "Monday is wrong"})
+    pending = client.get("/api/timesheets/returned", headers=h).json()
+    assert [(p["id"], p["admin_comment"], p["acknowledged_at"]) for p in pending] == [(sub_id, "Monday is wrong", None)]
+    # another user can't see or acknowledge it
+    assert client.get("/api/timesheets/returned", headers=other).json() == []
+    assert client.post(f"/api/timesheets/submissions/{sub_id}/acknowledge", headers=other).status_code == 404
+
+    first = client.post(f"/api/timesheets/submissions/{sub_id}/acknowledge", headers=h).json()
+    again = client.post(f"/api/timesheets/submissions/{sub_id}/acknowledge", headers=h).json()
+    assert first["acknowledged_at"] is not None and again["acknowledged_at"] == first["acknowledged_at"]
+    assert client.get("/api/timesheets/returned", headers=h).json() == []
+    review = client.get(f"/api/admin/timesheets/{sub_id}", headers=admin_headers).json()
+    assert review["acknowledged_at"] == first["acknowledged_at"]

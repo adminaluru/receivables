@@ -65,7 +65,7 @@ def test_pre_alembic_database_is_adopted_and_upgraded(tmp_path: Path, monkeypatc
         assert "activity_events" in insp.get_table_names()
         assert "submitted_at" in {c["name"] for c in insp.get_columns("receipts")}
         with engine.connect() as conn:
-            assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0008"
+            assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0009"
             row = conn.execute(text(
                 "SELECT hourly_rate_cents, overtime_rate_cents, requested_hourly_rate_cents, "
                 "requested_overtime_rate_cents, rate_admin_comment FROM users WHERE id = 5")).one()
@@ -95,7 +95,7 @@ def test_activity_log_failure_never_breaks_the_action(client: TestClient, admin_
         raise OperationalError("INSERT", {}, Exception("disk full"))
 
     monkeypatch.setattr(ActivityRepository, "add", broken)
-    r = client.post("/api/admin/users", headers=admin_headers, json={"email": "n@x.com", "full_name": "N"})
+    r = client.post("/api/admin/users", headers=admin_headers, json={"email": "n@x.com", "first_name": "N", "last_name": "X", "employee_code": "E-N"})
     assert r.status_code == 201 and r.json()["user"]["email"] == "n@x.com"
     temp = r.json()["temporary_password"]
     assert client.post("/api/auth/login", json={"email": "n@x.com", "password": temp}).status_code == 200
