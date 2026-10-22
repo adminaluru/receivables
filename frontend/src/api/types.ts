@@ -496,3 +496,19 @@ export interface AdvanceSummary {
   outstanding_cents: number
   advances: AdvanceOut[]
 }
+
+/** One item in the user's notifications feed: something they sent or started, and whose move it is. */
+export interface FeedItem {
+  kind: 'timesheet' | 'expenses' | 'advance' | 'pay_rates'
+  key: string
+  title: string
+  detail: string
+  status: string
+  status_label: string
+  next_action: 'you' | 'admin' | 'none'
+  action: string
+  comment: string
+  /** App path where the user can act or look. */
+  link: string
+  happened_at: string | null
+}

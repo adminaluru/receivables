@@ -6,6 +6,7 @@ pydantic==2.13.5
 pydantic-settings==2.15.0
 email-validator==2.3.0
 python-dotenv==1.2.4
+tzdata==2025.2           # time zones for reminder emails (Windows has no system tz database)
 
 # --- Data / auth ---
 SQLAlchemy==2.1.3

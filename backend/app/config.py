@@ -92,6 +92,15 @@ class Settings(BaseSettings):
     def _blank_is_off(cls, v: object) -> object:
         return None if isinstance(v, str) and not v.strip() else v
 
+    # --- Email delivery and timesheet reminders ---
+    # Background mail worker: retries emails the mail server rejected, and sends the reminders.
+    email_worker_enabled: bool = True
+    # On these days (mon..sun, comma-separated), from this hour in REMINDER_TIMEZONE, every active
+    # employee gets one reminder email to submit their timesheet. Blank days = no reminders.
+    timesheet_reminder_days: str = "thu,fri"
+    timesheet_reminder_hour: int = Field(default=9, ge=0, le=23)
+    reminder_timezone: str = "America/Chicago"
+
     # --- LLM (provider-agnostic) ---
     # ollama | google_genai | anthropic | bedrock_converse | openai | mock
     llm_provider: str = "ollama"
@@ -128,6 +137,13 @@ class Settings(BaseSettings):
     @property
     def inquiry_recipients(self) -> list[str]:
         return [a.strip() for a in self.inquiry_notify_to.split(",") if a.strip()]
+
+    @property
+    def reminder_weekdays(self) -> set[int]:
+        """TIMESHEET_REMINDER_DAYS as date.weekday() numbers (Monday = 0). Unknown names are ignored."""
+        names = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+        days = (d.strip().lower()[:3] for d in self.timesheet_reminder_days.split(","))
+        return {names.index(d) for d in days if d in names}
 
 
 @lru_cache

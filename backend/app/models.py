@@ -408,3 +408,42 @@ class AdvanceRepayment(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
     advance: Mapped[Advance] = relationship(back_populates="repayments")
+
+
+class ReminderLog(Base):
+    """One reminder email sent to one user on one day. The unique key is the claim: whichever
+    process inserts the row first sends the email, so restarts or several workers never send twice."""
+    __tablename__ = "reminder_log"
+    __table_args__ = (UniqueConstraint("user_id", "kind", "sent_on", name="uq_reminder_user_kind_day"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(30))  # "timesheet"
+    sent_on: Mapped[date] = mapped_column(Date)    # the day in REMINDER_TIMEZONE
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class OutboxStatus:
+    PENDING = "pending"  # waiting to be sent (first try, or a retry after a failure)
+    SENDING = "sending"  # a process is sending it right now
+    SENT = "sent"
+    FAILED = "failed"    # gave up after the last attempt; see last_error
+
+
+class OutgoingEmail(Base):
+    """A notification email. Queued first, then sent; a failed send is retried with growing gaps
+    (services/email_outbox.py), so a mail-server hiccup or a restart never loses an email."""
+    __tablename__ = "email_outbox"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(40))  # e.g. "timesheet_status", "timesheet_reminder"
+    to_addresses: Mapped[str] = mapped_column(Text)  # comma-separated
+    subject: Mapped[str] = mapped_column(String(300))
+    body: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(20), default=OutboxStatus.PENDING, index=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    last_error: Mapped[str] = mapped_column(Text, default="", server_default="")
+    next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+

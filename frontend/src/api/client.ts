@@ -11,6 +11,7 @@ import type {
   ActivitySummary,
   AuditEntry,
   EmployeeProfileOut,
+  FeedItem,
   InquiryIn,
   InquiryOut,
   MonthlyOverview,
@@ -173,6 +174,8 @@ export const api = {
   saveTimesheet: (week: TimesheetWeekIn) =>
     request<TimesheetWeek>('/api/timesheets/weekly', { method: 'PUT', body: json(week) }),
   myTimesheetHistory: () => request<TimesheetHistoryRow[]>('/api/timesheets/history'),
+  /** Everything the user sent or started, with its status and whose move it is. Newest first. */
+  myFeed: () => request<FeedItem[]>('/api/feed'),
   /** Sent-back submissions the user hasn't acknowledged yet (shown as a pop-up). */
   myUnacknowledgedReturns: () => request<TimesheetSubmission[]>('/api/timesheets/returned'),
   acknowledgeReturn: (submissionId: number) =>

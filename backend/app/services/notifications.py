@@ -1,11 +1,12 @@
-"""Email alerts to admins when an employee submits a timesheet or expenses, or requests an advance.
+"""Email alerts to admins when an employee submits a timesheet or expenses, or requests an advance;
+and to the employee when their timesheet is received, approved or sent back.
 
 Who receives them is chosen by the super admin, per admin and per kind (users.notify_timesheets /
 notify_expenses / notify_advances; the super admin can include themselves). Emails go out through the same SMTP
 settings as the website forms. Sending runs after the employee's request has finished (FastAPI
 background task) with its own database session, and never raises: a mail problem never affects
-the submission itself."""
-import logging
+the submission itself. Every email goes through the outbox (services/email_outbox.py), so one the
+mail server rejects is retried until it goes out."""
 from datetime import date
 
 from sqlalchemy.orm import Session
@@ -19,9 +20,7 @@ from app.repositories.receipts import ReceiptRepository
 from app.repositories.timesheets import TimesheetRepository
 from app.repositories.users import UserRepository
 from app.schemas import NotificationSettingOut, NotificationSettings, NotificationUpdate
-from app.services import audit
-
-logger = logging.getLogger(__name__)
+from app.services import audit, email_outbox
 
 
 # ---------------------------------------------------------------- settings (super admin)
@@ -72,13 +71,9 @@ def _hours(minutes: int) -> str:
     return f"{minutes / 60:g}h"
 
 
-def _send(recipients: list[str], subject: str, lines: list[str]) -> None:
-    if not recipients or not mailer.is_configured():
-        return
-    try:
-        mailer.send(recipients, subject, "\n".join(lines))
-    except Exception:  # SMTP or network problem: log it, the submission itself already succeeded
-        logger.exception("Could not send admin notification: %s", subject)
+def _send(recipients: list[str], subject: str, lines: list[str], kind: str = "admin_alert") -> None:
+    """Queue and send; if the mail server fails, the mail worker retries it. Never raises."""
+    email_outbox.queue_and_send(recipients, subject, "\n".join(lines), kind)
 
 
 def _name(user: User) -> str:
@@ -109,6 +104,44 @@ def timesheet_submitted(user_id: int, week_start: date) -> None:
             "",
             f"Review and approve: {link}" if link else "Review it in Hourwise under Approvals.",
         ])
+
+
+# ---------------------------------------------------------------- employee: timesheet status
+def timesheet_status_to_employee(submission_id: int) -> None:
+    """Tell the employee where their timesheet stands: received (submitted), approved, or sent
+    back with the admin's comment. Always sent (no opt-in): it's about their own pay."""
+    with session_factory()() as db:
+        if not mailer.is_configured():
+            return
+        row = TimesheetRepository(db).get_submission_with_user(submission_id)
+        if row is None or not row[1].is_active:
+            return
+        s, user = row
+        days = f"{_day(s.first_day)} – {_day(s.last_day)}"
+        pay = None if s.regular_pay_cents is None else s.regular_pay_cents + (s.overtime_pay_cents or 0)
+        summary = [
+            f"Days:      {days}",
+            f"Hours:     {_hours(s.total_minutes)} ({_hours(s.regular_minutes)} regular, {_hours(s.overtime_minutes)} overtime)",
+            f"Pay:       {_money(pay)}",
+        ]
+        link = _link(f"/timesheets?week={s.week_start.isoformat()}")
+        hello = f"Hi {user.full_name.split()[0]}," if user.full_name.strip() else "Hi,"
+        if s.status == TimesheetStatus.SUBMITTED:
+            subject = f"Timesheet received: {days}"
+            lines = [hello, "", "Your timesheet was submitted and is waiting for admin approval.", "", *summary, "",
+                     "You'll get another email when it is approved or sent back."]
+        elif s.status == TimesheetStatus.APPROVED:
+            subject = f"Timesheet approved: {days}"
+            lines = [hello, "", "Your timesheet was approved.", "", *summary]
+        elif s.status == TimesheetStatus.RETURNED:
+            subject = f"Timesheet sent back: {days}"
+            lines = [hello, "", "Your timesheet was sent back by the admin and needs changes.", "",
+                     f"What to fix: {s.admin_comment}", "", *summary, "",
+                     "Those days are open again. Correct them and submit again."]
+        else:
+            return
+        lines += ["", f"Open your timesheet: {link}" if link else "Open it in Hourwise under Timesheets."]
+        _send([user.email], subject, lines, kind="timesheet_status")
 
 
 def expenses_submitted(user_id: int, week_start: date, count: int) -> None:

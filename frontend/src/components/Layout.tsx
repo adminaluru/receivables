@@ -1,7 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 import {
-  AppBar, Avatar, Box, Button, Container, Divider, IconButton, ListItemIcon, Menu, MenuItem, Stack, Toolbar, Typography,
+  AppBar, Avatar, Badge, Box, Button, Container, Divider, IconButton, ListItemIcon, Menu, MenuItem, Stack, Toolbar, Typography,
 } from '@mui/material'
 import AccountBalanceWalletOutlinedIcon from '@mui/icons-material/AccountBalanceWalletOutlined'
 import AccountCircleOutlinedIcon from '@mui/icons-material/AccountCircleOutlined'
@@ -19,6 +19,7 @@ import LogoutIcon from '@mui/icons-material/Logout'
 import MailOutlinedIcon from '@mui/icons-material/MailOutlined'
 import NotificationsOutlinedIcon from '@mui/icons-material/NotificationsOutlined'
 import { Link as RouterLink, Navigate, Outlet, useLocation } from 'react-router-dom'
+import { api } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { homeFor, isAdminRole } from '../auth/roles'
 import { Brand } from './Brand'
@@ -35,16 +36,18 @@ interface NavItem {
   match?: string[]
   /** Shown to the super admin only. */
   superOnly?: boolean
+  /** Shows a count of the items waiting on the user. */
+  countsActions?: boolean
 }
 
 const NAV: Record<Portal, NavItem[]> = {
   user: [
-    { to: '/profile', label: 'My profile', icon: <AccountCircleOutlinedIcon fontSize="small" /> },
     { to: '/overview', label: 'Overview', icon: <DashboardOutlinedIcon fontSize="small" /> },
-    { to: '/report', label: 'Weekly report', icon: <AssessmentOutlinedIcon fontSize="small" /> },
-    { to: '/upload', label: 'Upload', icon: <CloudUploadOutlinedIcon fontSize="small" /> },
-    { to: '/receipts', label: 'Expenses', icon: <ReceiptLongOutlinedIcon fontSize="small" />, match: ['/receipts/'] },
     { to: '/timesheets', label: 'Timesheets', icon: <ScheduleOutlinedIcon fontSize="small" /> },
+    { to: '/receipts', label: 'Expenses', icon: <ReceiptLongOutlinedIcon fontSize="small" />, match: ['/receipts/'] },
+    { to: '/upload', label: 'Upload', icon: <CloudUploadOutlinedIcon fontSize="small" /> },
+    { to: '/report', label: 'Weekly report', icon: <AssessmentOutlinedIcon fontSize="small" /> },
+    { to: '/notifications', label: 'Notifications', icon: <NotificationsOutlinedIcon fontSize="small" />, countsActions: true },
   ],
   admin: [
     { to: '/admin', label: 'Users', icon: <PeopleOutlineIcon fontSize="small" />, match: ['/admin/users/'] },
@@ -68,6 +71,18 @@ export function Layout({ role }: { role: Portal }) {
   const { user, loading, logout } = useAuth()
   const location = useLocation()
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null)
+  const [actionCount, setActionCount] = useState(0)
+  const isEmployee = role === 'user' && user?.role === 'user' && !user.must_change_password
+
+  // Items waiting on the employee, for the Notifications badge. Refreshed on every page change.
+  useEffect(() => {
+    if (!isEmployee) return
+    let cancelled = false
+    api.myFeed()
+      .then((items) => !cancelled && setActionCount(items.filter((i) => i.next_action === 'you').length))
+      .catch(() => {}) // the badge is a hint; the page itself shows any error
+    return () => { cancelled = true }
+  }, [isEmployee, location.pathname])
 
   if (loading) return null
   // Signed-out visitors to the home page see the public landing page; deep links go to sign-in.
@@ -87,7 +102,7 @@ export function Layout({ role }: { role: Portal }) {
         sx={{ bgcolor: 'rgba(255,255,255,0.92)', backdropFilter: 'blur(8px)', borderBottom: 1, borderColor: 'divider' }}>
         <Container maxWidth="lg" disableGutters>
           <Toolbar sx={{ gap: 2, minHeight: { xs: 60, sm: 64 } }}>
-            <Box component={RouterLink} to={role === 'admin' ? '/admin' : '/profile'} sx={{ textDecoration: 'none', display: 'flex' }}>
+            <Box component={RouterLink} to={role === 'admin' ? '/admin' : '/overview'} sx={{ textDecoration: 'none', display: 'flex' }}>
               <Brand size={30} />
             </Box>
             {role === 'admin' && (
@@ -97,7 +112,7 @@ export function Layout({ role }: { role: Portal }) {
             )}
             <Box sx={{ flexGrow: 1 }} />
             <Stack direction="row" spacing={0.5} sx={{ display: { xs: 'none', md: 'flex' } }}>
-              {nav.map((n) => <NavButton key={n.to} item={n} active={isActive(n, location.pathname)} />)}
+              {nav.map((n) => <NavButton key={n.to} item={n} active={isActive(n, location.pathname)} count={actionCount} />)}
             </Stack>
             <IconButton onClick={(e) => setMenuAnchor(e.currentTarget)} aria-label="Account menu" sx={{ ml: 1 }}>
               <Avatar sx={{ width: 34, height: 34, fontSize: '0.85rem', fontWeight: 700, bgcolor: 'primary.dark' }}>
@@ -107,7 +122,7 @@ export function Layout({ role }: { role: Portal }) {
           </Toolbar>
           {/* Compact nav row on phones and small tablets */}
           <Stack direction="row" spacing={0.5} sx={{ display: { xs: 'flex', md: 'none' }, px: 1.5, pb: 1, overflowX: 'auto' }}>
-            {nav.map((n) => <NavButton key={n.to} item={n} active={isActive(n, location.pathname)} />)}
+            {nav.map((n) => <NavButton key={n.to} item={n} active={isActive(n, location.pathname)} count={actionCount} />)}
           </Stack>
         </Container>
       </AppBar>
@@ -119,6 +134,12 @@ export function Layout({ role }: { role: Portal }) {
           <Typography variant="body2" color="text.secondary">{user.email}</Typography>
         </Box>
         <Divider />
+        {role === 'user' && (
+          <MenuItem component={RouterLink} to="/profile" onClick={() => setMenuAnchor(null)}>
+            <ListItemIcon><AccountCircleOutlinedIcon fontSize="small" /></ListItemIcon>
+            My profile
+          </MenuItem>
+        )}
         <MenuItem component={RouterLink} to="/change-password" onClick={() => setMenuAnchor(null)}>
           <ListItemIcon><KeyOutlinedIcon fontSize="small" /></ListItemIcon>
           Change password
@@ -137,7 +158,7 @@ export function Layout({ role }: { role: Portal }) {
   )
 }
 
-function NavButton({ item, active }: { item: NavItem; active: boolean }) {
+function NavButton({ item, active, count }: { item: NavItem; active: boolean; count: number }) {
   return (
     <Button
       component={RouterLink}
@@ -151,7 +172,9 @@ function NavButton({ item, active }: { item: NavItem; active: boolean }) {
         '&:hover': { bgcolor: active ? 'rgba(47, 91, 211, 0.12)' : 'rgba(22, 33, 58, 0.04)' },
       }}
     >
-      {item.label}
+      {item.countsActions && count > 0
+        ? <Badge badgeContent={count} color="error" sx={{ '& .MuiBadge-badge': { right: -10 } }}>{item.label}</Badge>
+        : item.label}
     </Button>
   )
 }

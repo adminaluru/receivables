@@ -8,6 +8,7 @@ import {
   TableBody, TableCell, TableContainer, TableFooter, TableHead, TableRow, TextField, Typography,
 } from '@mui/material'
 import AttachFileIcon from '@mui/icons-material/AttachFile'
+import { useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
 import type { RateStatus, TimesheetHistoryRow, TimesheetSubmission, TimesheetWeek } from '../api/types'
 import { HoursStat, MoneyStat, TimesheetStatusChip } from '../components/common'
@@ -17,7 +18,7 @@ import { TimesheetHistoryTable } from '../components/TimesheetHistoryTable'
 import { TimesheetSubmissionsTable } from '../components/TimesheetSubmissionsTable'
 import { WeekNavigator } from '../components/WeekNavigator'
 import {
-  formatDay, formatMinutes, formatPay, hoursInputToMinutes, inputToCents, minutesToInput, toIsoDay,
+  formatDay, formatMinutes, formatPay, hoursInputToMinutes, inputToCents, minutesToInput, toIsoDay, weekFromLink,
 } from '../utils/format'
 
 interface Row {
@@ -38,7 +39,9 @@ const rowsFrom = (w: TimesheetWeek): Row[] => w.days.map((d) => ({
 const isEntered = (r: Row): boolean => r.hours.trim() !== '' || r.note.trim() !== ''
 
 export function TimesheetPage() {
-  const [day, setDay] = useState(() => toIsoDay(new Date()))
+  const [params] = useSearchParams()
+  // Opens on ?week= when linked from Notifications, otherwise on this week.
+  const [day, setDay] = useState(() => weekFromLink(params.get('week')) ?? toIsoDay(new Date()))
   const [week, setWeek] = useState<TimesheetWeek | null>(null)
   const [rows, setRows] = useState<Row[]>([])
   const [history, setHistory] = useState<TimesheetHistoryRow[]>([])

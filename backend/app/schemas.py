@@ -724,3 +724,21 @@ class AdvanceSummary(BaseModel):
     repaid_cents: int
     outstanding_cents: int
     advances: list[AdvanceOut]
+
+
+# ---------------------------------------------------------------- the user's notifications feed
+class FeedItem(BaseModel):
+    """One thing the user sent or started (a timesheet batch, a week of expenses, an advance,
+    a pay-rate request): where it stands and whose move it is."""
+    kind: Literal["timesheet", "expenses", "advance", "pay_rates"]
+    key: str                                   # stable id for the UI, e.g. "timesheet-12"
+    title: str                                 # "Timesheet · Mon Sep 28 – Wed Sep 30"
+    detail: str                                # "24h · $480.00"
+    status: str                                # machine status, e.g. "returned"
+    status_label: str                          # "Sent back"
+    next_action: Literal["you", "admin", "none"]
+    action: str                                # what happens next, in words
+    comment: str = ""                          # the admin's comment, if any
+    link: str                                  # app path where the user can act or look
+    happened_at: datetime | None               # the latest change, for ordering
+

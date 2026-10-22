@@ -8,7 +8,7 @@ details are visible only once submitted. Daily timesheet entries and notes are n
 they appear only in the timesheet download (ZIP), and every download is recorded in the activity log."""
 from datetime import date
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, BackgroundTasks, Depends, status
 from fastapi.responses import FileResponse, Response
 from sqlalchemy.orm import Session
 
@@ -196,21 +196,24 @@ def timesheet_screenshot(submission_id: int, attachment_id: int, db: Session = D
 
 @router.post("/timesheets/{submission_id}/approve", response_model=TimesheetReview)
 def approve_timesheet(
-    submission_id: int, admin: User = Depends(require_admin), db: Session = Depends(get_db)
+    submission_id: int, background: BackgroundTasks,
+    admin: User = Depends(require_admin), db: Session = Depends(get_db),
 ) -> TimesheetReview:
     review = timesheets.approve(db, submission_id, admin)
     activity.record(admin.id, "timesheet_approved", submission_id=submission_id)
+    background.add_task(notifications.timesheet_status_to_employee, submission_id)
     return review
 
 
 @router.post("/timesheets/{submission_id}/return", response_model=TimesheetReview)
 def return_timesheet(
-    submission_id: int, body: ReturnTimesheetRequest,
+    submission_id: int, body: ReturnTimesheetRequest, background: BackgroundTasks,
     admin: User = Depends(require_admin), db: Session = Depends(get_db),
 ) -> TimesheetReview:
     """Send the submission back with a comment; its days become editable again."""
     review = timesheets.send_back(db, submission_id, admin, body.comment)
     activity.record(admin.id, "timesheet_returned", submission_id=submission_id)
+    background.add_task(notifications.timesheet_status_to_employee, submission_id)
     return review
 
 

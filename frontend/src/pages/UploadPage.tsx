@@ -131,7 +131,7 @@ export function UploadPage() {
       )}
       <Alert severity="info">
         Reading a receipt with the local AI model can take up to a minute or two. You can leave this page — the
-        receipt will wait for you under Receipts.
+        receipt will wait for you under Expenses.
       </Alert>
     </Stack>
   )

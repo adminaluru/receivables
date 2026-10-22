@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.db import get_db
 from app.images import mime_for
-from app.models import User
+from app.models import TimesheetStatus, User
 from app.schemas import (
     RateRequestIn,
     RateStatus,
@@ -116,4 +116,7 @@ def submit_week(
     week = timesheets.submit_week(db, user.id, week_start)
     activity.record(user.id, "timesheet_submitted", week_start=week_start)
     background.add_task(notifications.timesheet_submitted, user.id, week_start)
+    newest = max((s.id for s in week.submissions if s.status == TimesheetStatus.SUBMITTED), default=None)
+    if newest is not None:
+        background.add_task(notifications.timesheet_status_to_employee, newest)
     return week
