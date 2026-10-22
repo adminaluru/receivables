@@ -13,6 +13,7 @@ import type {
   AuditEntry,
   EmployeeProfileOut,
   FeedItem,
+  PendingCounts,
   InquiryIn,
   InquiryOut,
   MonthlyOverview,
@@ -201,6 +202,8 @@ export const api = {
   listUsers: () => request<UserOut[]>('/api/admin/users'),
   /** Super admin first. Only the super admin sees the super admin's account status. */
   listAdmins: () => request<AccountListItem[]>('/api/admin/admins'),
+  /** What waits for an admin: for the Approvals and Advances tab counts. */
+  adminPending: () => request<PendingCounts>('/api/admin/pending'),
   /** Temporary passwords are system-generated and come back ONCE, in this response. */
   createUser: (body: AccountCreate) =>
     request<AccountWithPassword>('/api/admin/users', { method: 'POST', body: json(body) }),

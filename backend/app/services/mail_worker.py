@@ -1,13 +1,14 @@
 """Background thread for email: every minute it retries queued emails that failed
-(services/email_outbox.py) and sends the Thursday/Friday timesheet reminders when they are due
-(services/reminders.py). Off when EMAIL_WORKER_ENABLED=false (the tests call the services directly).
+(services/email_outbox.py), and sends the Thursday/Friday timesheet reminders to employees
+(services/reminders.py) and the Friday-Sunday "waiting for approval" summary to admins
+(services/admin_digest.py) when they are due. Off when EMAIL_WORKER_ENABLED=false (the tests call the services directly).
 """
 import logging
 import threading
 from zoneinfo import ZoneInfo
 
 from app.config import get_settings
-from app.services import email_outbox, reminders
+from app.services import admin_digest, email_outbox, reminders
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +23,10 @@ def _tick() -> None:
         reminders.send_if_due()
     except Exception:  # never let one bad check stop future reminders or retries
         logger.exception("Timesheet reminder check failed")
+    try:
+        admin_digest.send_if_due()
+    except Exception:
+        logger.exception("Admin summary check failed")
     try:
         email_outbox.deliver_due()
     except Exception:

@@ -14,6 +14,13 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 ENV_FILE = BACKEND_DIR / ".env"
 
 
+def _weekdays(value: str) -> set[int]:
+    """"thu, Friday" -> {3, 4} (date.weekday(), Monday = 0). Unknown names are ignored."""
+    names = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+    days = (d.strip().lower()[:3] for d in value.split(","))
+    return {names.index(d) for d in days if d in names}
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=ENV_FILE, env_file_encoding="utf-8", extra="ignore")
 
@@ -100,6 +107,10 @@ class Settings(BaseSettings):
     timesheet_reminder_days: str = "thu,fri"
     timesheet_reminder_hour: int = Field(default=9, ge=0, le=23)
     reminder_timezone: str = "America/Chicago"
+    # On these days, from this hour in REMINDER_TIMEZONE, admins get one summary of everything still
+    # waiting for them (timesheets, advances, pay-rate requests). Blank days = no summaries.
+    admin_digest_days: str = "fri,sat,sun"
+    admin_digest_hour: int = Field(default=9, ge=0, le=23)
 
     # --- LLM (provider-agnostic) ---
     # ollama | google_genai | anthropic | bedrock_converse | openai | mock
@@ -140,10 +151,13 @@ class Settings(BaseSettings):
 
     @property
     def reminder_weekdays(self) -> set[int]:
-        """TIMESHEET_REMINDER_DAYS as date.weekday() numbers (Monday = 0). Unknown names are ignored."""
-        names = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
-        days = (d.strip().lower()[:3] for d in self.timesheet_reminder_days.split(","))
-        return {names.index(d) for d in days if d in names}
+        """TIMESHEET_REMINDER_DAYS as date.weekday() numbers (Monday = 0)."""
+        return _weekdays(self.timesheet_reminder_days)
+
+    @property
+    def admin_digest_weekdays(self) -> set[int]:
+        """ADMIN_DIGEST_DAYS as date.weekday() numbers (Monday = 0)."""
+        return _weekdays(self.admin_digest_days)
 
 
 @lru_cache

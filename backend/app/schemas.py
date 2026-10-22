@@ -756,3 +756,11 @@ class FeedItem(BaseModel):
     link: str                                  # app path where the user can act or look
     happened_at: datetime | None               # the latest change, for ordering
 
+
+class PendingCounts(BaseModel):
+    """What is waiting for an admin, for the counts on the admin tabs."""
+    timesheets: int            # submissions waiting for approval
+    rate_requests: int         # pay-rate requests waiting for approval
+    advances_to_approve: int   # advance requests not decided yet
+    advances_to_pay: int       # approved advances not paid out yet
+
