@@ -79,12 +79,26 @@ def test_admin_cannot_delete_users_or_manage_admins_beyond_their_rights(client: 
     client.patch(f"/api/admin/users/{user_id}/active", headers=h, json={"is_active": False})
     # delete a user — super admin only, even when deactivated and confirmed
     assert client.request("DELETE", f"/api/admin/users/{user_id}", headers=h, json={"confirm_email": "u@x.com"}).status_code == 403
-    # deactivate / remove / reset another admin — super admin only
-    assert client.patch(f"/api/admin/users/{other_admin}/active", headers=h, json={"is_active": False}).status_code == 403
+    # another admin's name and email, and removing them — super admin only
+    assert client.patch(f"/api/admin/users/{other_admin}", headers=h, json={"email": "mine@x.com"}).status_code == 403
+    assert client.patch(f"/api/admin/users/{other_admin}", headers=h, json={"full_name": "Renamed"}).status_code == 403
+    client.patch(f"/api/admin/users/{other_admin}/active", headers=h, json={"is_active": False})
     assert client.request("DELETE", f"/api/admin/users/{other_admin}", headers=h,
                           json={"confirm_email": "ops2@x.com"}).status_code == 403
-    assert client.post(f"/api/admin/users/{other_admin}/reset-password", headers=h).status_code == 403
-    assert client.get(ME, headers=other_h).status_code == 200  # untouched
+
+
+def test_admin_deactivates_and_resets_another_admin(client: TestClient, admin_headers: dict, regular_admin) -> None:
+    _, h = regular_admin
+    other_admin, other_h = make_admin(client, admin_headers, "ops2@x.com")
+    assert client.patch(f"/api/admin/users/{other_admin}/active", headers=h, json={"is_active": False}).status_code == 200
+    assert client.get(ME, headers=other_h).status_code == 401  # signed out at once
+    assert client.patch(f"/api/admin/users/{other_admin}/active", headers=h, json={"is_active": True}).status_code == 200
+    temp = client.post(f"/api/admin/users/{other_admin}/reset-password", headers=h).json()["temporary_password"]
+    assert client.post("/api/auth/login", json={"email": "ops2@x.com", "password": temp}).json()["must_change_password"] is True
+    # both are in the super admin's audit trail, not in the acting admin's
+    actions = {(e["action"], e["actor_email"]) for e in _audit(client, admin_headers) if e["target_email"] == "ops2@x.com"}
+    assert {("deactivated", "ops@x.com"), ("reactivated", "ops@x.com"), ("temporary_password_issued", "ops@x.com")} <= actions
+    assert not any(e["target_email"] == "ops2@x.com" for e in _audit(client, h))
 
 
 def test_nobody_manages_their_own_account_through_admin_routes(client: TestClient, admin_headers: dict, regular_admin) -> None:
@@ -179,7 +193,8 @@ def test_admin_edits_users_and_other_admins(client: TestClient, admin_headers: d
     r = client.patch(f"/api/admin/users/{user_id}", headers=h, json={"email": " Renamed@X.COM ", "full_name": "Renamed"})
     assert r.status_code == 200 and r.json()["email"] == "renamed@x.com"
     assert client.post("/api/auth/login", json={"email": "RENAMED@x.com", "password": "real-pass-12"}).status_code == 200
-    assert client.patch(f"/api/admin/users/{other_admin}", headers=h, json={"full_name": "Ops Two"}).status_code == 200
+    assert client.patch(f"/api/admin/users/{other_admin}", headers=h, json={"full_name": "Ops Two"}).status_code == 403
+    assert client.patch(f"/api/admin/users/{other_admin}", headers=admin_headers, json={"full_name": "Ops Two"}).status_code == 200
     # an email already in use is refused
     assert client.patch(f"/api/admin/users/{user_id}", headers=h, json={"email": "ops2@x.com"}).status_code == 409
     edited = next(e for e in _audit(client, h) if e["action"] == "edited")

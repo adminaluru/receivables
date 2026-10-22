@@ -5,9 +5,9 @@ drift between routes. Hiding buttons in the UI is a convenience only; this is th
 
     action                      target=user          target=admin         target=super admin
     create                      admin, super admin   admin, super admin   — (never via the API)
-    edit name/email             admin, super admin   admin, super admin   nobody
-    deactivate / reactivate     admin, super admin   super admin          nobody
-    issue temporary password    admin, super admin   super admin          nobody
+    edit name/email             admin, super admin   super admin          nobody
+    deactivate / reactivate     admin, super admin   admin, super admin   nobody
+    issue temporary password    admin, super admin   admin, super admin   nobody
     delete                      super admin          super admin          nobody
 
 Nobody acts on their own account through these actions (own password: /api/auth/change-password).
@@ -30,11 +30,11 @@ _SUPER = frozenset({Role.SUPER_ADMIN})
 # (action, target role) -> roles allowed to do it. No entry has the super admin as target.
 _RULES: dict[tuple[str, str], frozenset[str]] = {
     (Perm.EDIT, Role.USER): _EITHER,
-    (Perm.EDIT, Role.ADMIN): _EITHER,
+    (Perm.EDIT, Role.ADMIN): _SUPER,  # an admin's sign-in email is changed by the super admin only
     (Perm.SET_ACTIVE, Role.USER): _EITHER,
-    (Perm.SET_ACTIVE, Role.ADMIN): _SUPER,
+    (Perm.SET_ACTIVE, Role.ADMIN): _EITHER,
     (Perm.RESET_PASSWORD, Role.USER): _EITHER,
-    (Perm.RESET_PASSWORD, Role.ADMIN): _SUPER,
+    (Perm.RESET_PASSWORD, Role.ADMIN): _EITHER,
     (Perm.DELETE, Role.USER): _SUPER,
     (Perm.DELETE, Role.ADMIN): _SUPER,
 }

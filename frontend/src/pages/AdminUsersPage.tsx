@@ -53,6 +53,35 @@ export function AdminUsersPage() {
   if (!me) return null
   const isSuper = me.role === 'super_admin'
 
+  /** Reset password and deactivate / reactivate, for whichever the signed-in admin may do. */
+  function accountActions(target: AccountListItem, size: 'small' | 'medium') {
+    const name = target.full_name || target.email
+    const ask = (p: Pending) => { setEditing(null); setPending(p) }
+    return (
+      <>
+        {can(me!, 'reset_password', target) && (
+          <Button size={size} onClick={() => ask({
+            title: `Reset password for ${name}?`,
+            body: 'A new temporary password is generated and shown to you once. Their current password and sessions stop working; they must choose a new password at sign-in.',
+            confirm: 'Generate temporary password', run: () => resetPassword(target), done: '',
+          })}>Reset password</Button>
+        )}
+        {can(me!, 'set_active', target) && (target.is_active ? (
+          <Button size={size} color="error" onClick={() => ask({
+            title: `Deactivate ${name}?`,
+            body: 'They are signed out at once and can\'t sign in. Their history stays in reports, and you can reactivate them later.',
+            confirm: 'Deactivate', danger: true, run: () => api.setUserActive(target.id, false), done: `${target.email} was deactivated.`,
+          })}>Deactivate</Button>
+        ) : (
+          <Button size={size} onClick={() => ask({
+            title: `Reactivate ${name}?`, body: 'They will be able to sign in again.',
+            confirm: 'Reactivate', run: () => api.setUserActive(target.id, true), done: `${target.email} was reactivated.`,
+          })}>Reactivate</Button>
+        ))}
+      </>
+    )
+  }
+
   async function resetPassword(target: AccountListItem) {
     setError('')
     try {
@@ -69,32 +98,16 @@ export function AdminUsersPage() {
       return <Typography variant="caption" color="text.secondary">Managed on the server only</Typography>
     }
     if (target.id === me!.id) return <Typography variant="caption" color="text.secondary">You</Typography>
-    const name = target.full_name || target.email
+    // A regular admin can't edit another admin's name or email: their Edit opens the account
+    // actions (reset password, deactivate) instead of showing them on the row.
+    const inDialog = target.role === 'admin' && !can(me!, 'edit', target)
     return (
       <Stack direction="row" spacing={0.5} sx={{ justifyContent: 'flex-end', flexWrap: 'wrap', rowGap: 0.5 }}>
         {target.role === 'user' && (
           <Button size="small" variant="outlined" component={RouterLink} to={`/admin/users/${target.id}`}>Open</Button>
         )}
-        {can(me!, 'edit', target) && <Button size="small" onClick={() => setEditing(target)}>Edit</Button>}
-        {can(me!, 'reset_password', target) && (
-          <Button size="small" onClick={() => setPending({
-            title: `Reset password for ${name}?`,
-            body: 'A new temporary password is generated and shown to you once. Their current password and sessions stop working; they must choose a new password at sign-in.',
-            confirm: 'Generate temporary password', run: () => resetPassword(target), done: '',
-          })}>Reset password</Button>
-        )}
-        {can(me!, 'set_active', target) && (target.is_active ? (
-          <Button size="small" color="error" onClick={() => setPending({
-            title: `Deactivate ${name}?`,
-            body: 'They are signed out at once and can\'t sign in. Their history stays in reports, and you can reactivate them later.',
-            confirm: 'Deactivate', danger: true, run: () => api.setUserActive(target.id, false), done: `${target.email} was deactivated.`,
-          })}>Deactivate</Button>
-        ) : (
-          <Button size="small" onClick={() => setPending({
-            title: `Reactivate ${name}?`, body: 'They will be able to sign in again.',
-            confirm: 'Reactivate', run: () => api.setUserActive(target.id, true), done: `${target.email} was reactivated.`,
-          })}>Reactivate</Button>
-        ))}
+        {(can(me!, 'edit', target) || inDialog) && <Button size="small" onClick={() => setEditing(target)}>Edit</Button>}
+        {!inDialog && accountActions(target, 'small')}
         {can(me!, 'delete', target) && !target.is_active && (
           <Button size="small" color="error" variant="outlined" onClick={() => setDeleting(target)}>
             {target.role === 'admin' ? 'Remove' : 'Delete'}
@@ -130,6 +143,8 @@ export function AdminUsersPage() {
           void load()
         }} />
       <EditAccountDialog account={editing} onClose={() => setEditing(null)}
+        canEditDetails={editing !== null && can(me, 'edit', editing)}
+        actions={editing && editing.role === 'admin' && !can(me, 'edit', editing) ? accountActions(editing, 'medium') : null}
         onSaved={(u) => { setEditing(null); setNotice(`Saved ${u.email}.`); void load() }} />
       <DeleteAccountDialog account={deleting} onClose={() => setDeleting(null)}
         onDeleted={(email) => { setDeleting(null); setNotice(`${email} and all their data were permanently deleted.`); void load() }} />
@@ -302,7 +317,15 @@ function TemporaryPasswordDialog({ issued, onClose }: { issued: { title: string;
   )
 }
 
-function EditAccountDialog({ account, onClose, onSaved }: { account: AccountListItem | null; onClose: () => void; onSaved: (u: AccountListItem) => void }) {
+function EditAccountDialog({ account, canEditDetails, actions, onClose, onSaved }: {
+  account: AccountListItem | null
+  /** False: name and email are shown read-only (a regular admin looking at another admin). */
+  canEditDetails: boolean
+  /** Account actions (reset password, deactivate) shown in the dialog. */
+  actions: ReactNode
+  onClose: () => void
+  onSaved: (u: AccountListItem) => void
+}) {
   const [email, setEmail] = useState('')
   const [name, setName] = useState('')
   const [error, setError] = useState('')
@@ -340,14 +363,24 @@ function EditAccountDialog({ account, onClose, onSaved }: { account: AccountList
         <DialogContent>
           <Stack spacing={2} sx={{ mt: 1 }}>
             {error && <Alert severity="error">{error}</Alert>}
-            <TextField label="Full name" value={name} onChange={(e) => setName(e.target.value)} />
+            <TextField label="Full name" value={name} onChange={(e) => setName(e.target.value)}
+              disabled={!canEditDetails} />
             <TextField label="Email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)}
-              helperText="They sign in with this email. Stored in lowercase." />
+              disabled={!canEditDetails}
+              helperText={canEditDetails
+                ? 'They sign in with this email. Stored in lowercase.'
+                : "Only the super admin can change an admin's name or email."} />
+            {actions && (
+              <div>
+                <Typography variant="subtitle2" gutterBottom>Account</Typography>
+                <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', rowGap: 1 }}>{actions}</Stack>
+              </div>
+            )}
           </Stack>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => { setLoadedFor(null); onClose() }}>Cancel</Button>
-          <Button type="submit" variant="contained" disabled={busy}>Save</Button>
+          <Button onClick={() => { setLoadedFor(null); onClose() }}>{canEditDetails ? 'Cancel' : 'Close'}</Button>
+          {canEditDetails && <Button type="submit" variant="contained" disabled={busy}>Save</Button>}
         </DialogActions>
       </form>
     </Dialog>

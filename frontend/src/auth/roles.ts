@@ -13,9 +13,9 @@ const EITHER: Role[] = ['admin', 'super_admin']
 const SUPER: Role[] = ['super_admin']
 
 const RULES: Record<AccountAction, Partial<Record<Role, Role[]>>> = {
-  edit: { user: EITHER, admin: EITHER },
-  set_active: { user: EITHER, admin: SUPER },
-  reset_password: { user: EITHER, admin: SUPER },
+  edit: { user: EITHER, admin: SUPER },
+  set_active: { user: EITHER, admin: EITHER },
+  reset_password: { user: EITHER, admin: EITHER },
   delete: { user: SUPER, admin: SUPER },
 }
 
