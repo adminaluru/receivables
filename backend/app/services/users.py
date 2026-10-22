@@ -189,18 +189,18 @@ def update_details(db: Session, actor: User, user_id: int, body: AccountUpdate) 
     return target
 
 
-def set_active(db: Session, actor: User, user_id: int, is_active: bool) -> User:
+def set_active(db: Session, actor: User, user_id: int, is_active: bool) -> tuple[User, bool]:
     """Deactivate or reactivate. A deactivated account can't sign in and its sessions stop working
-    at once; its history stays in reports."""
+    at once; its history stays in reports. Returns the account and whether anything changed."""
     target = _account(db, user_id)
     authorize(actor, Perm.SET_ACTIVE, target)
     if target.is_active == is_active:
-        return target
+        return target, False
     target.is_active = is_active
     audit.record(db, actor, AuditAction.REACTIVATED if is_active else AuditAction.DEACTIVATED, target,
                  audit.diff(is_active=(not is_active, is_active)))
     UserRepository(db).save()
-    return target
+    return target, True
 
 
 def reset_password(db: Session, actor: User, user_id: int) -> tuple[User, IssuedPassword]:

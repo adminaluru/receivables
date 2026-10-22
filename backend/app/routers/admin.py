@@ -86,15 +86,24 @@ def update_profile(
 
 @router.patch("/users/{user_id}/active", response_model=UserOut)
 def set_active(
-    user_id: int, body: ActiveUpdate, admin: User = Depends(require_admin), db: Session = Depends(get_db)
+    user_id: int, body: ActiveUpdate, background: BackgroundTasks,
+    admin: User = Depends(require_admin), db: Session = Depends(get_db),
 ) -> User:
-    return user_service.set_active(db, admin, user_id, body.is_active)
+    target, changed = user_service.set_active(db, admin, user_id, body.is_active)
+    if changed:
+        background.add_task(notifications.admin_acted_on_admin, admin.id, target.id,
+                            "reactivated" if body.is_active else "deactivated")
+    return target
 
 
 @router.post("/users/{user_id}/reset-password", response_model=AccountWithPassword)
-def reset_password(user_id: int, admin: User = Depends(require_admin), db: Session = Depends(get_db)) -> AccountWithPassword:
+def reset_password(
+    user_id: int, background: BackgroundTasks, admin: User = Depends(require_admin), db: Session = Depends(get_db)
+) -> AccountWithPassword:
     """New system-generated temporary password, shown once in this response."""
-    return _with_password(*user_service.reset_password(db, admin, user_id))
+    result = _with_password(*user_service.reset_password(db, admin, user_id))
+    background.add_task(notifications.admin_acted_on_admin, admin.id, user_id, "password_reset")
+    return result
 
 
 @router.delete("/users/{user_id}", status_code=status.HTTP_204_NO_CONTENT)

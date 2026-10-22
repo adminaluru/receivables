@@ -144,6 +144,37 @@ def timesheet_status_to_employee(submission_id: int) -> None:
         _send([user.email], subject, lines, kind="timesheet_status")
 
 
+# ---------------------------------------------------------------- super admin: admins acting on admins
+_ADMIN_ACTIONS = {
+    "password_reset": ("Admin password reset", "reset the password of", "They were given a temporary password, which "
+                       "the admin who reset it has seen. The account's previous password and "
+                       "sessions no longer work."),
+    "deactivated": ("Admin deactivated", "deactivated", "They are signed out and can't sign in until reactivated."),
+    "reactivated": ("Admin reactivated", "reactivated", "They can sign in again."),
+}
+
+
+def admin_acted_on_admin(actor_id: int, target_id: int, action: str) -> None:
+    """Alert the super admin when a regular admin resets another admin's password, or deactivates
+    or reactivates them. Always sent (no opt-in): it's how the super admin keeps watch over admins."""
+    with session_factory()() as db:
+        users = UserRepository(db)
+        actor, target, super_admin = users.get(actor_id), users.get(target_id), users.get_super_admin()
+        if (actor is None or target is None or super_admin is None or not super_admin.is_active
+                or actor.role != Role.ADMIN or target.role != Role.ADMIN or action not in _ADMIN_ACTIONS):
+            return
+        title, verb, consequence = _ADMIN_ACTIONS[action]
+        link = _link("/admin/audit")
+        _send([super_admin.email], f"{title}: {_name(target)} (by {_name(actor)})", [
+            f"{_name(actor)} ({actor.email}) {verb} the admin account of {_name(target)} ({target.email}).",
+            "",
+            consequence,
+            "",
+            "If you didn't expect this, check with both admins. The action is in the audit trail.",
+            f"Audit trail: {link}" if link else "See Audit in Hourwise.",
+        ], kind="admin_security")
+
+
 def expenses_submitted(user_id: int, week_start: date, count: int) -> None:
     """Email admins who opted in that the employee submitted `count` receipts for that week."""
     if count <= 0:

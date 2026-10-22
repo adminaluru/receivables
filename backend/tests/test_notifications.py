@@ -154,3 +154,37 @@ def test_saving_switches_requires_all_three(client: TestClient, admin_headers: d
     r = client.put(f"{SETTINGS}/{_super_id(client, admin_headers)}", headers=admin_headers,
                    json={"notify_timesheets": True, "notify_expenses": True})
     assert r.status_code == 422
+
+
+# ------------------------------------------------------------------ super admin: admins acting on admins
+def test_super_admin_is_emailed_when_an_admin_resets_or_deactivates_another_admin(
+        client: TestClient, admin_headers: dict, outbox: list) -> None:
+    _, ops = make_admin(client, admin_headers, "ops@x.com")
+    other, _ = make_admin(client, admin_headers, "ops2@x.com")
+    outbox.clear()
+
+    client.post(f"/api/admin/users/{other}/reset-password", headers=ops)
+    client.patch(f"/api/admin/users/{other}/active", headers=ops, json={"is_active": False})
+    client.patch(f"/api/admin/users/{other}/active", headers=ops, json={"is_active": False})  # no change: no email
+    client.patch(f"/api/admin/users/{other}/active", headers=ops, json={"is_active": True})
+    assert [m["to"] for m in outbox] == [[ADMIN_EMAIL]] * 3
+    assert [m["subject"] for m in outbox] == [
+        "Admin password reset: ops2 Test (by ops Test)",
+        "Admin deactivated: ops2 Test (by ops Test)",
+        "Admin reactivated: ops2 Test (by ops Test)",
+    ]
+    reset = outbox[0]["body"]
+    assert "ops Test (ops@x.com) reset the password of the admin account of ops2 Test (ops2@x.com)" in reset
+    assert "https://app.example.com/admin/audit" in reset
+
+
+def test_no_alert_for_the_super_admins_own_actions_or_for_employees(
+        client: TestClient, admin_headers: dict, outbox: list) -> None:
+    _, ops = make_admin(client, admin_headers, "ops@x.com")
+    other, _ = make_admin(client, admin_headers, "ops2@x.com")
+    uid, _ = make_user(client, admin_headers, "jane@x.com")
+    outbox.clear()
+    client.post(f"/api/admin/users/{other}/reset-password", headers=admin_headers)  # the super admin did it
+    client.post(f"/api/admin/users/{uid}/reset-password", headers=ops)  # an employee, not an admin
+    client.patch(f"/api/admin/users/{uid}/active", headers=ops, json={"is_active": False})
+    assert outbox == []
