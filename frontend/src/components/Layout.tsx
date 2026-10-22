@@ -20,6 +20,7 @@ import MailOutlinedIcon from '@mui/icons-material/MailOutlined'
 import NotificationsOutlinedIcon from '@mui/icons-material/NotificationsOutlined'
 import { Link as RouterLink, Navigate, Outlet, useLocation } from 'react-router-dom'
 import { api } from '../api/client'
+import type { PendingCounts } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
 import { homeFor, isAdminRole } from '../auth/roles'
 import { Brand } from './Brand'
@@ -36,8 +37,14 @@ interface NavItem {
   match?: string[]
   /** Shown to the super admin only. */
   superOnly?: boolean
-  /** Shows a count of the items waiting on the user. */
-  countsActions?: boolean
+  /** A count shown on the tab (0 = none): items waiting on whoever is signed in. */
+  badge?: (c: Counts) => number
+}
+
+/** Counts behind the tab badges: the employee's own action items, or what waits for an admin. */
+interface Counts {
+  actions: number
+  pending: PendingCounts | null
 }
 
 const NAV: Record<Portal, NavItem[]> = {
@@ -47,12 +54,14 @@ const NAV: Record<Portal, NavItem[]> = {
     { to: '/receipts', label: 'Expenses', icon: <ReceiptLongOutlinedIcon fontSize="small" />, match: ['/receipts/'] },
     { to: '/upload', label: 'Upload', icon: <CloudUploadOutlinedIcon fontSize="small" /> },
     { to: '/report', label: 'Weekly report', icon: <AssessmentOutlinedIcon fontSize="small" /> },
-    { to: '/notifications', label: 'Notifications', icon: <NotificationsOutlinedIcon fontSize="small" />, countsActions: true },
+    { to: '/notifications', label: 'Notifications', icon: <NotificationsOutlinedIcon fontSize="small" />, badge: (c) => c.actions },
   ],
   admin: [
     { to: '/admin', label: 'Users', icon: <PeopleOutlineIcon fontSize="small" />, match: ['/admin/users/'] },
-    { to: '/admin/approvals', label: 'Approvals', icon: <FactCheckOutlinedIcon fontSize="small" />, match: ['/admin/timesheets/'] },
-    { to: '/admin/advances', label: 'Advances', icon: <AccountBalanceWalletOutlinedIcon fontSize="small" /> },
+    { to: '/admin/approvals', label: 'Approvals', icon: <FactCheckOutlinedIcon fontSize="small" />, match: ['/admin/timesheets/'],
+      badge: (c) => (c.pending ? c.pending.timesheets + c.pending.rate_requests : 0) },
+    { to: '/admin/advances', label: 'Advances', icon: <AccountBalanceWalletOutlinedIcon fontSize="small" />,
+      badge: (c) => (c.pending ? c.pending.advances_to_approve + c.pending.advances_to_pay : 0) },
     { to: '/admin/inquiries', label: 'Inquiries', icon: <MailOutlinedIcon fontSize="small" /> },
     { to: '/admin/activity', label: 'Activity', icon: <InsightsOutlinedIcon fontSize="small" /> },
     { to: '/admin/audit', label: 'Audit', icon: <HistoryOutlinedIcon fontSize="small" /> },
@@ -72,7 +81,9 @@ export function Layout({ role }: { role: Portal }) {
   const location = useLocation()
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null)
   const [actionCount, setActionCount] = useState(0)
+  const [pending, setPending] = useState<PendingCounts | null>(null)
   const isEmployee = role === 'user' && user?.role === 'user' && !user.must_change_password
+  const isAdmin = role === 'admin' && user !== null && isAdminRole(user.role) && !user.must_change_password
 
   // Items waiting on the employee, for the Notifications badge. Refreshed on every page change.
   useEffect(() => {
@@ -83,6 +94,14 @@ export function Layout({ role }: { role: Portal }) {
       .catch(() => {}) // the badge is a hint; the page itself shows any error
     return () => { cancelled = true }
   }, [isEmployee, location.pathname])
+
+  // What waits for an admin, for the Approvals and Advances badges. Refreshed on every page change.
+  useEffect(() => {
+    if (!isAdmin) return
+    let cancelled = false
+    api.adminPending().then((c) => !cancelled && setPending(c)).catch(() => {})
+    return () => { cancelled = true }
+  }, [isAdmin, location.pathname])
 
   if (loading) return null
   // Signed-out visitors to the home page see the public landing page; deep links go to sign-in.
@@ -95,6 +114,7 @@ export function Layout({ role }: { role: Portal }) {
 
   const displayName = user.full_name || user.email
   const nav = NAV[role].filter((n) => !n.superOnly || user.role === 'super_admin')
+  const counts: Counts = { actions: actionCount, pending }
 
   return (
     <Box sx={{ minHeight: '100vh', bgcolor: 'background.default' }}>
@@ -112,7 +132,7 @@ export function Layout({ role }: { role: Portal }) {
             )}
             <Box sx={{ flexGrow: 1 }} />
             <Stack direction="row" spacing={0.5} sx={{ display: { xs: 'none', md: 'flex' } }}>
-              {nav.map((n) => <NavButton key={n.to} item={n} active={isActive(n, location.pathname)} count={actionCount} />)}
+              {nav.map((n) => <NavButton key={n.to} item={n} active={isActive(n, location.pathname)} count={n.badge?.(counts) ?? 0} />)}
             </Stack>
             <IconButton onClick={(e) => setMenuAnchor(e.currentTarget)} aria-label="Account menu" sx={{ ml: 1 }}>
               <Avatar sx={{ width: 34, height: 34, fontSize: '0.85rem', fontWeight: 700, bgcolor: 'primary.dark' }}>
@@ -122,7 +142,7 @@ export function Layout({ role }: { role: Portal }) {
           </Toolbar>
           {/* Compact nav row on phones and small tablets */}
           <Stack direction="row" spacing={0.5} sx={{ display: { xs: 'flex', md: 'none' }, px: 1.5, pb: 1, overflowX: 'auto' }}>
-            {nav.map((n) => <NavButton key={n.to} item={n} active={isActive(n, location.pathname)} count={actionCount} />)}
+            {nav.map((n) => <NavButton key={n.to} item={n} active={isActive(n, location.pathname)} count={n.badge?.(counts) ?? 0} />)}
           </Stack>
         </Container>
       </AppBar>
@@ -172,7 +192,7 @@ function NavButton({ item, active, count }: { item: NavItem; active: boolean; co
         '&:hover': { bgcolor: active ? 'rgba(47, 91, 211, 0.12)' : 'rgba(22, 33, 58, 0.04)' },
       }}
     >
-      {item.countsActions && count > 0
+      {count > 0
         ? <Badge badgeContent={count} color="error" sx={{ '& .MuiBadge-badge': { right: -10 } }}>{item.label}</Badge>
         : item.label}
     </Button>

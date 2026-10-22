@@ -19,12 +19,12 @@ from app.schemas import (
     AccountCreate, AccountListItem, AccountUpdate, AccountWithPassword, ActiveUpdate, ActivitySummary, AdvanceOut, AdvancePaidIn,
     AdvanceRecordIn, AdvanceRejectIn, AdvanceSummary, AuditEntryOut, DeleteAccountRequest, EmployeeProfileOut,
     InquiryHandledUpdate, InquiryOut, MonthlyOverview, NewAdminAlert, NotificationSettingOut,
-    NotificationSettings, NotificationUpdate, ProfileAssignmentIn, RateRequestIn, RateRequestReview, RateStatus,
+    NotificationSettings, NotificationUpdate, PendingCounts, ProfileAssignmentIn, RateRequestIn, RateRequestReview, RateStatus,
     ReceiptOut, RejectRateRequest, RepaymentIn, ReturnTimesheetRequest, TimesheetReview, UserOut, WeekSummary,
     WeeklyReport,
 )
 from app.security import require_admin, require_super_admin
-from app.services import activity, advances, audit, inquiries, notifications, overview, profiles, receipt_workflow, reports, timesheets
+from app.services import activity, admin_digest, advances, audit, inquiries, notifications, overview, profiles, receipt_workflow, reports, timesheets
 from app.services.timesheet_export import export_timesheets
 from app.services import users as user_service
 from app.services.receipts import to_out
@@ -338,6 +338,12 @@ def set_inquiry_handled(inquiry_id: int, body: InquiryHandledUpdate, db: Session
 
 
 # ---------------------------------------------------------------- activity log
+@router.get("/pending", response_model=PendingCounts)
+def pending_counts(db: Session = Depends(get_db)) -> PendingCounts:
+    """How many timesheets, pay-rate requests and advances are waiting for an admin."""
+    return admin_digest.counts(db)
+
+
 @router.get("/activity", response_model=ActivitySummary)
 def activity_summary(days: int = 14, admin: User = Depends(require_admin), db: Session = Depends(get_db)) -> ActivitySummary:
     """Who used the app and how, over the last `days` days (1-90). The super admin's own events

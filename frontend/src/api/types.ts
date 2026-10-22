@@ -525,3 +525,11 @@ export interface FeedItem {
   link: string
   happened_at: string | null
 }
+
+/** What is waiting for an admin, for the counts on the admin tabs. */
+export interface PendingCounts {
+  timesheets: number
+  rate_requests: number
+  advances_to_approve: number
+  advances_to_pay: number
+}
