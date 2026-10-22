@@ -45,6 +45,19 @@ export interface UserOut {
   created_at: string
 }
 
+/** A row of the account lists. For anyone but the super admin, the super admin's account
+ *  status (active, temporary password, created) comes back as null. */
+export interface AccountListItem {
+  id: number
+  email: string
+  full_name: string
+  role: Role
+  is_active: boolean | null
+  must_change_password: boolean | null
+  temp_password_expires_at: string | null
+  created_at: string | null
+}
+
 /** Returned once when an account is created or its password reset; never retrievable again. */
 export interface AccountWithPassword {
   user: UserOut

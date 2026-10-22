@@ -16,7 +16,7 @@ from app.db import get_db
 from app.images import mime_for
 from app.models import Inquiry, Role, TimesheetStatus, User
 from app.schemas import (
-    AccountCreate, AccountUpdate, AccountWithPassword, ActiveUpdate, ActivitySummary, AdvanceOut, AdvancePaidIn,
+    AccountCreate, AccountListItem, AccountUpdate, AccountWithPassword, ActiveUpdate, ActivitySummary, AdvanceOut, AdvancePaidIn,
     AdvanceRecordIn, AdvanceRejectIn, AdvanceSummary, AuditEntryOut, DeleteAccountRequest, EmployeeProfileOut,
     InquiryHandledUpdate, InquiryOut, MonthlyOverview, NewAdminAlert, NotificationSettingOut,
     NotificationSettings, NotificationUpdate, ProfileAssignmentIn, RateRequestIn, RateRequestReview, RateStatus,
@@ -45,10 +45,11 @@ def list_users(db: Session = Depends(get_db)) -> list[User]:
     return user_service.list_users(db)
 
 
-@router.get("/admins", response_model=list[UserOut])
-def list_admins(db: Session = Depends(get_db)) -> list[User]:
-    """Admins and the super admin (super admin first)."""
-    return user_service.list_admins(db)
+@router.get("/admins", response_model=list[AccountListItem])
+def list_admins(admin: User = Depends(require_admin), db: Session = Depends(get_db)) -> list[AccountListItem]:
+    """Admins and the super admin (super admin first). The super admin's account status is shown
+    to the super admin only."""
+    return user_service.list_admins(db, admin)
 
 
 @router.post("/users", response_model=AccountWithPassword, status_code=status.HTTP_201_CREATED)
@@ -70,9 +71,9 @@ def update_account(
 
 
 @router.get("/users/{user_id}/profile", response_model=EmployeeProfileOut)
-def get_profile(user_id: int, db: Session = Depends(get_db)) -> EmployeeProfileOut:
+def get_profile(user_id: int, admin: User = Depends(require_admin), db: Session = Depends(get_db)) -> EmployeeProfileOut:
     """Role, responsibilities, client placement and the employee's own contact details."""
-    return profiles.profile_for_admin(db, user_id)
+    return profiles.profile_for_admin(db, admin, user_id)
 
 
 @router.put("/users/{user_id}/profile", response_model=EmployeeProfileOut)
@@ -329,6 +330,7 @@ def set_inquiry_handled(inquiry_id: int, body: InquiryHandledUpdate, db: Session
 
 # ---------------------------------------------------------------- activity log
 @router.get("/activity", response_model=ActivitySummary)
-def activity_summary(days: int = 14, db: Session = Depends(get_db)) -> ActivitySummary:
-    """Who used the app and how, over the last `days` days (1-90)."""
-    return activity.summary(db, days)
+def activity_summary(days: int = 14, admin: User = Depends(require_admin), db: Session = Depends(get_db)) -> ActivitySummary:
+    """Who used the app and how, over the last `days` days (1-90). The super admin's own events
+    are listed for the super admin only."""
+    return activity.summary(db, days, admin)

@@ -364,3 +364,39 @@ def test_screenshots_unaffected_by_account_changes(client: TestClient, admin_hea
     aid = shot.json()["pending_attachments"][0]["id"]
     client.patch(f"/api/admin/users/{user_id}", headers=admin_headers, json={"email": "moved@x.com"})
     assert client.get(f"/api/timesheets/2026-09-27/attachments/{aid}", headers=uh).status_code == 200
+
+
+# ================================================================== what regular admins see of the super admin
+def test_regular_admins_see_who_the_super_admin_is_but_not_their_account_status(
+        client: TestClient, admin_headers: dict, regular_admin) -> None:
+    _, h = regular_admin
+    status_fields = ("is_active", "must_change_password", "temp_password_expires_at", "created_at")
+
+    seen_by_admin = client.get("/api/admin/admins", headers=h).json()
+    sup = seen_by_admin[0]
+    assert (sup["email"], sup["role"]) == (ADMIN_EMAIL, "super_admin") and sup["full_name"]
+    assert all(sup[f] is None for f in status_fields)
+    ops = next(a for a in seen_by_admin if a["email"] == "ops@x.com")
+    assert ops["is_active"] is True and ops["created_at"]  # other admins are shown in full
+
+    seen_by_super = client.get("/api/admin/admins", headers=admin_headers).json()[0]
+    assert seen_by_super["is_active"] is True and seen_by_super["created_at"]
+
+
+def test_only_the_super_admin_can_open_the_super_admins_profile(
+        client: TestClient, admin_headers: dict, regular_admin) -> None:
+    _, h = regular_admin
+    assert client.get(f"/api/admin/users/{SUPER_ID}/profile", headers=h).status_code == 404
+    assert client.get(f"/api/admin/users/{SUPER_ID}/profile", headers=admin_headers).status_code == 200
+
+
+def test_the_super_admins_sign_ins_are_hidden_from_regular_admins(
+        client: TestClient, admin_headers: dict, regular_admin) -> None:
+    _, h = regular_admin
+    client.post("/api/auth/login", json={"email": ADMIN_EMAIL, "password": "wrong-password"})
+    login(client, ADMIN_EMAIL, ADMIN_PASSWORD)
+    as_admin = client.get("/api/admin/activity", headers=h).json()["recent"]
+    as_super = client.get("/api/admin/activity", headers=admin_headers).json()["recent"]
+    assert all(e["user_id"] != SUPER_ID for e in as_admin)
+    assert any(e["user_id"] == SUPER_ID for e in as_super)
+    assert any(e["user_email"] == "ops@x.com" for e in as_admin)  # everyone else's events still show

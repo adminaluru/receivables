@@ -17,7 +17,7 @@ from app.models import AuditAction, Role, User
 from app.permissions import Perm, authorize, authorize_create
 from app.repositories.profiles import ProfileRepository
 from app.repositories.users import UserRepository
-from app.schemas import AccountCreate, AccountUpdate, TokenResponse
+from app.schemas import AccountCreate, AccountListItem, AccountUpdate, TokenResponse
 from app.security import create_access_token, hash_password, verify_password
 from app.services import activity, audit, login_limits
 from app.timeutil import as_utc
@@ -110,8 +110,15 @@ def list_users(db: Session) -> list[User]:
     return UserRepository(db).list_by_role(Role.USER)
 
 
-def list_admins(db: Session) -> list[User]:
-    return UserRepository(db).list_admins()
+def list_admins(db: Session, viewer: User) -> list[AccountListItem]:
+    """Admins and the super admin, super admin first. Only the super admin sees their own account
+    status; other admins see just who the super admin is (name, email, role)."""
+    rows = [AccountListItem.model_validate(a) for a in UserRepository(db).list_admins()]
+    if viewer.role == Role.SUPER_ADMIN:
+        return rows
+    return [r.model_copy(update={"is_active": None, "must_change_password": None,
+                                 "temp_password_expires_at": None, "created_at": None})
+            if r.role == Role.SUPER_ADMIN else r for r in rows]
 
 
 def get_managed_user(db: Session, user_id: int) -> User:

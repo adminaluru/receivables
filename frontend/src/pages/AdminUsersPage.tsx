@@ -9,7 +9,7 @@ import {
 import ContentCopyIcon from '@mui/icons-material/ContentCopy'
 import { Link as RouterLink } from 'react-router-dom'
 import { api } from '../api/client'
-import type { AccountWithPassword, UserOut } from '../api/types'
+import type { AccountWithPassword, AccountListItem } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
 import { can, ROLE_LABEL } from '../auth/roles'
 import { PageHeader } from '../components/PageHeader'
@@ -29,13 +29,13 @@ interface Pending {
 
 export function AdminUsersPage() {
   const { user: me } = useAuth()
-  const [users, setUsers] = useState<UserOut[] | null>(null)
-  const [admins, setAdmins] = useState<UserOut[] | null>(null)
+  const [users, setUsers] = useState<AccountListItem[] | null>(null)
+  const [admins, setAdmins] = useState<AccountListItem[] | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [createKind, setCreateKind] = useState<Kind | null>(null)
-  const [editing, setEditing] = useState<UserOut | null>(null)
-  const [deleting, setDeleting] = useState<UserOut | null>(null)
+  const [editing, setEditing] = useState<AccountListItem | null>(null)
+  const [deleting, setDeleting] = useState<AccountListItem | null>(null)
   const [issued, setIssued] = useState<{ title: string; result: AccountWithPassword } | null>(null)
   const [pending, setPending] = useState<Pending | null>(null)
 
@@ -53,7 +53,7 @@ export function AdminUsersPage() {
   if (!me) return null
   const isSuper = me.role === 'super_admin'
 
-  async function resetPassword(target: UserOut) {
+  async function resetPassword(target: AccountListItem) {
     setError('')
     try {
       const result = await api.resetUserPassword(target.id)
@@ -64,7 +64,7 @@ export function AdminUsersPage() {
     }
   }
 
-  function actionsFor(target: UserOut) {
+  function actionsFor(target: AccountListItem) {
     if (target.role === 'super_admin') {
       return <Typography variant="caption" color="text.secondary">Managed on the server only</Typography>
     }
@@ -141,7 +141,7 @@ export function AdminUsersPage() {
 }
 
 function AccountTable({ title, accounts, empty, actionsFor, showRole = false }: {
-  title: string; accounts: UserOut[] | null; empty: string; actionsFor: (u: UserOut) => ReactNode; showRole?: boolean
+  title: string; accounts: AccountListItem[] | null; empty: string; actionsFor: (u: AccountListItem) => ReactNode; showRole?: boolean
 }) {
   return (
     <Card>
@@ -175,8 +175,11 @@ function AccountTable({ title, accounts, empty, actionsFor, showRole = false }: 
                   )}
                   <TableCell>
                     <Stack direction="row" spacing={0.5} sx={{ flexWrap: 'wrap', rowGap: 0.5 }}>
-                      <Chip size="small" variant="outlined" label={u.is_active ? 'Active' : 'Deactivated'}
-                        color={u.is_active ? 'success' : 'default'} />
+                      {/* null = not shown to you (the super admin's status, for regular admins) */}
+                      {u.is_active !== null && (
+                        <Chip size="small" variant="outlined" label={u.is_active ? 'Active' : 'Deactivated'}
+                          color={u.is_active ? 'success' : 'default'} />
+                      )}
                       {u.temp_password_expires_at ? (
                         <Chip size="small" variant="outlined" color="warning"
                           label={`Temp password · expires ${formatWhen(u.temp_password_expires_at)}`} />
@@ -299,7 +302,7 @@ function TemporaryPasswordDialog({ issued, onClose }: { issued: { title: string;
   )
 }
 
-function EditAccountDialog({ account, onClose, onSaved }: { account: UserOut | null; onClose: () => void; onSaved: (u: UserOut) => void }) {
+function EditAccountDialog({ account, onClose, onSaved }: { account: AccountListItem | null; onClose: () => void; onSaved: (u: AccountListItem) => void }) {
   const [email, setEmail] = useState('')
   const [name, setName] = useState('')
   const [error, setError] = useState('')
@@ -352,7 +355,7 @@ function EditAccountDialog({ account, onClose, onSaved }: { account: UserOut | n
 }
 
 /** Permanent deletion: super admin only, deactivated accounts only, email typed to confirm. */
-function DeleteAccountDialog({ account, onClose, onDeleted }: { account: UserOut | null; onClose: () => void; onDeleted: (email: string) => void }) {
+function DeleteAccountDialog({ account, onClose, onDeleted }: { account: AccountListItem | null; onClose: () => void; onDeleted: (email: string) => void }) {
   const [typed, setTyped] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)

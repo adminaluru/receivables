@@ -138,6 +138,20 @@ class UserOut(BaseModel):
     created_at: datetime
 
 
+class AccountListItem(BaseModel):
+    """A row of the admin list. The super admin's account status (active, temporary password,
+    created) is shown only to the super admin: for everyone else those fields are null."""
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    email: str
+    full_name: str
+    role: str
+    is_active: bool | None
+    must_change_password: bool | None
+    temp_password_expires_at: datetime | None = None
+    created_at: datetime | None
+
+
 class AccountWithPassword(BaseModel):
     """Returned ONCE when an account is created or its temporary password is reset. The password
     is system-generated, never stored in readable form, and can't be fetched again."""

@@ -47,8 +47,11 @@ def update_my_contact(db: Session, user: User, body: ProfilePersonalIn) -> Emplo
     return _out(user, profile)
 
 
-def profile_for_admin(db: Session, user_id: int) -> EmployeeProfileOut:
+def profile_for_admin(db: Session, viewer: User, user_id: int) -> EmployeeProfileOut:
+    """Any account's profile, except that only the super admin can see the super admin's."""
     user = _user(db, user_id)
+    if user.role == Role.SUPER_ADMIN and viewer.role != Role.SUPER_ADMIN:
+        raise NotFound("User not found")
     return _out(user, ProfileRepository(db).get(user.id))
 
 

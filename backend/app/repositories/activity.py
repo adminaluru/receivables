@@ -1,7 +1,7 @@
 """Data access for the activity log. The only module that queries activity_events."""
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.models import ActivityEvent, User
@@ -24,12 +24,12 @@ class ActivityRepository:
         ).all()
         return [(c, u, e) for c, u, e in rows]
 
-    def recent(self, limit: int) -> list[tuple[ActivityEvent, str | None]]:
+    def recent(self, limit: int, exclude_user_id: int | None = None) -> list[tuple[ActivityEvent, str | None]]:
+        q = select(ActivityEvent, User.email).join(User, ActivityEvent.user_id == User.id, isouter=True)
+        if exclude_user_id is not None:
+            q = q.where(or_(ActivityEvent.user_id.is_(None), ActivityEvent.user_id != exclude_user_id))
         rows = self.db.execute(
-            select(ActivityEvent, User.email)
-            .join(User, ActivityEvent.user_id == User.id, isouter=True)
-            .order_by(ActivityEvent.created_at.desc(), ActivityEvent.id.desc())
-            .limit(limit)
+            q.order_by(ActivityEvent.created_at.desc(), ActivityEvent.id.desc()).limit(limit)
         ).all()
         return [(ev, email) for ev, email in rows]
 

@@ -14,8 +14,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.db import session_factory
-from app.models import ActivityEvent
+from app.models import ActivityEvent, Role, User
 from app.repositories.activity import ActivityRepository
+from app.repositories.users import UserRepository
 from app.schemas import ActivityDay, ActivityEventOut, ActivitySummary
 from app.timeutil import as_utc
 
@@ -37,7 +38,9 @@ def record(user_id: int | None, event: str, **detail: object) -> None:
         logger.exception("Could not record activity event %s", event)
 
 
-def summary(db: Session, days: int) -> ActivitySummary:
+def summary(db: Session, days: int, viewer: User) -> ActivitySummary:
+    """Daily totals for everyone. The recent-events list leaves out the super admin's own events
+    (sign-ins, failed sign-ins) unless the super admin is looking, as the audit trail does."""
     days = max(1, min(days, MAX_DAYS))
     today = datetime.now(timezone.utc).date()
     first = today - timedelta(days=days - 1)
@@ -61,7 +64,11 @@ def summary(db: Session, days: int) -> ActivitySummary:
         for i in range(days)
     ]
     recent = []
-    for ev, email in repo.recent(RECENT_LIMIT):
+    hidden = None
+    if viewer.role != Role.SUPER_ADMIN:
+        super_admin = UserRepository(db).get_super_admin()
+        hidden = super_admin.id if super_admin else None
+    for ev, email in repo.recent(RECENT_LIMIT, exclude_user_id=hidden):
         try:
             detail = json.loads(ev.detail or "{}")
         except json.JSONDecodeError:

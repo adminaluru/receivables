@@ -2,6 +2,7 @@
 // FastAPI error bodies into readable messages. All API calls go through here.
 import type {
   AccountCreate,
+  AccountListItem,
   AccountWithPassword,
   AdvanceOut,
   AdvancePaidIn,
@@ -198,7 +199,8 @@ export const api = {
 
   // admin
   listUsers: () => request<UserOut[]>('/api/admin/users'),
-  listAdmins: () => request<UserOut[]>('/api/admin/admins'),
+  /** Super admin first. Only the super admin sees the super admin's account status. */
+  listAdmins: () => request<AccountListItem[]>('/api/admin/admins'),
   /** Temporary passwords are system-generated and come back ONCE, in this response. */
   createUser: (body: AccountCreate) =>
     request<AccountWithPassword>('/api/admin/users', { method: 'POST', body: json(body) }),

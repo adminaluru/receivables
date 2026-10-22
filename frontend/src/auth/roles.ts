@@ -20,7 +20,10 @@ const RULES: Record<AccountAction, Partial<Record<Role, Role[]>>> = {
 }
 
 /** Whether `actor` may do `action` to `target` (never the super admin, never yourself). */
-export function can(actor: UserOut, action: AccountAction, target: UserOut): boolean {
+/** Only who the accounts are matters (id and role), so any account row will do. */
+type Account = Pick<UserOut, 'id' | 'role'>
+
+export function can(actor: Account, action: AccountAction, target: Account): boolean {
   if (target.role === 'super_admin' || target.id === actor.id) return false
   return (RULES[action][target.role] ?? []).includes(actor.role)
 }
