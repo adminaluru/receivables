@@ -764,3 +764,30 @@ class PendingCounts(BaseModel):
     advances_to_approve: int   # advance requests not decided yet
     advances_to_pay: int       # approved advances not paid out yet
 
+
+# ---------------------------------------------------------------- landing page leads
+class LeadIn(BaseModel):
+    """Book a demo or Ask us anything, from the product landing page. Each form's required fields
+    are required here too, so the rules hold even if the page is bypassed."""
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    kind: Literal["demo", "question"]
+    name: PersonName = ""
+    email: EmailStr
+    company: str = Field(default="", max_length=200)
+    consultants_placed: int | None = Field(default=None, ge=0, le=1_000_000)
+    question: str = Field(default="", max_length=4000)
+    # Hidden field people never see; bots that fill every input give themselves away.
+    website: str = Field(default="", max_length=200)
+
+    @model_validator(mode="after")
+    def _required_for_form(self) -> "LeadIn":
+        if self.kind == "demo" and not (self.name and self.company):
+            raise ValueError("Name and company are required to book a demo")
+        if self.kind == "question" and not self.question:
+            raise ValueError("Write your question")
+        return self
+
+
+class LeadAccepted(BaseModel):
+    ok: bool = True

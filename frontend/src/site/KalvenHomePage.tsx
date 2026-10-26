@@ -1,5 +1,5 @@
 // Home page of the Kalven Technologies public site, rebuilt from kalventech.com: vision, service
-// pillars, company profile, Explore links and Customer Speak, plus the way into Hourwise.
+// pillars, company profile, Explore links and Customer Speak, plus the way into the product (APP_NAME).
 // Rendered inside SiteLayout (header and footer); every link stays inside this app.
 import { Box, Button, Card, CardContent, Container, Stack, Typography } from '@mui/material'
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward'
@@ -14,9 +14,10 @@ import FormatQuoteIcon from '@mui/icons-material/FormatQuote'
 import { Link as RouterLink } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { homeFor } from '../auth/roles'
-import { APP_NAME } from '../components/Brand'
-import { BLUE, NAVY, SKY } from '../site/nav'
-import { ExploreCard } from '../site/SiteLayout'
+import { APP_NAME } from '../brand'
+import { BLUE, NAVY, SKY } from './nav'
+import { kalvenPath } from './paths'
+import { ExploreCard } from './SiteLayout'
 
 const PILLARS = [
   { icon: <ComputerOutlinedIcon />, title: 'Technology', to: '/services/technology',
@@ -45,7 +46,7 @@ function SectionTitle({ children }: { children: string }) {
   )
 }
 
-export function LandingPage() {
+export function KalvenHomePage() {
   const { user } = useAuth()
 
   return (
@@ -63,11 +64,11 @@ export function LandingPage() {
                 {APP_NAME} by Kalven Technologies, Inc: expenses and hours, in one place.
               </Typography>
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-                <Button component={RouterLink} to={user ? homeFor(user.role) : '/login'} size="large" variant="contained"
+                <Button component={RouterLink} to={user ? homeFor(user.role) : '/signin'} size="large" variant="contained"
                   endIcon={<ArrowForwardIcon />} sx={{ bgcolor: '#fff', color: NAVY, '&:hover': { bgcolor: '#e8eefb' } }}>
                   {user ? `Go to ${APP_NAME}` : `Sign in to ${APP_NAME}`}
                 </Button>
-                <Button component={RouterLink} to="/company/profile" size="large" variant="outlined"
+                <Button component={RouterLink} to={kalvenPath('/company/profile')} size="large" variant="outlined"
                   sx={{ color: '#fff', borderColor: 'rgba(255,255,255,0.6)', '&:hover': { borderColor: '#fff', bgcolor: 'rgba(255,255,255,0.08)' } }}>
                   About Kalven
                 </Button>
@@ -95,7 +96,7 @@ export function LandingPage() {
         <SectionTitle>Industry Solutions</SectionTitle>
         <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', md: 'repeat(4, 1fr)' } }}>
           {PILLARS.map((p) => (
-            <Card key={p.title} component={RouterLink} to={p.to} sx={{
+            <Card key={p.title} component={RouterLink} to={kalvenPath(p.to)} sx={{
               textDecoration: 'none', transition: 'transform .15s, box-shadow .15s',
               '&:hover': { transform: 'translateY(-2px)', boxShadow: '0 10px 24px rgba(24, 51, 118, 0.12)' },
             }}>
@@ -129,7 +130,7 @@ export function LandingPage() {
                   Management, Business Process Management in its product portfolio.
                 </Typography>
               </Stack>
-              <Button component={RouterLink} to="/company/profile" endIcon={<ArrowForwardIcon />} sx={{ mt: 2, color: SKY, px: 0 }}>
+              <Button component={RouterLink} to={kalvenPath('/company/profile')} endIcon={<ArrowForwardIcon />} sx={{ mt: 2, color: SKY, px: 0 }}>
                 Read more
               </Button>
             </div>
@@ -145,7 +146,7 @@ export function LandingPage() {
                   </Typography>
                   <Typography sx={{ mt: 2, fontWeight: 650 }}>Alexander Lach</Typography>
                   <Typography variant="body2" sx={{ opacity: 0.75 }}>Motorola</Typography>
-                  <Button component={RouterLink} to="/customers/testimonials" size="small" endIcon={<ArrowForwardIcon />}
+                  <Button component={RouterLink} to={kalvenPath('/customers/testimonials')} size="small" endIcon={<ArrowForwardIcon />}
                     sx={{ mt: 1.5, color: '#fff', px: 0 }}>Read more</Button>
                 </CardContent>
               </Card>

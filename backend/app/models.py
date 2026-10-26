@@ -446,4 +446,26 @@ class OutgoingEmail(Base):
     next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Where replies go (e.g. the visitor who sent a lead). Empty = replies go to the sender.
+    reply_to: Mapped[str] = mapped_column(String(255), default="", server_default="")
 
+
+class LeadKind:
+    DEMO = "demo"          # Book a demo
+    QUESTION = "question"  # Ask us anything
+
+
+class Lead(Base):
+    """A Book a demo or Ask us anything submission from the product's landing page. Platform-level:
+    it belongs to no company (and is never Kalven's), so it has no company_id."""
+    __tablename__ = "leads"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(20), index=True)
+    name: Mapped[str] = mapped_column(String(200), default="")
+    email: Mapped[str] = mapped_column(String(255))
+    company: Mapped[str] = mapped_column(String(200), default="")
+    consultants_placed: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    question: Mapped[str] = mapped_column(Text, default="")
+    ip: Mapped[str] = mapped_column(String(64), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)

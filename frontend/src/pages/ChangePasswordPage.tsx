@@ -17,7 +17,7 @@ export function ChangePasswordPage() {
   const [busy, setBusy] = useState(false)
 
   if (loading) return null
-  if (!user) return <Navigate to="/login" replace />
+  if (!user) return <Navigate to="/signin" replace />
 
   async function submit(e: FormEvent) {
     e.preventDefault()

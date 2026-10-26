@@ -1,6 +1,7 @@
 // Content of the Kalven Technologies public site, migrated from the original kalventech.com pages.
 // Each page is trusted, static HTML rendered inside SitePage; edit the text here directly.
-// Images and PDFs live in public/site/.
+// Images and PDFs live in public/site/. The product's name comes from APP_NAME (src/brand.ts).
+import { APP_NAME } from '../brand'
 
 export interface SitePageContent {
   /** Route in this app. */
@@ -497,7 +498,7 @@ Kalven leverages state-of-the-art process and system development and supply chai
 <li><span class="k-bold">Automate workflows, not just tasks:</span> agents that handle complete processes such as receivables, expense management, order entry and supplier follow-up, with people approving the decisions that matter.</li>
 <li><span class="k-bold">Human in the loop:</span> clear checkpoints, audit trails and easy hand-off to people keep control with the business.</li>
 <li><span class="k-bold">Built on Talent, Teamwork and Technology (T3):</span> our consultants combine domain expertise with AI engineering, and we upskill client teams to work alongside AI agents.</li>
-<li><span class="k-bold">Products and partnerships:</span> Kalven is building AI-powered products, such as Hourwise for automated expense and hours management, and partners with leading cloud and AI platforms to deliver at scale.</li>
+<li><span class="k-bold">Products and partnerships:</span> Kalven is building AI-powered products, such as ${APP_NAME} for automated expense and hours management, and partners with leading cloud and AI platforms to deliver at scale.</li>
 </ul>
 <p>Kalven is an equal opportunity employer.</p>`,
   },

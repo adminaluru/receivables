@@ -29,13 +29,14 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def queue(to: list[str], subject: str, body: str, kind: str) -> int | None:
-    """Save the email for sending. None (and nothing saved) when SMTP isn't configured."""
+def queue(to: list[str], subject: str, body: str, kind: str, reply_to: str = "") -> int | None:
+    """Save the email for sending. None (and nothing saved) when SMTP isn't configured.
+    `reply_to`: where replies should go (e.g. the visitor who filled in a form)."""
     if not to or not mailer.is_configured():
         return None
     with session_factory()() as db:
         email = EmailOutboxRepository(db).add(OutgoingEmail(
-            kind=kind, to_addresses=", ".join(to), subject=subject, body=body,
+            kind=kind, to_addresses=", ".join(to), subject=subject, body=body, reply_to=reply_to,
             status=OutboxStatus.PENDING, next_attempt_at=_now(),
         ))
         return email.id
@@ -50,7 +51,8 @@ def deliver(email_id: int) -> bool:
         email = repo.get(email_id)
         assert email is not None
         try:
-            mailer.send([a.strip() for a in email.to_addresses.split(",") if a.strip()], email.subject, email.body)
+            mailer.send([a.strip() for a in email.to_addresses.split(",") if a.strip()], email.subject, email.body,
+                        reply_to=email.reply_to or None)
         except Exception as exc:  # any SMTP or network problem: keep it queued
             email.attempts += 1
             email.last_error = f"{type(exc).__name__}: {exc}"[:2000]
@@ -71,10 +73,10 @@ def deliver(email_id: int) -> bool:
         return True
 
 
-def queue_and_send(to: list[str], subject: str, body: str, kind: str) -> None:
+def queue_and_send(to: list[str], subject: str, body: str, kind: str, reply_to: str = "") -> None:
     """Queue the email and try to send it right away; the mail worker retries it if that fails."""
     try:
-        email_id = queue(to, subject, body, kind)
+        email_id = queue(to, subject, body, kind, reply_to)
         if email_id is not None:
             deliver(email_id)
     except Exception:  # e.g. the database itself is unreachable: log it, never break the caller

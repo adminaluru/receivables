@@ -12,6 +12,7 @@ from datetime import date
 from sqlalchemy.orm import Session
 
 from app import mailer
+from app.branding import PRODUCT_NAME
 from app.config import get_settings
 from app.db import session_factory
 from app.errors import NotFound
@@ -102,7 +103,7 @@ def timesheet_submitted(user_id: int, week_start: date) -> None:
             f"Pay:       {_money(pay)}",
             f"Files attached: {len(s.attachments)}",
             "",
-            f"Review and approve: {link}" if link else "Review it in Hourwise under Approvals.",
+            f"Review and approve: {link}" if link else f"Review it in {PRODUCT_NAME} under Approvals.",
         ])
 
 
@@ -140,7 +141,7 @@ def timesheet_status_to_employee(submission_id: int) -> None:
                      "Those days are open again. Correct them and submit again."]
         else:
             return
-        lines += ["", f"Open your timesheet: {link}" if link else "Open it in Hourwise under Timesheets."]
+        lines += ["", f"Open your timesheet: {link}" if link else f"Open it in {PRODUCT_NAME} under Timesheets."]
         _send([user.email], subject, lines, kind="timesheet_status")
 
 
@@ -171,7 +172,7 @@ def admin_acted_on_admin(actor_id: int, target_id: int, action: str) -> None:
             consequence,
             "",
             "If you didn't expect this, check with both admins. The action is in the audit trail.",
-            f"Audit trail: {link}" if link else "See Audit in Hourwise.",
+            f"Audit trail: {link}" if link else f"See Audit in {PRODUCT_NAME}.",
         ], kind="admin_security")
 
 
@@ -195,7 +196,7 @@ def expenses_submitted(user_id: int, week_start: date, count: int) -> None:
             "",
             f"Submitted receipts that week: {len(submitted)}, totalling {_money(total)}",
             "",
-            f"View them: {link}" if link else "View them in Hourwise: Users, then the employee, then Weekly spend.",
+            f"View them: {link}" if link else f"View them in {PRODUCT_NAME}: Users, then the employee, then Weekly spend.",
         ])
 
 
@@ -218,5 +219,5 @@ def advance_requested(advance_id: int) -> None:
             f"Needed by: {_day(advance.needed_by) or 'not specified'}",
             f"Reason:    {advance.reason}",
             "",
-            f"Approve or reject it: {link}" if link else "Approve or reject it in Hourwise under Advances.",
+            f"Approve or reject it: {link}" if link else f"Approve or reject it in {PRODUCT_NAME} under Advances.",
         ])

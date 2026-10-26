@@ -15,6 +15,7 @@ import type {
   FeedItem,
   PendingCounts,
   InquiryIn,
+  LeadIn,
   InquiryOut,
   MonthlyOverview,
   NewAdminAlert,
@@ -265,6 +266,8 @@ export const api = {
     request<EmployeeProfileOut>(`/api/admin/users/${id}/profile`, { method: 'PUT', body: json(body) }),
   // public website forms (no sign-in)
   submitInquiry: (body: InquiryIn) => request<{ ok: boolean }>('/api/inquiries', { method: 'POST', body: json(body) }),
+  /** Book a demo / Ask us anything on the product landing page (platform leads, no sign-in). */
+  submitLead: (body: LeadIn) => request<{ ok: boolean }>('/api/leads', { method: 'POST', body: json(body) }),
   // super admin: who is emailed when employees submit timesheets or expenses
   notificationSettings: () => request<NotificationSettings>('/api/admin/notifications'),
   setNotifications: (adminId: number, flags: Pick<NotificationSettingOut, 'notify_timesheets' | 'notify_expenses' | 'notify_advances'>) =>

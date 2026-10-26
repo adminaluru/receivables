@@ -43,7 +43,7 @@ export function HBarList({ data, total }: { data: BarDatum[]; total: number }) {
                   }}
                 />
               </Box>
-              <Typography variant="body2" sx={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+              <Typography variant="body2" sx={{ textAlign: 'right', fontFamily: (t) => t.typography.mono.fontFamily, fontVariantNumeric: 'tabular-nums' }}>
                 {formatCents(d.value)} <Box component="span" sx={{ color: 'text.secondary' }}>{pct}%</Box>
               </Typography>
             </Box>
@@ -78,7 +78,8 @@ export function ColumnChart({ data, height = 120, format = formatCents }: {
                   maxWidth: 36,
                   height: `${(d.value / max) * 100}%`,
                   minHeight: d.value > 0 ? '3px' : '1px', // px strings: MUI would read 1 as 100%
-                  bgcolor: d.value > 0 ? (d.highlight ? 'primary.dark' : 'primary.light') : 'grey.300',
+                  // Teal bars (5:1 on white), the highlighted one darker; empty days a neutral stub.
+                  bgcolor: d.value > 0 ? (d.highlight ? 'primary.dark' : 'primary.main') : 'grey.300',
                   borderRadius: '4px 4px 0 0',
                 }}
               />

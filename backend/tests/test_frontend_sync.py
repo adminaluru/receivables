@@ -61,6 +61,7 @@ def _ts_fields(interface: str) -> set[str]:
     (schemas.UserOut, "UserOut"),
     (schemas.AccountListItem, "AccountListItem"),
     (schemas.PendingCounts, "PendingCounts"),
+    (schemas.LeadIn, "LeadIn"),
     (schemas.TokenResponse, "TokenResponse"),
     (schemas.AccountWithPassword, "AccountWithPassword"),
     (schemas.AuditEntryOut, "AuditEntry"),

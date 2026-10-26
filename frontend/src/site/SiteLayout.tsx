@@ -14,6 +14,7 @@ import { useAuth } from '../auth/AuthContext'
 import { homeFor } from '../auth/roles'
 import { BLUE, EXPLORE, FOOTER_LINKS, NAV, NAVY, isGroup } from './nav'
 import type { NavMenu } from './nav'
+import { kalvenPath } from './paths'
 
 /** The original Kalven logo image, unchanged. */
 export function KalvenLogo({ height = 50 }: { height?: number }) {
@@ -23,7 +24,7 @@ export function KalvenLogo({ height = 50 }: { height?: number }) {
 function DesktopMenu({ menu, active }: { menu: NavMenu; active: boolean }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
   const sx = { color: NAVY, fontWeight: 600, px: 1.25, borderRadius: 1.5, bgcolor: active ? 'rgba(24, 51, 118, 0.07)' : undefined }
-  if (!menu.items) return <Button component={RouterLink} to={menu.to!} sx={sx}>{menu.label}</Button>
+  if (!menu.items) return <Button component={RouterLink} to={kalvenPath(menu.to!)} sx={sx}>{menu.label}</Button>
   const close = () => setAnchor(null)
   return (
     <>
@@ -36,12 +37,12 @@ function DesktopMenu({ menu, active }: { menu: NavMenu; active: boolean }) {
           <Fragment key={item.label}>
             <ListSubheader sx={{ lineHeight: '32px', color: BLUE, fontWeight: 700 }}>{item.label}</ListSubheader>
             {item.links.map((l) => (
-              <MenuItem key={l.to} component={RouterLink} to={l.to} onClick={close} sx={{ pl: 3.5 }}>{l.label}</MenuItem>
+              <MenuItem key={l.to} component={RouterLink} to={kalvenPath(l.to)} onClick={close} sx={{ pl: 3.5 }}>{l.label}</MenuItem>
             ))}
             <Divider />
           </Fragment>
         ) : (
-          <MenuItem key={item.to} component={RouterLink} to={item.to} onClick={close}>{item.label}</MenuItem>
+          <MenuItem key={item.to} component={RouterLink} to={kalvenPath(item.to)} onClick={close}>{item.label}</MenuItem>
         ))}
       </Menu>
     </>
@@ -50,7 +51,7 @@ function DesktopMenu({ menu, active }: { menu: NavMenu; active: boolean }) {
 
 function MobileNav({ open, onClose }: { open: boolean; onClose: () => void }) {
   const link = (to: string, label: string, indent = 2) => (
-    <ListItemButton key={to} component={RouterLink} to={to} onClick={onClose} sx={{ pl: indent }}>
+    <ListItemButton key={to} component={RouterLink} to={kalvenPath(to)} onClick={onClose} sx={{ pl: indent }}>
       <ListItemText primary={label} />
     </ListItemButton>
   )
@@ -84,7 +85,7 @@ export function ExploreCard() {
         <Typography variant="overline" sx={{ color: NAVY }}>Explore</Typography>
         <Stack divider={<Divider />} sx={{ mt: 1 }}>
           {EXPLORE.map((e) => (
-            <Link key={e.to} component={RouterLink} to={e.to} underline="hover" sx={{ py: 1.1, color: BLUE, fontWeight: 500 }}>
+            <Link key={e.to} component={RouterLink} to={kalvenPath(e.to)} underline="hover" sx={{ py: 1.1, color: BLUE, fontWeight: 500 }}>
               {e.label}
             </Link>
           ))}
@@ -102,7 +103,7 @@ export function SiteFooter() {
           <KalvenLogo height={40} />
           <Stack direction="row" spacing={1.5} divider={<Typography color="text.disabled">|</Typography>}>
             {FOOTER_LINKS.map((l) => (
-              <Link key={l.to} component={RouterLink} to={l.to} underline="hover" color="text.secondary">{l.label}</Link>
+              <Link key={l.to} component={RouterLink} to={kalvenPath(l.to)} underline="hover" color="text.secondary">{l.label}</Link>
             ))}
           </Stack>
           <Typography variant="body2" color="text.secondary">© Kalven Technologies, Inc. All Rights Reserved.</Typography>
@@ -127,7 +128,7 @@ export function SiteLayout() {
       <AppBar position="sticky" elevation={0} color="inherit" sx={{ bgcolor: '#fff', borderBottom: 1, borderColor: 'divider' }}>
         <Container maxWidth="lg">
           <Toolbar disableGutters sx={{ gap: 2, minHeight: { xs: 68, md: 76 } }}>
-            <Box component={RouterLink} to="/welcome" sx={{ display: 'flex' }} aria-label="Kalven Technologies home">
+            <Box component={RouterLink} to={kalvenPath('/')} sx={{ display: 'flex' }} aria-label="Kalven Technologies home">
               <KalvenLogo />
             </Box>
             <Box component="img" src="/kalven/solve.gif" alt="Solve. Innovate. Invent"
@@ -136,7 +137,7 @@ export function SiteLayout() {
               {NAV.map((menu) => <DesktopMenu key={menu.label} menu={menu} active={isUnder(menu, pathname)} />)}
             </Stack>
             <Box sx={{ flex: { xs: 1, lg: 0 } }} />
-            <Button component={RouterLink} to={user ? homeFor(user.role) : '/login'} variant="contained"
+            <Button component={RouterLink} to={user ? homeFor(user.role) : '/signin'} variant="contained"
               sx={{ bgcolor: NAVY, whiteSpace: 'nowrap', '&:hover': { bgcolor: BLUE } }}>
               {user ? 'Go to app' : 'Sign in'}
             </Button>

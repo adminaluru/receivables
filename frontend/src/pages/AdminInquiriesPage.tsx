@@ -119,7 +119,7 @@ export function AdminInquiriesPage() {
                         </TableCell>
                       </TableRow>
                       <TableRow>
-                        <TableCell colSpan={7} sx={{ py: 0, bgcolor: open ? 'rgba(47, 91, 211, 0.03)' : undefined }}>
+                        <TableCell colSpan={7} sx={{ py: 0, bgcolor: open ? 'brand.mist' : undefined }}>
                           <Collapse in={open} unmountOnExit>
                             <Box sx={{ py: 2.5, px: { sm: 1 } }}>
                               <Box sx={{ display: 'grid', gap: 1.5, mb: 2, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', md: 'repeat(4, 1fr)' } }}>

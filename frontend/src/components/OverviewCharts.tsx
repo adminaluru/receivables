@@ -67,7 +67,7 @@ export function StackedColumnChart({ data, format, unit, emptyMax, height = 160,
             <Tooltip key={d.key} title={d.tooltip} placement="top" arrow>
               {/* the whole column is the hit target, not just the bar */}
               <Box tabIndex={0} sx={{ height: '100%', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end',
-                alignItems: 'center', cursor: 'default', borderRadius: 1, '&:hover, &:focus-visible': { bgcolor: 'rgba(22,33,58,0.03)' }, outline: 'none' }}>
+                alignItems: 'center', cursor: 'default', borderRadius: 1, '&:hover, &:focus-visible': { bgcolor: 'action.hover' }, outline: 'none' }}>
                 <Box sx={{ width: '46%', maxWidth: 40, display: 'flex', flexDirection: 'column-reverse', gap: '2px' }}>
                   {d.segments.filter((s) => s.value > 0).map((s, j, shown) => (
                     <Box key={s.name} sx={{

@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 import {
-  AppBar, Avatar, Badge, Box, Button, Container, Divider, IconButton, ListItemIcon, Menu, MenuItem, Stack, Toolbar, Typography,
+  AppBar, Avatar, Badge, Box, Button, Container, Divider, IconButton, ListItemIcon, Menu, MenuItem, Stack, Toolbar, Typography, alpha,
 } from '@mui/material'
 import AccountBalanceWalletOutlinedIcon from '@mui/icons-material/AccountBalanceWalletOutlined'
 import AccountCircleOutlinedIcon from '@mui/icons-material/AccountCircleOutlined'
 import AssessmentOutlinedIcon from '@mui/icons-material/AssessmentOutlined'
 import CloudUploadOutlinedIcon from '@mui/icons-material/CloudUploadOutlined'
 import DashboardOutlinedIcon from '@mui/icons-material/DashboardOutlined'
+import HomeOutlinedIcon from '@mui/icons-material/HomeOutlined'
 import ReceiptLongOutlinedIcon from '@mui/icons-material/ReceiptLongOutlined'
 import ScheduleOutlinedIcon from '@mui/icons-material/ScheduleOutlined'
 import PeopleOutlineIcon from '@mui/icons-material/PeopleOutlined'
@@ -28,6 +29,8 @@ import { SentBackDialog } from './SentBackDialog'
 
 /** Which side of the app a layout serves. The admin portal is open to admins and the super admin. */
 type Portal = 'user' | 'admin'
+/** 'auto': whichever portal fits the signed-in person (used by /home, shared by every role). */
+type LayoutRole = Portal | 'auto'
 
 interface NavItem {
   to: string
@@ -49,6 +52,7 @@ interface Counts {
 
 const NAV: Record<Portal, NavItem[]> = {
   user: [
+    { to: '/home', label: 'Home', icon: <HomeOutlinedIcon fontSize="small" /> },
     { to: '/overview', label: 'Overview', icon: <DashboardOutlinedIcon fontSize="small" /> },
     { to: '/timesheets', label: 'Timesheets', icon: <ScheduleOutlinedIcon fontSize="small" /> },
     { to: '/receipts', label: 'Expenses', icon: <ReceiptLongOutlinedIcon fontSize="small" />, match: ['/receipts/'] },
@@ -57,6 +61,7 @@ const NAV: Record<Portal, NavItem[]> = {
     { to: '/notifications', label: 'Notifications', icon: <NotificationsOutlinedIcon fontSize="small" />, badge: (c) => c.actions },
   ],
   admin: [
+    { to: '/home', label: 'Home', icon: <HomeOutlinedIcon fontSize="small" /> },
     { to: '/admin', label: 'Users', icon: <PeopleOutlineIcon fontSize="small" />, match: ['/admin/users/'] },
     { to: '/admin/approvals', label: 'Approvals', icon: <FactCheckOutlinedIcon fontSize="small" />, match: ['/admin/timesheets/'],
       badge: (c) => (c.pending ? c.pending.timesheets + c.pending.rate_requests : 0) },
@@ -76,12 +81,13 @@ const initials = (name: string) =>
   name.split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((p) => p[0]!.toUpperCase()).join('')
 
 /** Shell for signed-in pages. Redirects to login, or to the password change screen when required. */
-export function Layout({ role }: { role: Portal }) {
+export function Layout({ role: requested }: { role: LayoutRole }) {
   const { user, loading, logout } = useAuth()
   const location = useLocation()
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null)
   const [actionCount, setActionCount] = useState(0)
   const [pending, setPending] = useState<PendingCounts | null>(null)
+  const role: Portal = requested !== 'auto' ? requested : user && isAdminRole(user.role) ? 'admin' : 'user'
   const isEmployee = role === 'user' && user?.role === 'user' && !user.must_change_password
   const isAdmin = role === 'admin' && user !== null && isAdminRole(user.role) && !user.must_change_password
 
@@ -105,9 +111,7 @@ export function Layout({ role }: { role: Portal }) {
 
   if (loading) return null
   // Signed-out visitors to the home page see the public landing page; deep links go to sign-in.
-  if (!user) return location.pathname === '/'
-    ? <Navigate to="/welcome" replace />
-    : <Navigate to="/login" replace state={{ from: location.pathname }} />
+  if (!user) return <Navigate to="/signin" replace state={{ from: location.pathname }} />
   if (user.must_change_password) return <Navigate to="/change-password" replace />
   const allowed = role === 'admin' ? isAdminRole(user.role) : user.role === 'user'
   if (!allowed) return <Navigate to={homeFor(user.role)} replace />
@@ -119,14 +123,14 @@ export function Layout({ role }: { role: Portal }) {
   return (
     <Box sx={{ minHeight: '100vh', bgcolor: 'background.default' }}>
       <AppBar position="sticky" elevation={0} color="inherit"
-        sx={{ bgcolor: 'rgba(255,255,255,0.92)', backdropFilter: 'blur(8px)', borderBottom: 1, borderColor: 'divider' }}>
+        sx={{ bgcolor: (t) => alpha(t.palette.common.white, 0.94), backdropFilter: 'blur(8px)', borderBottom: 1, borderColor: 'divider' }}>
         <Container maxWidth="lg" disableGutters>
           <Toolbar sx={{ gap: 2, minHeight: { xs: 60, sm: 64 } }}>
-            <Box component={RouterLink} to={role === 'admin' ? '/admin' : '/overview'} sx={{ textDecoration: 'none', display: 'flex' }}>
+            <Box component={RouterLink} to="/home" sx={{ textDecoration: 'none', display: 'flex' }}>
               <Brand size={30} />
             </Box>
             {role === 'admin' && (
-              <Typography variant="caption" sx={{ px: 1, py: 0.25, borderRadius: 1, bgcolor: 'primary.main', color: '#fff', fontWeight: 700 }}>
+              <Typography variant="caption" sx={{ px: 1.25, py: 0.25, borderRadius: 999, bgcolor: 'brand.ink', color: 'common.white', fontWeight: 700, letterSpacing: '0.04em', whiteSpace: 'nowrap' }}>
                 {user.role === 'super_admin' ? 'SUPER ADMIN' : 'ADMIN'}
               </Typography>
             )}
@@ -188,8 +192,8 @@ function NavButton({ item, active, count }: { item: NavItem; active: boolean; co
         flexShrink: 0,
         px: 1.5,
         color: active ? 'primary.main' : 'text.secondary',
-        bgcolor: active ? 'rgba(47, 91, 211, 0.08)' : 'transparent',
-        '&:hover': { bgcolor: active ? 'rgba(47, 91, 211, 0.12)' : 'rgba(22, 33, 58, 0.04)' },
+        bgcolor: (t) => (active ? alpha(t.palette.primary.main, 0.1) : 'transparent'),
+        '&:hover': { bgcolor: (t) => (active ? alpha(t.palette.primary.main, 0.16) : alpha(t.palette.brand.ink, 0.05)) },
       }}
     >
       {count > 0

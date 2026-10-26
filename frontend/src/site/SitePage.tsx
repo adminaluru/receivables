@@ -8,6 +8,7 @@ import { BLUE, NAVY, SKY } from './nav'
 import { ExploreCard } from './SiteLayout'
 import { pageFor } from './pages'
 import type { SitePageContent } from './pages'
+import { kalvenPath, routeLinksInHtml, sitePathOf } from './paths'
 
 function ContactCard() {
   return (
@@ -17,7 +18,7 @@ function ContactCard() {
         <Typography sx={{ mt: 0.5, mb: 2, opacity: 0.9 }}>
           Questions about our products, services or careers? We would like to hear from you.
         </Typography>
-        <Button component={RouterLink} to="/contact" variant="contained" endIcon={<ArrowForwardIcon />}
+        <Button component={RouterLink} to={kalvenPath('/contact')} variant="contained" endIcon={<ArrowForwardIcon />}
           sx={{ bgcolor: '#fff', color: NAVY, '&:hover': { bgcolor: '#e8eefb' } }}>
           Contact Us
         </Button>
@@ -89,7 +90,7 @@ export function SiteFrame({ page, children }: { page: SitePageContent; children:
         <Box sx={{ display: 'grid', gap: { xs: 4, md: 5 }, gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'minmax(0, 1fr) 300px' } }}>
           <div>
             <Breadcrumbs sx={{ mb: 1, fontSize: '0.85rem' }}>
-              <Link component={RouterLink} to="/welcome" underline="hover" color="inherit">Home</Link>
+              <Link component={RouterLink} to={kalvenPath('/')} underline="hover" color="inherit">Home</Link>
               {page.section && <Typography sx={{ fontSize: 'inherit' }} color="text.secondary">{page.section}</Typography>}
               <Typography sx={{ fontSize: 'inherit', color: NAVY, fontWeight: 600 }}>{page.title}</Typography>
             </Breadcrumbs>
@@ -113,8 +114,8 @@ export function SiteFrame({ page, children }: { page: SitePageContent; children:
 export default function SitePage() {
   const { pathname } = useLocation()
   const navigate = useNavigate()
-  const page = pageFor(pathname)
-  if (!page) return <Navigate to="/welcome" replace />
+  const page = pageFor(sitePathOf(pathname))
+  if (!page) return <Navigate to={kalvenPath('/')} replace />
 
   // Links inside the migrated HTML are plain <a> tags; keep in-site ones inside the app (no reload).
   const onClick = (e: MouseEvent<HTMLDivElement>) => {
@@ -129,7 +130,7 @@ export default function SitePage() {
   return (
     <SiteFrame page={page}>
       {/* Trusted, static content shipped with the app (src/site/pages.ts), never user input. */}
-      <Box sx={CONTENT_SX} onClick={onClick} dangerouslySetInnerHTML={{ __html: page.html }} />
+      <Box sx={CONTENT_SX} onClick={onClick} dangerouslySetInnerHTML={{ __html: routeLinksInHtml(page.html) }} />
     </SiteFrame>
   )
 }

@@ -43,7 +43,7 @@ function Stat({ label, value, warn }: { label: string; value: string; warn: bool
   return (
     <Box>
       <Typography variant="overline" color="text.secondary">{label}</Typography>
-      <Typography variant="h4" sx={{ fontVariantNumeric: 'tabular-nums', color: warn ? 'warning.dark' : undefined }}>
+      <Typography variant="h4" sx={{ fontFamily: (t) => t.typography.mono.fontFamily, fontWeight: 500, fontVariantNumeric: 'tabular-nums', color: warn ? 'warning.dark' : undefined }}>
         {value}
       </Typography>
     </Box>

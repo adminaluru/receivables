@@ -80,21 +80,22 @@ export function ProfileView({ profile: p, contactAction, note, contactOnly = fal
 
   return (
     <Stack spacing={2}>
-      <Card sx={{ background: 'linear-gradient(135deg, #2f5bd3 0%, #1f3f9e 100%)', color: '#fff', border: 0 }}>
+      <Card sx={{ bgcolor: 'brand.ink', color: 'common.white', border: 0,
+        backgroundImage: (t) => `radial-gradient(circle at 90% 120%, ${t.palette.brand.panel} 0%, ${t.palette.brand.ink} 60%)` }}>
         <CardContent sx={{ p: { xs: 2.5, sm: 3 } }}>
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2.5} sx={{ alignItems: { sm: 'center' } }}>
-            <Avatar sx={{ width: 64, height: 64, fontSize: '1.4rem', fontWeight: 700, bgcolor: 'rgba(255,255,255,0.18)' }}>
+            <Avatar sx={{ width: 64, height: 64, fontSize: '1.4rem', fontWeight: 700, bgcolor: 'brand.accent', color: 'brand.ink' }}>
               {initials(name)}
             </Avatar>
             <Box sx={{ flex: 1, minWidth: 0 }}>
-              <Typography variant="h5" sx={{ color: '#fff' }}>{name}</Typography>
-              <Typography sx={{ opacity: 0.85 }}>
+              <Typography variant="h5" sx={{ color: 'common.white' }}>{name}</Typography>
+              <Typography sx={{ color: 'brand.mutedOnDark' }}>
                 {[p.job_title, p.client_name && `at ${p.client_name}`].filter(Boolean).join(' ') || p.email}
               </Typography>
             </Box>
             <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', gap: 1 }}>
               {[p.employee_code && `ID ${p.employee_code}`, p.department, p.employment_type].filter(Boolean).map((t) => (
-                <Chip key={t as string} label={t} size="small" sx={{ bgcolor: 'rgba(255,255,255,0.16)', color: '#fff' }} />
+                <Chip key={t as string} label={t} size="small" sx={{ bgcolor: 'brand.panel', color: 'common.white' }} />
               ))}
             </Stack>
           </Stack>

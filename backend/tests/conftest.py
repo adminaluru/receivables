@@ -31,7 +31,8 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
     monkeypatch.setenv("LLM_PROVIDER", "mock")
     monkeypatch.setenv("RECEIPT_QUEUE_MODE", "inline")  # read receipts during the request, deterministically
     # Never send real email from tests, whatever backend/.env says; tests that need it turn it on.
-    for name in ("SMTP_HOST", "SMTP_USERNAME", "SMTP_PASSWORD", "SMTP_FROM", "INQUIRY_NOTIFY_TO", "APP_BASE_URL"):
+    for name in ("SMTP_HOST", "SMTP_USERNAME", "SMTP_PASSWORD", "SMTP_FROM", "INQUIRY_NOTIFY_TO", "APP_BASE_URL",
+                 "PLATFORM_CONTACT_EMAIL"):
         monkeypatch.setenv(name, "")
     monkeypatch.setenv("EMAIL_WORKER_ENABLED", "false")  # no background mail thread; tests call the services
 
