@@ -1,7 +1,9 @@
 """Each test gets a clean database, upload folder and checkpoint store, with the mock LLM.
 
-Set TEST_DATABASE_URL to run against PostgreSQL (tables are dropped/recreated per test —
-use a dedicated test database!). Without it, a throwaway SQLite file is used.
+To run against PostgreSQL, set TEST_POSTGRES_DB (in the environment or backend/.env): the tests use
+the app's POSTGRES_* server and login with that database instead. TEST_DATABASE_URL (a full URL)
+overrides it. Tables are dropped/recreated per test, so the database name must end in "_test" —
+anything else is refused. With neither set, a throwaway SQLite file is used.
 """
 import io
 import os
@@ -9,7 +11,34 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from dotenv import dotenv_values
 from fastapi.testclient import TestClient
+from sqlalchemy.engine import make_url
+
+from app.config import ENV_FILE, Settings
+
+
+def _test_database_url() -> str:
+    """TEST_DATABASE_URL, else the app's PostgreSQL settings with the database set to TEST_POSTGRES_DB,
+    else "" (SQLite). The environment wins over backend/.env, like the app's own settings."""
+    file_values = dotenv_values(ENV_FILE)
+    url = os.environ.get("TEST_DATABASE_URL") or file_values.get("TEST_DATABASE_URL")
+    if url:
+        return url
+    name = os.environ.get("TEST_POSTGRES_DB") or file_values.get("TEST_POSTGRES_DB")
+    if not name:
+        return ""
+    return Settings().sqlalchemy_url().set(database=name).render_as_string(hide_password=False)
+
+
+TEST_DATABASE_URL = _test_database_url()
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Refuse to start against any database not named *_test — the tests drop its tables."""
+    if TEST_DATABASE_URL and not (make_url(TEST_DATABASE_URL).database or "").endswith("_test"):
+        raise pytest.UsageError("The test database's name must end in '_test' (the tests drop its tables)")
+
 
 ADMIN_EMAIL = "admin@example.com"
 ADMIN_PASSWORD = "admin-pass-123"
@@ -20,7 +49,7 @@ FAKE_JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 64
 
 @pytest.fixture()
 def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
-    test_db = os.environ.get("TEST_DATABASE_URL") or f"sqlite:///{(tmp_path / 'test.db').as_posix()}"
+    test_db = TEST_DATABASE_URL or f"sqlite:///{(tmp_path / 'test.db').as_posix()}"
     monkeypatch.setenv("DATABASE_URL", test_db)  # overrides any POSTGRES_* in .env — tests DROP tables
     monkeypatch.setenv("POSTGRES_DB", "")
     monkeypatch.setenv("CHECKPOINT_DB_PATH", str(tmp_path / "ckpt.db"))

@@ -29,13 +29,14 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def queue(to: list[str], subject: str, body: str, kind: str) -> int | None:
-    """Save the email for sending. None (and nothing saved) when SMTP isn't configured."""
+def queue(to: list[str], subject: str, body: str, kind: str, *, company_id: int | None) -> int | None:
+    """Save the email for sending. None (and nothing saved) when SMTP isn't configured.
+    `company_id`: the company the email is about (None only for platform emails)."""
     if not to or not mailer.is_configured():
         return None
     with session_factory()() as db:
         email = EmailOutboxRepository(db).add(OutgoingEmail(
-            kind=kind, to_addresses=", ".join(to), subject=subject, body=body,
+            company_id=company_id, kind=kind, to_addresses=", ".join(to), subject=subject, body=body,
             status=OutboxStatus.PENDING, next_attempt_at=_now(),
         ))
         return email.id
@@ -71,10 +72,10 @@ def deliver(email_id: int) -> bool:
         return True
 
 
-def queue_and_send(to: list[str], subject: str, body: str, kind: str) -> None:
+def queue_and_send(to: list[str], subject: str, body: str, kind: str, *, company_id: int | None) -> None:
     """Queue the email and try to send it right away; the mail worker retries it if that fails."""
     try:
-        email_id = queue(to, subject, body, kind)
+        email_id = queue(to, subject, body, kind, company_id=company_id)
         if email_id is not None:
             deliver(email_id)
     except Exception:  # e.g. the database itself is unreachable: log it, never break the caller

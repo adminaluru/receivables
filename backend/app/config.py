@@ -60,8 +60,8 @@ class Settings(BaseSettings):
     jwt_secret: str = "change-me-in-env"
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 60 * 8
-    # The super admin account. At startup, if no super admin exists, this account is promoted
-    # (or created with ADMIN_PASSWORD). After that it is managed only by scripts/recover_super_admin.py.
+    # The owner account. At startup, if no owner exists, this account is promoted
+    # (or created with ADMIN_PASSWORD). After that it is managed only by scripts/recover_owner.py.
     admin_email: str = ""
     admin_password: str = ""
     # System-generated temporary passwords (new accounts, admin resets) stop working after this long.

@@ -15,13 +15,14 @@ from app.timeutil import as_utc
 
 MAX_ENTRIES = 500
 SYSTEM_STARTUP = "system (startup)"
-SYSTEM_RECOVERY_SCRIPT = "system (recover_super_admin.py)"
+SYSTEM_RECOVERY_SCRIPT = "system (recover_owner.py)"
 
 
 def record(db: Session, actor: User | str, action: str, target: User, changes: dict | None = None) -> None:
     """Stage one entry in `db`'s transaction (the caller commits). `actor` is the acting user, or a
     label for the system. `changes` holds changed fields only — never passwords or hashes."""
     AuditRepository(db).add(AuditEntry(
+        company_id=target.company_id,  # an entry belongs to the company of the account it is about
         actor_id=actor.id if isinstance(actor, User) else None,
         actor_email=actor.email if isinstance(actor, User) else actor,
         action=action,
@@ -54,7 +55,7 @@ def entries_for(db: Session, viewer: User, limit: int = 200) -> list[AuditEntryO
 
 
 def new_admins(db: Session, limit: int = 50) -> list[NewAdminAlert]:
-    """Admin accounts that were created: who created whom, and when. Super admin only."""
+    """Admin accounts that were created: who created whom, and when. Owner only."""
     return [
         NewAdminAlert(audit_id=e.id, created_at=as_utc(e.created_at), admin_id=e.target_id,
                       admin_email=e.target_email, created_by_email=e.actor_email)

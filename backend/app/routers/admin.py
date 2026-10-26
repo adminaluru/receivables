@@ -23,7 +23,7 @@ from app.schemas import (
     ReceiptOut, RejectRateRequest, RepaymentIn, ReturnTimesheetRequest, TimesheetReview, UserOut, WeekSummary,
     WeeklyReport,
 )
-from app.security import require_admin, require_super_admin
+from app.security import require_admin, require_owner
 from app.services import activity, admin_digest, advances, audit, inquiries, notifications, overview, profiles, receipt_workflow, reports, timesheets
 from app.services.timesheet_export import export_timesheets
 from app.services import users as user_service
@@ -47,8 +47,8 @@ def list_users(db: Session = Depends(get_db)) -> list[User]:
 
 @router.get("/admins", response_model=list[AccountListItem])
 def list_admins(admin: User = Depends(require_admin), db: Session = Depends(get_db)) -> list[AccountListItem]:
-    """Admins and the super admin (super admin first). The super admin's account status is shown
-    to the super admin only."""
+    """Admins and the owner (owner first). The owner's account status is shown
+    to the owner only."""
     return user_service.list_admins(db, admin)
 
 
@@ -110,19 +110,19 @@ def reset_password(
 def delete_account(
     user_id: int, body: DeleteAccountRequest, admin: User = Depends(require_admin), db: Session = Depends(get_db)
 ) -> None:
-    """Super admin only; the account must already be deactivated and its email typed to confirm."""
+    """Owner only; the account must already be deactivated and its email typed to confirm."""
     user_service.delete_account(db, admin, user_id, body.confirm_email)
 
 
 # ---------------------------------------------------------------- audit trail
 @router.get("/audit", response_model=list[AuditEntryOut])
 def audit_trail(limit: int = 200, admin: User = Depends(require_admin), db: Session = Depends(get_db)) -> list[AuditEntryOut]:
-    """Newest first. Admins see actions on regular users; the super admin sees everything."""
+    """Newest first. Admins see actions on regular users; the owner sees everything."""
     return audit.entries_for(db, admin, limit)
 
 
 @router.get("/audit/new-admins", response_model=list[NewAdminAlert],
-            dependencies=[Depends(require_super_admin)])
+            dependencies=[Depends(require_owner)])
 def new_admin_alerts(db: Session = Depends(get_db)) -> list[NewAdminAlert]:
     return audit.new_admins(db)
 
@@ -311,8 +311,8 @@ def record_repayment(
     return advance
 
 
-# ---------------------------------------------------------------- submission emails (super admin)
-@router.get("/notifications", response_model=NotificationSettings, dependencies=[Depends(require_super_admin)])
+# ---------------------------------------------------------------- submission emails (owner)
+@router.get("/notifications", response_model=NotificationSettings, dependencies=[Depends(require_owner)])
 def notification_settings(db: Session = Depends(get_db)) -> NotificationSettings:
     """Which admins are emailed when employees submit timesheets or expenses."""
     return notifications.settings(db)
@@ -320,7 +320,7 @@ def notification_settings(db: Session = Depends(get_db)) -> NotificationSettings
 
 @router.put("/notifications/{admin_id}", response_model=NotificationSettingOut)
 def update_notification_setting(
-    admin_id: int, body: NotificationUpdate, admin: User = Depends(require_super_admin), db: Session = Depends(get_db)
+    admin_id: int, body: NotificationUpdate, admin: User = Depends(require_owner), db: Session = Depends(get_db)
 ) -> NotificationSettingOut:
     return notifications.update(db, admin, admin_id, body)
 
@@ -346,6 +346,6 @@ def pending_counts(db: Session = Depends(get_db)) -> PendingCounts:
 
 @router.get("/activity", response_model=ActivitySummary)
 def activity_summary(days: int = 14, admin: User = Depends(require_admin), db: Session = Depends(get_db)) -> ActivitySummary:
-    """Who used the app and how, over the last `days` days (1-90). The super admin's own events
-    are listed for the super admin only."""
+    """Who used the app and how, over the last `days` days (1-90). The owner's own events
+    are listed for the owner only."""
     return activity.summary(db, days, admin)

@@ -20,6 +20,7 @@ from app.config import get_settings
 from app.db import session_factory
 from app.models import Role, TimesheetStatus, User
 from app.money import week_end_saturday, week_start_sunday
+from app.repositories.companies import CompanyRepository
 from app.repositories.reminders import ReminderRepository
 from app.repositories.timesheets import TimesheetRepository
 from app.repositories.users import UserRepository
@@ -79,15 +80,16 @@ def send_timesheet_reminders(today: date) -> int:
     if not mailer.is_configured():
         return 0
     queued = 0
-    with session_factory()() as db:
+    with session_factory()() as db:  # a system session: every company's employees, each email filed under theirs
         claims = ReminderRepository(db)
+        active_companies = {c.id for c in CompanyRepository(db).list_active()}
         for user in UserRepository(db).list_by_role(Role.USER):
-            if not user.is_active or user.must_change_password:
-                continue  # never signed in yet: the admin hands over their temporary password first
-            if not claims.claim(user.id, KIND, today):
+            if not user.is_active or user.must_change_password or user.company_id not in active_companies:
+                continue  # never signed in yet (the admin hands over their temporary password first), or suspended
+            if not claims.claim(user, KIND, today):
                 continue  # already sent today
             email_outbox.queue_and_send([user.email], SUBJECT, "\n".join(reminder_lines(db, user, today)),
-                                        kind="timesheet_reminder")
+                                        kind="timesheet_reminder", company_id=user.company_id)
             queued += 1
     if queued:
         logger.info("Queued %d timesheet reminder(s) for %s", queued, today)

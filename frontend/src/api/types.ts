@@ -15,7 +15,7 @@ export const CATEGORIES = [
 ] as const
 export type Category = (typeof CATEGORIES)[number]
 
-export type Role = 'user' | 'admin' | 'super_admin'
+export type Role = 'user' | 'admin' | 'owner'
 export type ReceiptStatus = 'processing' | 'needs_review' | 'confirmed' | 'failed'
 
 export interface TokenResponse {
@@ -45,7 +45,7 @@ export interface UserOut {
   created_at: string
 }
 
-/** A row of the account lists. For anyone but the super admin, the super admin's account
+/** A row of the account lists. For anyone but the owner, the owner's account
  *  status (active, temporary password, created) comes back as null. */
 export interface AccountListItem {
   id: number
@@ -418,7 +418,7 @@ export interface EmployeeProfileOut extends ProfilePersonalIn, ProfileAssignment
 }
 
 // ---------------------------------------------------------------- admin email notifications
-/** An admin (or the super admin) and which submission emails they receive. */
+/** An admin (or the owner) and which submission emails they receive. */
 export interface NotificationSettingOut {
   id: number
   email: string

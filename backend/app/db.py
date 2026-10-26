@@ -18,6 +18,7 @@ _session_factory: sessionmaker[Session] | None = None
 def get_engine() -> Engine:
     global _engine, _session_factory
     if _engine is None:
+        from app import tenancy  # noqa: F401  (registers the company filter on every session)
         url = get_settings().sqlalchemy_url()
         is_sqlite = url.get_backend_name() == "sqlite"
         connect_args = {"check_same_thread": False} if is_sqlite else {}
@@ -41,8 +42,12 @@ def session_factory() -> sessionmaker[Session]:
 
 
 def get_db() -> Iterator[Session]:
-    """FastAPI dependency: one session per request, always closed."""
+    """FastAPI dependency: one session per request, always closed. It sees no company data until
+    sign-in scopes it to the user's company (app/tenancy.py)."""
+    from app.tenancy import mark_request
+
     db = session_factory()()
+    mark_request(db)
     try:
         yield db
     finally:

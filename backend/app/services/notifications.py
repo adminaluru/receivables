@@ -1,12 +1,14 @@
 """Email alerts to admins when an employee submits a timesheet or expenses, or requests an advance;
 and to the employee when their timesheet is received, approved or sent back.
 
-Who receives them is chosen by the super admin, per admin and per kind (users.notify_timesheets /
-notify_expenses / notify_advances; the super admin can include themselves). Emails go out through the same SMTP
+Who receives them is chosen by the owner, per admin and per kind (users.notify_timesheets /
+notify_expenses / notify_advances; the owner can include themselves). Emails go out through the same SMTP
 settings as the website forms. Sending runs after the employee's request has finished (FastAPI
 background task) with its own database session, and never raises: a mail problem never affects
 the submission itself. Every email goes through the outbox (services/email_outbox.py), so one the
 mail server rejects is retried until it goes out."""
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import date
 
 from sqlalchemy.orm import Session
@@ -21,9 +23,10 @@ from app.repositories.timesheets import TimesheetRepository
 from app.repositories.users import UserRepository
 from app.schemas import NotificationSettingOut, NotificationSettings, NotificationUpdate
 from app.services import audit, email_outbox
+from app.tenancy import scope_to_company
 
 
-# ---------------------------------------------------------------- settings (super admin)
+# ---------------------------------------------------------------- settings (owner)
 def settings(db: Session) -> NotificationSettings:
     admins = UserRepository(db).list_admins()
     return NotificationSettings(
@@ -33,7 +36,7 @@ def settings(db: Session) -> NotificationSettings:
 
 
 def update(db: Session, actor: User, admin_id: int, body: NotificationUpdate) -> NotificationSettingOut:
-    """The super admin turns an admin's (or their own) submission emails on or off. Audited."""
+    """The owner turns an admin's (or their own) submission emails on or off. Audited."""
     repo = UserRepository(db)
     target = repo.get(admin_id)
     if target is None or target.role not in Role.ADMINS:
@@ -71,9 +74,20 @@ def _hours(minutes: int) -> str:
     return f"{minutes / 60:g}h"
 
 
-def _send(recipients: list[str], subject: str, lines: list[str], kind: str = "admin_alert") -> None:
+def _send(recipients: list[str], subject: str, lines: list[str], *, company_id: int, kind: str = "admin_alert") -> None:
     """Queue and send; if the mail server fails, the mail worker retries it. Never raises."""
-    email_outbox.queue_and_send(recipients, subject, "\n".join(lines), kind)
+    email_outbox.queue_and_send(recipients, subject, "\n".join(lines), kind, company_id=company_id)
+
+
+@contextmanager
+def _session_for(user_id: int) -> Iterator[tuple[Session, User | None]]:
+    """A background session scoped to the user's company, so every lookup after this (who to
+    email, their submissions) stays inside that company."""
+    with session_factory()() as db:
+        user = UserRepository(db).get(user_id)
+        if user is not None:
+            scope_to_company(db, user.company_id)
+        yield db, user
 
 
 def _name(user: User) -> str:
@@ -82,11 +96,10 @@ def _name(user: User) -> str:
 
 def timesheet_submitted(user_id: int, week_start: date) -> None:
     """Email admins who opted in about the employee's newest submission for that week."""
-    with session_factory()() as db:
-        recipients = _recipients(db, "notify_timesheets")
+    with _session_for(user_id) as (db, user):
+        recipients = _recipients(db, "notify_timesheets") if user is not None else []
         if not recipients or not mailer.is_configured():
             return
-        user = UserRepository(db).get(user_id)
         subs = [s for s in TimesheetRepository(db).list_submissions_for_week(user_id, week_start)
                 if s.status == TimesheetStatus.SUBMITTED]
         if user is None or not subs:
@@ -103,7 +116,7 @@ def timesheet_submitted(user_id: int, week_start: date) -> None:
             f"Files attached: {len(s.attachments)}",
             "",
             f"Review and approve: {link}" if link else "Review it in Hourwise under Approvals.",
-        ])
+        ], company_id=user.company_id)
 
 
 # ---------------------------------------------------------------- employee: timesheet status
@@ -141,10 +154,10 @@ def timesheet_status_to_employee(submission_id: int) -> None:
         else:
             return
         lines += ["", f"Open your timesheet: {link}" if link else "Open it in Hourwise under Timesheets."]
-        _send([user.email], subject, lines, kind="timesheet_status")
+        _send([user.email], subject, lines, kind="timesheet_status", company_id=user.company_id)
 
 
-# ---------------------------------------------------------------- super admin: admins acting on admins
+# ---------------------------------------------------------------- owner: admins acting on admins
 _ADMIN_ACTIONS = {
     "password_reset": ("Admin password reset", "reset the password of", "They were given a temporary password, which "
                        "the admin who reset it has seen. The account's previous password and "
@@ -155,36 +168,34 @@ _ADMIN_ACTIONS = {
 
 
 def admin_acted_on_admin(actor_id: int, target_id: int, action: str) -> None:
-    """Alert the super admin when a regular admin resets another admin's password, or deactivates
-    or reactivates them. Always sent (no opt-in): it's how the super admin keeps watch over admins."""
-    with session_factory()() as db:
+    """Alert the owner when a regular admin resets another admin's password, or deactivates
+    or reactivates them. Always sent (no opt-in): it's how the owner keeps watch over admins."""
+    with _session_for(actor_id) as (db, actor):
         users = UserRepository(db)
-        actor, target, super_admin = users.get(actor_id), users.get(target_id), users.get_super_admin()
-        if (actor is None or target is None or super_admin is None or not super_admin.is_active
+        # Scoped to the actor's company: a target or owner elsewhere is simply not found.
+        target, owner = (users.get(target_id), users.get_owner()) if actor is not None else (None, None)
+        if (actor is None or target is None or owner is None or not owner.is_active
                 or actor.role != Role.ADMIN or target.role != Role.ADMIN or action not in _ADMIN_ACTIONS):
             return
         title, verb, consequence = _ADMIN_ACTIONS[action]
         link = _link("/admin/audit")
-        _send([super_admin.email], f"{title}: {_name(target)} (by {_name(actor)})", [
+        _send([owner.email], f"{title}: {_name(target)} (by {_name(actor)})", [
             f"{_name(actor)} ({actor.email}) {verb} the admin account of {_name(target)} ({target.email}).",
             "",
             consequence,
             "",
             "If you didn't expect this, check with both admins. The action is in the audit trail.",
             f"Audit trail: {link}" if link else "See Audit in Hourwise.",
-        ], kind="admin_security")
+        ], kind="admin_security", company_id=actor.company_id)
 
 
 def expenses_submitted(user_id: int, week_start: date, count: int) -> None:
     """Email admins who opted in that the employee submitted `count` receipts for that week."""
     if count <= 0:
         return
-    with session_factory()() as db:
-        recipients = _recipients(db, "notify_expenses")
+    with _session_for(user_id) as (db, user):
+        recipients = _recipients(db, "notify_expenses") if user is not None else []
         if not recipients or not mailer.is_configured():
-            return
-        user = UserRepository(db).get(user_id)
-        if user is None:
             return
         submitted = ReceiptRepository(db).list_confirmed_in_week(user_id, week_start, submitted=True)
         total = sum(r.total_cents or 0 for r in submitted)
@@ -196,18 +207,19 @@ def expenses_submitted(user_id: int, week_start: date, count: int) -> None:
             f"Submitted receipts that week: {len(submitted)}, totalling {_money(total)}",
             "",
             f"View them: {link}" if link else "View them in Hourwise: Users, then the employee, then Weekly spend.",
-        ])
+        ], company_id=user.company_id)
 
 
 def advance_requested(advance_id: int) -> None:
     """Email admins who opted in that an employee asked for an advance."""
     with session_factory()() as db:
-        recipients = _recipients(db, "notify_advances")
-        if not recipients or not mailer.is_configured():
-            return
         advance = db.get(Advance, advance_id)
-        user = UserRepository(db).get(advance.user_id) if advance else None
-        if advance is None or user is None:
+        if advance is None:
+            return
+        scope_to_company(db, advance.company_id)  # the employee's company only, from here on
+        user = UserRepository(db).get(advance.user_id)
+        recipients = _recipients(db, "notify_advances")
+        if user is None or not recipients or not mailer.is_configured():
             return
         link = _link("/admin/advances")
         _send(recipients, f"Advance requested: {_name(user)}, {_money(advance.amount_cents)} ({advance.category})", [
@@ -219,4 +231,4 @@ def advance_requested(advance_id: int) -> None:
             f"Reason:    {advance.reason}",
             "",
             f"Approve or reject it: {link}" if link else "Approve or reject it in Hourwise under Advances.",
-        ])
+        ], company_id=advance.company_id)

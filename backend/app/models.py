@@ -14,12 +14,58 @@ def _utcnow() -> datetime:
 class Role:
     USER = "user"
     ADMIN = "admin"
-    # Exactly one account. Never granted by the API; set at startup or by scripts/recover_super_admin.py.
-    SUPER_ADMIN = "super_admin"
-    ADMINS = (ADMIN, SUPER_ADMIN)
+    # Exactly one per company. Never granted by the API; set when a company is created, at startup
+    # for the default company, or by scripts/recover_owner.py.
+    OWNER = "owner"
+    ADMINS = (ADMIN, OWNER)
 
 
-_ONLY_SUPER_ADMIN_ROWS = text("role = 'super_admin'")
+_ONLY_OWNER_ROWS = text("role = 'owner'")
+
+
+class CompanyStatus:
+    ACTIVE = "active"
+    SUSPENDED = "suspended"  # nobody in the company can sign in
+
+
+class Company(Base):
+    """A firm using the product. Every company-owned row carries its company_id; a signed-in user
+    only ever sees their own company's rows (see app/db.py, and row-level security on PostgreSQL)."""
+    __tablename__ = "companies"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    slug: Mapped[str] = mapped_column(String(60), unique=True, index=True)
+    status: Mapped[str] = mapped_column(String(20), default=CompanyStatus.ACTIVE)
+    # Settings (kept minimal): shown in the app and on outgoing email.
+    display_name: Mapped[str] = mapped_column(String(200), default="")
+    logo_path: Mapped[str] = mapped_column(String(500), default="")
+    primary_color: Mapped[str] = mapped_column(String(7), default="")
+    email_sender_name: Mapped[str] = mapped_column(String(200), default="")
+    # Receives the public website's Contact Us / Free Business Assessment forms. At most one
+    # company (enforced by the database); only Kalven for now.
+    website_inquiries_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class CompanyOwned:
+    """Mixin for every table whose rows belong to one company. The column is NOT NULL; the request's
+    company is filled in automatically and every query is filtered by it (app/db.py)."""
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id", ondelete="RESTRICT"), index=True)
+
+
+class PlatformAdmin(Base):
+    """Runs the platform (creates companies and their owners). Not tied to any company and never in
+    the users table. No web sign-in yet: managed with scripts/platform_admin.py."""
+    __tablename__ = "platform_admins"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
+    full_name: Mapped[str] = mapped_column(String(255), default="")
+    password_hash: Mapped[str] = mapped_column(String(255))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    token_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
 
 class ReceiptStatus:
@@ -29,12 +75,12 @@ class ReceiptStatus:
     FAILED = "failed"              # AI could not read it; user can still enter it manually
 
 
-class User(Base):
+class User(CompanyOwned, Base):
     __tablename__ = "users"
-    # At most one super admin, enforced by the database: a unique index over only super_admin rows.
+    # One owner per company, enforced by the database: a unique index over only owner rows.
     __table_args__ = (
-        Index("uq_users_single_super_admin", "role", unique=True,
-              sqlite_where=_ONLY_SUPER_ADMIN_ROWS, postgresql_where=_ONLY_SUPER_ADMIN_ROWS),
+        Index("uq_users_one_owner_per_company", "company_id", unique=True,
+              sqlite_where=_ONLY_OWNER_ROWS, postgresql_where=_ONLY_OWNER_ROWS),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -59,7 +105,7 @@ class User(Base):
     # all older tokens invalid (signs the user out on other devices).
     token_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     # Admins only: email this account when an employee submits a timesheet / expenses.
-    # Switched on and off by the super admin (Notifications page).
+    # Switched on and off by the owner (Notifications page).
     notify_timesheets: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     notify_expenses: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     notify_advances: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
@@ -68,7 +114,7 @@ class User(Base):
     receipts: Mapped[list["Receipt"]] = relationship(back_populates="user", cascade="all, delete-orphan")
 
 
-class Receipt(Base):
+class Receipt(CompanyOwned, Base):
     __tablename__ = "receipts"
     __table_args__ = (UniqueConstraint("user_id", "image_sha256", name="uq_receipt_user_image"),)
 
@@ -105,7 +151,7 @@ class Receipt(Base):
     )
 
 
-class LineItem(Base):
+class LineItem(CompanyOwned, Base):
     __tablename__ = "line_items"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -121,7 +167,7 @@ class LineItem(Base):
     receipt: Mapped[Receipt] = relationship(back_populates="line_items")
 
 
-class TimeEntry(Base):
+class TimeEntry(CompanyOwned, Base):
     """Hours worked on one day — one row per user per day. Time is integer minutes, never floats.
     Regular/overtime are NOT stored: they depend on the whole week and are computed on read."""
     __tablename__ = "time_entries"
@@ -150,7 +196,7 @@ class TimesheetStatus:
     RETURNED = "returned"    # admin sent it back with a comment; its days are editable again
 
 
-class TimesheetSubmission(Base):
+class TimesheetSubmission(CompanyOwned, Base):
     """One batch of days a user sent for approval, plus the screenshots that back it up.
 
     A week can have several (e.g. Mon–Wed, then Thu–Fri). At most one per week is a DRAFT:
@@ -191,7 +237,7 @@ class TimesheetSubmission(Base):
     )
 
 
-class TimesheetAttachment(Base):
+class TimesheetAttachment(CompanyOwned, Base):
     """A screenshot of the approved timesheet (e.g. from a client's system) for one week."""
     __tablename__ = "timesheet_attachments"
     __table_args__ = (UniqueConstraint("submission_id", "image_sha256", name="uq_timesheet_attachment_image"),)
@@ -206,10 +252,12 @@ class TimesheetAttachment(Base):
     submission: Mapped[TimesheetSubmission] = relationship(back_populates="attachments")
 
 
-class ActivityEvent(Base):
+class ActivityEvent(CompanyOwned, Base):
     """Append-only usage log: who did what, when. Read by the admin Activity page.
     `detail` is a short JSON string with ids/counts only — never passwords, tokens or file contents."""
     __tablename__ = "activity_events"
+    # NULL = not tied to a company (e.g. a failed sign-in with an unknown email).
+    company_id: Mapped[int | None] = mapped_column(ForeignKey("companies.id", ondelete="RESTRICT"), nullable=True, index=True)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
@@ -226,12 +274,13 @@ class AuditAction:
     TEMPORARY_PASSWORD_ISSUED = "temporary_password_issued"  # admin reset (the password itself is never stored)
     PASSWORD_CHANGE_FORCED = "password_change_forced"  # no longer offered; kept so older entries read correctly
     DELETED = "deleted"
-    PROMOTED_TO_SUPER_ADMIN = "promoted_to_super_admin"      # startup, when no super admin existed
-    RECOVERY_PASSWORD_RESET = "recovery_password_reset"      # scripts/recover_super_admin.py
-    RECOVERY_REASSIGNED = "recovery_reassigned"              # scripts/recover_super_admin.py
+    PROMOTED_TO_SUPER_ADMIN = "promoted_to_super_admin"      # (older entries) before companies had owners
+    PROMOTED_TO_OWNER = "promoted_to_owner"                  # startup, when the default company had no owner
+    RECOVERY_PASSWORD_RESET = "recovery_password_reset"      # scripts/recover_owner.py
+    RECOVERY_REASSIGNED = "recovery_reassigned"              # scripts/recover_owner.py
 
 
-class AuditEntry(Base):
+class AuditEntry(CompanyOwned, Base):
     """Append-only record of privileged account actions.
 
     No foreign keys on purpose: actor and target are copied in as plain text, so entries outlive
@@ -275,7 +324,7 @@ class EmailStatus:
     NOT_CONFIGURED = "not_configured"  # SMTP or INQUIRY_NOTIFY_TO not set in .env
 
 
-class Inquiry(Base):
+class Inquiry(CompanyOwned, Base):
     """A message sent from the public website (Contact Us / Free Business Assessment).
     Read in the admin portal's Inquiries page; an email alert is also sent when SMTP is configured."""
     __tablename__ = "inquiries"
@@ -301,7 +350,7 @@ class Inquiry(Base):
 
 
 
-class EmployeeProfile(Base):
+class EmployeeProfile(CompanyOwned, Base):
     """An employee's profile: their role and responsibilities and the client they work for
     (maintained by admins), plus contact details the employee keeps up to date themselves.
     One row per user, created on first save; no row = nothing filled in yet."""
@@ -356,7 +405,7 @@ class AdvanceStatus:
     SETTLED = "settled"      # repayments cover the full amount (set automatically)
 
 
-class Advance(Base):
+class Advance(CompanyOwned, Base):
     """Money the company gives an employee ahead of time (salary, travel, accommodation, ...).
     The employee requests it (or an admin records it), an admin approves and marks it paid, then
     admins record repayments until the balance reaches zero. Amounts are integer cents."""
@@ -394,7 +443,7 @@ class Advance(Base):
         return self.amount_cents - self.repaid_cents if self.status in (AdvanceStatus.PAID, AdvanceStatus.SETTLED) else 0
 
 
-class AdvanceRepayment(Base):
+class AdvanceRepayment(CompanyOwned, Base):
     """Part of an advance paid back (or deducted from pay), recorded by an admin."""
     __tablename__ = "advance_repayments"
 
@@ -410,7 +459,7 @@ class AdvanceRepayment(Base):
     advance: Mapped[Advance] = relationship(back_populates="repayments")
 
 
-class ReminderLog(Base):
+class ReminderLog(CompanyOwned, Base):
     """One reminder email sent to one user on one day. The unique key is the claim: whichever
     process inserts the row first sends the email, so restarts or several workers never send twice."""
     __tablename__ = "reminder_log"
@@ -430,10 +479,12 @@ class OutboxStatus:
     FAILED = "failed"    # gave up after the last attempt; see last_error
 
 
-class OutgoingEmail(Base):
+class OutgoingEmail(CompanyOwned, Base):
     """A notification email. Queued first, then sent; a failed send is retried with growing gaps
     (services/email_outbox.py), so a mail-server hiccup or a restart never loses an email."""
     __tablename__ = "email_outbox"
+    # NULL = not tied to a company (a platform email, e.g. to the product team).
+    company_id: Mapped[int | None] = mapped_column(ForeignKey("companies.id", ondelete="RESTRICT"), nullable=True, index=True)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     kind: Mapped[str] = mapped_column(String(40))  # e.g. "timesheet_status", "timesheet_reminder"

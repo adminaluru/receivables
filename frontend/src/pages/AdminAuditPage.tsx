@@ -1,6 +1,6 @@
 // Audit trail of privileged account actions (append-only). What each viewer sees is filtered on
-// the SERVER by the target of each action: admins see actions on regular users; the super admin
-// also sees actions on admins and on the super admin account, plus new-admin alerts.
+// the SERVER by the target of each action: admins see actions on regular users; the owner
+// also sees actions on admins and on the owner account, plus new-admin alerts.
 import { useEffect, useState } from 'react'
 import {
   Alert, Card, CardContent, Chip, LinearProgress, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
@@ -20,9 +20,10 @@ const ACTION_LABEL: Record<string, string> = {
   temporary_password_issued: 'Temporary password issued',
   password_change_forced: 'Password change required',
   deleted: 'Deleted',
-  promoted_to_super_admin: 'Made super admin (startup)',
+  promoted_to_super_admin: 'Made super admin (startup)',  // older entries, before companies had owners
+  promoted_to_owner: 'Made owner (startup)',
   recovery_password_reset: 'Password reset by recovery script',
-  recovery_reassigned: 'Super admin reassigned by recovery script',
+  recovery_reassigned: 'Ownership transferred by recovery script',
 }
 
 const formatWhen = (iso: string) => new Date(iso).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })
@@ -40,27 +41,27 @@ function describeChanges(changes: Record<string, unknown>): string {
 
 export function AdminAuditPage() {
   const { user } = useAuth()
-  const isSuper = user?.role === 'super_admin'
+  const isOwner = user?.role === 'owner'
   const [entries, setEntries] = useState<AuditEntry[] | null>(null)
   const [alerts, setAlerts] = useState<NewAdminAlert[] | null>(null)
   const [error, setError] = useState('')
 
   useEffect(() => {
     api.auditTrail().then(setEntries).catch((e) => setError(e instanceof Error ? e.message : 'Could not load the audit trail'))
-    if (isSuper) api.newAdminAlerts().then(setAlerts).catch(() => setAlerts([]))
-  }, [isSuper])
+    if (isOwner) api.newAdminAlerts().then(setAlerts).catch(() => setAlerts([]))
+  }, [isOwner])
 
   return (
     <Stack spacing={2}>
       <PageHeader
         title="Audit trail"
-        subtitle={isSuper
+        subtitle={isOwner
           ? 'Every privileged account action, newest first. Entries can\'t be edited or deleted.'
-          : 'Account actions on regular users, newest first. Actions on admin accounts are visible to the super admin only.'}
+          : 'Account actions on regular users, newest first. Actions on admin accounts are visible to the owner only.'}
       />
       {error && <Alert severity="error">{error}</Alert>}
 
-      {isSuper && (
+      {isOwner && (
         <Card>
           <CardContent>
             <Typography variant="subtitle1" gutterBottom>New admins</Typography>

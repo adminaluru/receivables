@@ -392,7 +392,7 @@ def add_attachment(db: Session, user_id: int, week_start: date, data: bytes, fil
             raise InvalidInput(f"At most {MAX_ATTACHMENTS_PER_SUBMISSION} files per submission")
         path = storage.save_image(user_id, digest, ext, data, subdir=Path("timesheets") / week_start.isoformat())
         repo.add_attachment(TimesheetAttachment(
-            submission_id=draft.id, image_path=str(path), image_sha256=digest, original_filename=filename[:255],
+            company_id=draft.company_id, submission_id=draft.id, image_path=str(path), image_sha256=digest, original_filename=filename[:255],
         ))
         db.expire(draft)  # reload the attachments list
     return _load_week(db, user_id, week_start)
@@ -583,7 +583,7 @@ def send_back(db: Session, submission_id: int, admin: User, comment: str) -> Tim
         for a in s.attachments:
             if repo.find_attachment_by_hash(draft.id, a.image_sha256) is None:
                 repo.add_attachment(TimesheetAttachment(
-                    submission_id=draft.id, image_path=a.image_path, image_sha256=a.image_sha256,
+                    company_id=draft.company_id, submission_id=draft.id, image_path=a.image_path, image_sha256=a.image_sha256,
                     original_filename=a.original_filename,
                 ))
     return get_review(db, submission_id)

@@ -44,7 +44,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     migrate(get_engine())  # Alembic: bring the schema to the latest version
     s = get_settings()
     with session_factory()() as db:
-        users.ensure_super_admin(db, s.admin_email, s.admin_password)
+        users.ensure_default_owner(db, s.admin_email, s.admin_password)
     get_graph()  # compile the agent graph once at startup
     receipt_queue.start()
     resumed = receipt_queue.requeue_unfinished()

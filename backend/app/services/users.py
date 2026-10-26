@@ -13,13 +13,15 @@ from sqlalchemy.orm import Session
 from app import storage
 from app.config import get_settings
 from app.errors import Conflict, Forbidden, InvalidInput, NotFound, Unauthorized
-from app.models import AuditAction, Role, User
+from app.models import AuditAction, CompanyStatus, Role, User
 from app.permissions import Perm, authorize, authorize_create
+from app.repositories.companies import CompanyRepository
 from app.repositories.profiles import ProfileRepository
 from app.repositories.users import UserRepository
 from app.schemas import AccountCreate, AccountListItem, AccountUpdate, TokenResponse
 from app.security import create_access_token, hash_password, verify_password
 from app.services import activity, audit, login_limits
+from app.tenancy import unscoped
 from app.timeutil import as_utc
 
 logger = logging.getLogger(__name__)
@@ -70,9 +72,12 @@ def authenticate(db: Session, email: str, password: str, ip: str) -> TokenRespon
     normalised = normalise_email(email)
     key = login_limits.email_key(normalised)
     login_limits.check_allowed(db, key, ip)
-    user = UserRepository(db).get_by_email(normalised)
+    with unscoped(db):  # nobody is signed in yet, so no company: emails are unique system-wide
+        user = UserRepository(db).get_by_email(normalised)
+        company = CompanyRepository(db).get(user.company_id) if user is not None else None
+    active = user is not None and user.is_active and company is not None and company.status == CompanyStatus.ACTIVE
     # Same message whether email or password is wrong: don't reveal which accounts exist.
-    if user is None or not user.is_active or not verify_password(password, user.password_hash):
+    if not active or not verify_password(password, user.password_hash):
         # No email in the log: a failed attempt may be a mistyped password pasted into the email box.
         user_id = user.id if user else None
         activity.record(user_id, "login_failed")
@@ -90,7 +95,7 @@ def authenticate(db: Session, email: str, password: str, ip: str) -> TokenRespon
 
 
 def change_password(db: Session, user: User, current_password: str, new_password: str) -> TokenResponse:
-    """Change your own password (every role, the super admin included). Every other session is
+    """Change your own password (every role, the owner included). Every other session is
     signed out; the returned token keeps this device signed in."""
     if not verify_password(current_password, user.password_hash):
         raise InvalidInput("Current password is incorrect")
@@ -111,14 +116,14 @@ def list_users(db: Session) -> list[User]:
 
 
 def list_admins(db: Session, viewer: User) -> list[AccountListItem]:
-    """Admins and the super admin, super admin first. Only the super admin sees their own account
-    status; other admins see just who the super admin is (name, email, role)."""
+    """Admins and the owner, owner first. Only the owner sees their own account
+    status; other admins see just who the owner is (name, email, role)."""
     rows = [AccountListItem.model_validate(a) for a in UserRepository(db).list_admins()]
-    if viewer.role == Role.SUPER_ADMIN:
+    if viewer.role == Role.OWNER:
         return rows
     return [r.model_copy(update={"is_active": None, "must_change_password": None,
                                  "temp_password_expires_at": None, "created_at": None})
-            if r.role == Role.SUPER_ADMIN else r for r in rows]
+            if r.role == Role.OWNER else r for r in rows]
 
 
 def get_managed_user(db: Session, user_id: int) -> User:
@@ -137,10 +142,11 @@ def _account(db: Session, user_id: int) -> User:
 
 
 def _check_email_free(repo: UserRepository, email: str, exclude_id: int | None = None) -> None:
-    super_admin = repo.get_super_admin()
-    if super_admin is not None and super_admin.id != exclude_id and email == super_admin.email:
-        raise Forbidden("That email belongs to the super admin account")
-    existing = repo.get_by_email(email)
+    owner = repo.get_owner()
+    if owner is not None and owner.id != exclude_id and email == owner.email:
+        raise Forbidden("That email belongs to the owner account")
+    with unscoped(repo.db):  # one email = one account, across all companies
+        existing = repo.get_by_email(email)
     if existing is not None and existing.id != exclude_id:
         raise Conflict("An account with this email already exists")
 
@@ -158,12 +164,12 @@ def create_account(db: Session, actor: User, body: AccountCreate, role: str) -> 
         raise InvalidInput("Employee ID is required")
     if code and profiles.get_by_employee_code(code) is not None:
         raise Conflict("Another account already has this employee ID")
-    user = User(email=email, full_name=f"{body.first_name} {body.last_name}", role=role,
-                password_hash="!", token_version=0)
+    user = User(company_id=actor.company_id, email=email, full_name=f"{body.first_name} {body.last_name}",
+                role=role, password_hash="!", token_version=0)
     issued = _issue_temp_password(user)
     repo.stage(user)
     if code:
-        profiles.get_or_new(user.id).employee_code = code
+        profiles.get_or_new(user).employee_code = code
     audit.record(db, actor, AuditAction.CREATED, user,
                  {"email": email, "full_name": user.full_name, "employee_code": code, "role": role,
                   "temporary_password_expires_at": issued.expires_at})
@@ -234,32 +240,36 @@ def delete_account(db: Session, actor: User, user_id: int, confirm_email: str) -
         storage.delete_image(path)
 
 
-# ---------------------------------------------------------------- the super admin
-def ensure_super_admin(db: Session, email: str, password: str) -> None:
-    """At startup: if there is no super admin, promote the ADMIN_EMAIL account (or create it with
-    ADMIN_PASSWORD). Once one exists this does nothing — afterwards only the recovery script
-    changes the super admin."""
+# ---------------------------------------------------------------- the owner
+def ensure_default_owner(db: Session, email: str, password: str) -> None:
+    """At startup: if the default company (Kalven) has no owner, promote the ADMIN_EMAIL account
+    (or create it there with ADMIN_PASSWORD). Once it has one this does nothing — afterwards only the
+    recovery script changes an owner. Other companies get their owner when they are created."""
     repo = UserRepository(db)
-    if repo.get_super_admin() is not None:
+    company = CompanyRepository(db).get_default()
+    if company is None or repo.get_owner(company.id) is not None:
         return
     if not email:
-        logger.warning("No super admin exists and ADMIN_EMAIL is not set — super admin not created.")
+        logger.warning("The default company has no owner and ADMIN_EMAIL is not set — owner not created.")
         return
     normalised = normalise_email(email)
     existing = repo.get_by_email(normalised)
+    if existing is not None and existing.company_id != company.id:
+        logger.warning("ADMIN_EMAIL %s belongs to another company — the default company's owner was not set.", normalised)
+        return
     if existing is not None:
         old_role = existing.role
-        existing.role = Role.SUPER_ADMIN
-        audit.record(db, audit.SYSTEM_STARTUP, AuditAction.PROMOTED_TO_SUPER_ADMIN, existing,
-                     audit.diff(role=(old_role, Role.SUPER_ADMIN)))
+        existing.role = Role.OWNER
+        audit.record(db, audit.SYSTEM_STARTUP, AuditAction.PROMOTED_TO_OWNER, existing,
+                     audit.diff(role=(old_role, Role.OWNER)))
         repo.save()
-        logger.info("Promoted %s to super admin", normalised)
+        logger.info("Promoted %s to owner", normalised)
         return
     if len(password) < 8:
-        logger.warning("No super admin exists and ADMIN_PASSWORD (8+ chars) is not set — super admin not created.")
+        logger.warning("No owner exists and ADMIN_PASSWORD (8+ chars) is not set — owner not created.")
         return
-    user = repo.stage(User(email=normalised, full_name="Administrator", password_hash=hash_password(password),
-                           role=Role.SUPER_ADMIN, must_change_password=False))
-    audit.record(db, audit.SYSTEM_STARTUP, AuditAction.CREATED, user, {"email": normalised, "role": Role.SUPER_ADMIN})
+    user = repo.stage(User(company_id=company.id, email=normalised, full_name="Administrator",
+                           password_hash=hash_password(password), role=Role.OWNER, must_change_password=False))
+    audit.record(db, audit.SYSTEM_STARTUP, AuditAction.CREATED, user, {"email": normalised, "role": Role.OWNER})
     repo.save()
-    logger.info("Created super admin %s", normalised)
+    logger.info("Created owner %s", normalised)

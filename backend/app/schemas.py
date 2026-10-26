@@ -139,8 +139,8 @@ class UserOut(BaseModel):
 
 
 class AccountListItem(BaseModel):
-    """A row of the admin list. The super admin's account status (active, temporary password,
-    created) is shown only to the super admin: for everyone else those fields are null."""
+    """A row of the admin list. The owner's account status (active, temporary password,
+    created) is shown only to the owner: for everyone else those fields are null."""
     model_config = ConfigDict(from_attributes=True)
     id: int
     email: str
@@ -617,7 +617,7 @@ class EmployeeProfileOut(ProfilePersonalIn, ProfileAssignmentIn):
 
 # ---------------------------------------------------------------- admin email notifications
 class NotificationSettingOut(BaseModel):
-    """One admin (or the super admin) and which submission emails they receive."""
+    """One admin (or the owner) and which submission emails they receive."""
     model_config = ConfigDict(from_attributes=True)
     id: int
     email: str

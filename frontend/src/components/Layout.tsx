@@ -26,7 +26,7 @@ import { homeFor, isAdminRole } from '../auth/roles'
 import { Brand } from './Brand'
 import { SentBackDialog } from './SentBackDialog'
 
-/** Which side of the app a layout serves. The admin portal is open to admins and the super admin. */
+/** Which side of the app a layout serves. The admin portal is open to admins and the owner. */
 type Portal = 'user' | 'admin'
 
 interface NavItem {
@@ -35,8 +35,8 @@ interface NavItem {
   icon: ReactElement
   /** Other paths that belong to this section (for the active highlight). */
   match?: string[]
-  /** Shown to the super admin only. */
-  superOnly?: boolean
+  /** Shown to the owner only. */
+  ownerOnly?: boolean
   /** A count shown on the tab (0 = none): items waiting on whoever is signed in. */
   badge?: (c: Counts) => number
 }
@@ -65,7 +65,7 @@ const NAV: Record<Portal, NavItem[]> = {
     { to: '/admin/inquiries', label: 'Inquiries', icon: <MailOutlinedIcon fontSize="small" /> },
     { to: '/admin/activity', label: 'Activity', icon: <InsightsOutlinedIcon fontSize="small" /> },
     { to: '/admin/audit', label: 'Audit', icon: <HistoryOutlinedIcon fontSize="small" /> },
-    { to: '/admin/notifications', label: 'Notifications', icon: <NotificationsOutlinedIcon fontSize="small" />, superOnly: true },
+    { to: '/admin/notifications', label: 'Notifications', icon: <NotificationsOutlinedIcon fontSize="small" />, ownerOnly: true },
   ],
 }
 
@@ -113,7 +113,7 @@ export function Layout({ role }: { role: Portal }) {
   if (!allowed) return <Navigate to={homeFor(user.role)} replace />
 
   const displayName = user.full_name || user.email
-  const nav = NAV[role].filter((n) => !n.superOnly || user.role === 'super_admin')
+  const nav = NAV[role].filter((n) => !n.ownerOnly || user.role === 'owner')
   const counts: Counts = { actions: actionCount, pending }
 
   return (
@@ -127,7 +127,7 @@ export function Layout({ role }: { role: Portal }) {
             </Box>
             {role === 'admin' && (
               <Typography variant="caption" sx={{ px: 1, py: 0.25, borderRadius: 1, bgcolor: 'primary.main', color: '#fff', fontWeight: 700 }}>
-                {user.role === 'super_admin' ? 'SUPER ADMIN' : 'ADMIN'}
+                {user.role === 'owner' ? 'OWNER' : 'ADMIN'}
               </Typography>
             )}
             <Box sx={{ flexGrow: 1 }} />

@@ -8,10 +8,12 @@ from sqlalchemy.orm import Session
 from app import mailer
 from app.config import get_settings
 from app.db import session_factory
-from app.errors import NotFound, TooManyRequests
+from app.errors import InvalidInput, NotFound, TooManyRequests
 from app.models import EmailStatus, Inquiry, InquiryKind
+from app.repositories.companies import CompanyRepository
 from app.repositories.inquiries import InquiryRepository
 from app.schemas import InquiryIn
+from app.tenancy import scope_to_company
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +33,12 @@ def submit(db: Session, body: InquiryIn, ip: str) -> Inquiry | None:
     if body.website.strip():
         logger.info("Inquiry honeypot triggered from %s; dropped", ip)
         return None
+    # Nobody is signed in: the inquiry goes to the company that receives the website's forms (Kalven),
+    # chosen on the server, never by anything in the request. No other company can ever see it.
+    company = CompanyRepository(db).website_inquiries_company()
+    if company is None:
+        raise InvalidInput("This form isn't available right now. Please email us directly.")
+    scope_to_company(db, company.id)
     repo = InquiryRepository(db)
     since = datetime.now(timezone.utc) - timedelta(hours=1)
     if repo.count_from_ip(ip, since) >= get_settings().inquiry_max_per_ip_per_hour:

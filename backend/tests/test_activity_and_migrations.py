@@ -65,7 +65,7 @@ def test_pre_alembic_database_is_adopted_and_upgraded(tmp_path: Path, monkeypatc
         assert "activity_events" in insp.get_table_names()
         assert "submitted_at" in {c["name"] for c in insp.get_columns("receipts")}
         with engine.connect() as conn:
-            assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0010"
+            assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0012"
             row = conn.execute(text(
                 "SELECT hourly_rate_cents, overtime_rate_cents, requested_hourly_rate_cents, "
                 "requested_overtime_rate_cents, rate_admin_comment FROM users WHERE id = 5")).one()
