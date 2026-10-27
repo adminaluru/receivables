@@ -24,6 +24,10 @@ def _weekdays(value: str) -> set[int]:
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=ENV_FILE, env_file_encoding="utf-8", extra="ignore")
 
+    # "production" (the default, so a forgotten setting is the safe one) or "development". Tools that
+    # create or wipe data (the seed script) run only in development: see require_development().
+    app_env: str = Field(default="production", pattern="^(production|development)$")
+
     # --- Database (PostgreSQL via the pure-Python pg8000 driver) ---
     # Preferred: separate parts. The URL is built in code, so passwords may contain
     # any characters (@ : / # %) with no encoding.
@@ -64,8 +68,9 @@ class Settings(BaseSettings):
     jwt_secret: str = "change-me-in-env"
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 60 * 8
-    # The owner account. At startup, if no owner exists, this account is promoted
-    # (or created with ADMIN_PASSWORD). After that it is managed only by scripts/recover_owner.py.
+    # Development only: at startup, if the default company has no owner, this account is promoted
+    # (or created with ADMIN_PASSWORD). Ignored in production, where owners are created only by
+    # scripts/companies.py and scripts/recover_owner.py (main.bootstrap_default_owner).
     admin_email: str = ""
     admin_password: str = ""
     # System-generated temporary passwords (new accounts, admin resets) stop working after this long.
@@ -175,3 +180,14 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+class NotDevelopment(RuntimeError):
+    """A development-only tool was started while APP_ENV is not "development"."""
+
+
+def require_development() -> None:
+    """Call first in any tool that creates or wipes data (the seed script), so it can never run
+    against a production database by accident."""
+    if get_settings().app_env != "development":
+        raise NotDevelopment("This only runs when APP_ENV=development (backend/.env). Nothing was changed.")

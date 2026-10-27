@@ -60,6 +60,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
     monkeypatch.setenv("ADMIN_EMAIL", ADMIN_EMAIL)
     monkeypatch.setenv("ADMIN_PASSWORD", ADMIN_PASSWORD)
     monkeypatch.setenv("LLM_PROVIDER", "mock")
+    monkeypatch.setenv("APP_ENV", "development")  # the ADMIN_EMAIL owner bootstrap runs in development only
     monkeypatch.setenv("RECEIPT_QUEUE_MODE", "inline")  # read receipts during the request, deterministically
     # Never send real email from tests, whatever backend/.env says; tests that need it turn it on.
     for name in ("SMTP_HOST", "SMTP_USERNAME", "SMTP_PASSWORD", "SMTP_FROM", "INQUIRY_NOTIFY_TO", "APP_BASE_URL"):

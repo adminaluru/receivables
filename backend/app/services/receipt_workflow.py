@@ -43,7 +43,7 @@ def list_own(db: Session, user_id: int, status: str | None = None) -> list[Recei
     return ReceiptRepository(db).list_for_user(user_id, status)
 
 
-def upload(db: Session, user_id: int, data: bytes, filename: str) -> tuple[UploadAccepted, Receipt | None]:
+def upload(db: Session, company_id: int, user_id: int, data: bytes, filename: str) -> tuple[UploadAccepted, Receipt | None]:
     """Store the image and create a PROCESSING receipt. Returns the receipt to process, or None
     for a duplicate. Idempotent per user + image bytes (prevents double-counting spend)."""
     _mime, ext = check_receipt_upload(data)
@@ -54,11 +54,11 @@ def upload(db: Session, user_id: int, data: bytes, filename: str) -> tuple[Uploa
     if existing is not None:
         return UploadAccepted(receipt_id=existing.id, status=existing.status, duplicate=True), None
 
-    path = storage.save_image(user_id, digest, ext, data)
+    key = storage.save_image(company_id, user_id, digest, ext, data)
     receipt = repo.add(Receipt(
         user_id=user_id,
         status=ReceiptStatus.PROCESSING,
-        image_path=str(path),
+        image_path=key,
         image_sha256=digest,
         original_filename=filename[:255],
         pipeline_thread_id=uuid.uuid4().hex,
@@ -70,7 +70,7 @@ def run_pipeline(receipt_id: int, thread_id: str, image_path: str) -> None:
     """Background job: run the agent until it pauses for review. If the graph itself crashes,
     the receipt must not stay 'processing' forever."""
     try:
-        receipt_graph.start_pipeline(receipt_id, thread_id, Path(image_path), mime_for(image_path))
+        receipt_graph.start_pipeline(receipt_id, thread_id, image_path, mime_for(image_path))
     except Exception:  # boundary: log full traceback, surface as FAILED
         logger.exception("Pipeline crashed for receipt %s", receipt_id)
         with session_factory()() as db:
@@ -107,7 +107,7 @@ def image_path(db: Session, user_id: int, receipt_id: int) -> Path:
     receipt = get_own(db, user_id, receipt_id)
     if not storage.image_exists(receipt.image_path):
         raise NotFound("Image file missing")
-    return Path(receipt.image_path)
+    return storage.path_for(receipt.image_path)
 
 
 def delete(db: Session, user_id: int, receipt_id: int) -> None:
@@ -152,7 +152,7 @@ def submitted_image_path(db: Session, user_id: int, receipt_id: int) -> Path:
     receipt = get_submitted(db, user_id, receipt_id)
     if not storage.image_exists(receipt.image_path):
         raise NotFound("Image file missing")
-    return Path(receipt.image_path)
+    return storage.path_for(receipt.image_path)
 
 
 def reset_unfinished(db: Session) -> list[int]:

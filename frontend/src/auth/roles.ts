@@ -7,13 +7,15 @@ export const isAdminRole = (role: Role): boolean => role === 'admin' || role ===
 /** Where an account lands after signing in: admins on Users, employees on their profile. */
 export const homeFor = (role: Role): string => (isAdminRole(role) ? '/admin' : '/overview')
 
-export type AccountAction = 'edit' | 'set_active' | 'reset_password' | 'delete'
+/** 'edit' = the sign-in email (and the employee profile); 'edit_name' = the name only. */
+export type AccountAction = 'edit' | 'edit_name' | 'set_active' | 'reset_password' | 'delete'
 
 const EITHER: Role[] = ['admin', 'owner']
 const OWNER: Role[] = ['owner']
 
 const RULES: Record<AccountAction, Partial<Record<Role, Role[]>>> = {
   edit: { user: EITHER, admin: OWNER },
+  edit_name: { user: EITHER, admin: EITHER },
   set_active: { user: EITHER, admin: EITHER },
   reset_password: { user: EITHER, admin: EITHER },
   delete: { user: OWNER, admin: OWNER },

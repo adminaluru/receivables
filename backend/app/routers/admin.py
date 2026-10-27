@@ -70,15 +70,25 @@ def create_user(
 def create_admin(
     body: AccountCreate, background: BackgroundTasks, admin: User = Depends(require_admin), db: Session = Depends(get_db)
 ) -> AccountWithPassword:
-    """The temporary password is emailed to the new admin, never returned. 503 without email."""
-    return _with_password(*user_service.create_account(db, admin, body, Role.ADMIN), admin, "created", background)
+    """The temporary password is emailed to the new admin, never returned. 503 without email.
+    When a regular admin creates one, the owner is emailed too."""
+    user, issued = user_service.create_account(db, admin, body, Role.ADMIN)
+    result = _with_password(user, issued, admin, "created", background)
+    background.add_task(notifications.admin_acted_on_admin, admin.id, user.id, "created")
+    return result
 
 
 @router.patch("/users/{user_id}", response_model=UserOut)
 def update_account(
-    user_id: int, body: AccountUpdate, admin: User = Depends(require_admin), db: Session = Depends(get_db)
+    user_id: int, body: AccountUpdate, background: BackgroundTasks,
+    admin: User = Depends(require_admin), db: Session = Depends(get_db),
 ) -> User:
-    return user_service.update_details(db, admin, user_id, body)
+    """Name and/or email. An admin may rename another admin, but only the owner changes an admin's email."""
+    target, changes = user_service.update_details(db, admin, user_id, body)
+    if changes:
+        background.add_task(notifications.admin_acted_on_admin, admin.id, target.id, "edited",
+                            notifications.describe_changes(changes))
+    return target
 
 
 @router.get("/users/{user_id}/profile", response_model=EmployeeProfileOut)

@@ -73,8 +73,7 @@ def set_logo(db: Session, company_id: int, data: bytes) -> CompanyBrief:
     png = images.prepare_logo(data)
     company = _company(db, company_id)
     old = company.logo_path
-    path = storage.save_company_file(company.id, f"logo-{hashlib.sha256(png).hexdigest()[:16]}.png", png)
-    company.logo_path = str(path)
+    company.logo_path = storage.save_company_file(company.id, f"logo-{hashlib.sha256(png).hexdigest()[:16]}.png", png)
     CompanyRepository(db).save()
     if old and old != company.logo_path:  # after the commit: the row never points at a missing file
         storage.delete_image(old)

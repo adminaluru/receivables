@@ -1,0 +1,403 @@
+"""Demo data: two fictional companies beside Kalven — DEVELOPMENT ONLY (APP_ENV=development).
+
+    python -m scripts.seed            Create Northwind Staffing and Bluepeak Consulting (refuses if they exist)
+    python -m scripts.seed --reset    Delete both companies and everything in them, then create them again
+
+Every seeded account signs in with the one shared password printed at the end (SEED_PASSWORD). All
+email addresses use the reserved .example domain, so nothing can ever be delivered, and the seed
+sends no email. Kalven, and any company other than the two below, is never read or changed.
+
+What each company gets (about 8 weeks of history, ending today):
+    * an owner, an admin and 5 (Northwind) or 6 (Bluepeak) employees with profiles and employee IDs
+    * pay rates approved (one employee's request still pending; one employee has none)
+    * timesheets approved, waiting, sent back with a comment, and a draft — with SAMPLE attachments
+    * receipts confirmed and submitted, one needing review, one that failed reading — SAMPLE images
+    * an advance in every state: requested, approved, rejected, paid (part repaid), settled
+    * edge cases: an overtime week, a 0-hour week, a deactivated employee, an employee who still
+      has to choose a password, an accented name, and the same receipt photo in both companies
+
+Timesheets, receipts and advances go through the app's own services, so totals, overtime and pay are
+exactly what the app would compute. The data is deterministic: the same day gives the same data.
+`--reset` deletes the two companies as the admin login, in one transaction; the audit log's
+append-only guard is lifted inside that transaction only, for these two companies' rows only.
+"""
+import argparse
+import hashlib
+import io
+import random
+import shutil
+import sys
+import unicodedata
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta, timezone
+
+from PIL import Image, ImageDraw
+from sqlalchemy import bindparam, select, text
+from sqlalchemy.orm import Session
+
+from app import images, storage
+from app.config import NotDevelopment, get_settings, require_development
+from app.db import admin_engine, session_factory, use_admin_login
+from app.models import (AuditAction, Company, CompanyStatus, Receipt, ReceiptStatus, Role, TimesheetStatus, User)
+from app.money import week_start_sunday
+from app.repositories.advances import AdvanceRepository
+from app.repositories.timesheets import TimesheetRepository
+from app.schemas import (AdvancePaidIn, AdvanceRequestIn, Category, DraftLineItem, ProfileAssignmentIn, RateRequestIn,
+                         ReceiptConfirm, ReceiptDraft, RepaymentIn, TimeEntryIn, TimesheetWeekIn)
+from app.security import hash_password
+from app.services import advances, audit, profiles, receipt_workflow, timesheets
+from app.services import receipts as receipt_service
+from app.tenancy import scope_to_company
+
+SEED_PASSWORD = "Hourwisely-demo-2026"
+WEEKS = 8
+_SEED = "hourwisely-seed-1"
+
+
+@dataclass(frozen=True)
+class CompanySpec:
+    name: str
+    slug: str
+    domain: str
+    color: str
+    with_logo: bool
+    code_prefix: str
+    owner: tuple[str, str]
+    admin: tuple[str, str]
+    # Each employee's place in this list decides their story (see _EMPLOYEE_STORIES).
+    employees: tuple[tuple[str, str], ...]
+
+
+COMPANIES = (
+    CompanySpec("Northwind Staffing", "northwind", "northwind.example", "#1f5f8b", False, "NW",
+                ("Olivia", "Hart"), ("Marcus", "Reed"),
+                (("Priya", "Sharma"), ("Daniel", "Kim"), ("Aisha", "Bello"), ("Tom", "Becker"), ("Grace", "Liu"))),
+    CompanySpec("Bluepeak Consulting", "bluepeak", "bluepeak.example", "#6b3fa0", True, "BP",
+                ("Ethan", "Cole"), ("Sofia", "Marin"),
+                (("José", "Núñez"), ("Hannah", "Wright"), ("Ravi", "Patel"), ("Mei", "Chen"), ("Lucas", "Silva"),
+                 ("Nora", "Quinn"))),
+)
+SEED_SLUGS = tuple(c.slug for c in COMPANIES)
+
+# By position in CompanySpec.employees.
+STEADY, WAITING, SENT_BACK, RATES_PENDING, DEACTIVATED, NEW_HIRE = range(6)
+
+_CLIENTS = (("Contoso Health", "Patient portal"), ("Fabrikam Logistics", "Warehouse rollout"),
+            ("Litware Bank", "Payments migration"), ("Tailspin Air", "Crew scheduling"))
+_TITLES = ("Business Analyst", "Software Engineer", "QA Engineer", "Project Coordinator", "Data Analyst",
+           "Support Specialist")
+_MERCHANTS = (
+    ("Shell", (("Unleaded fuel", 4850, Category.GAS),)),
+    ("Olive Garden", (("Team lunch", 6420, Category.DINING), ("Drinks", 1180, Category.DINING))),
+    ("Uber", (("Ride to client site", 2375, Category.TRANSPORTATION),)),
+    ("Staples", (("Printer paper", 1299, Category.SHOPPING), ("Notebooks", 875, Category.SHOPPING))),
+    ("Walgreens", (("First aid kit", 1999, Category.HEALTH),)),
+    ("Marriott", (("Hotel night", 18900, Category.OTHER), ("Parking", 2500, Category.TRANSPORTATION))),
+)
+# The same photo is uploaded in both companies: their stored files must stay separate.
+_SHARED_RECEIPT = ("Metro Transit", (("Monthly transit pass", 12700, Category.TRANSPORTATION),))
+
+# Deleted children first; every table here has company_id (the company-owned tables of migration 0013).
+_COMPANY_TABLES = ("advance_repayments", "advances", "line_items", "receipts", "timesheet_attachments",
+                   "time_entries", "timesheet_submissions", "employee_profiles", "reminder_log", "activity_events",
+                   "email_outbox", "inquiries", "audit_log", "users")
+
+
+# ---------------------------------------------------------------- small helpers
+def _email(first: str, last: str, domain: str) -> str:
+    ascii_name = unicodedata.normalize("NFKD", f"{first}.{last}").encode("ascii", "ignore").decode()
+    return f"{ascii_name.lower()}@{domain}"
+
+
+def _at(day: date, hour: int) -> datetime:
+    return datetime.combine(day, time(hour), tzinfo=timezone.utc)
+
+
+def _sample_image(title: str, lines: list[str]) -> bytes:
+    """A clearly fake document: a red SAMPLE band, then the text. Same text, same bytes."""
+    img = Image.new("RGB", (480, 120 + 26 * len(lines)), "white")
+    draw = ImageDraw.Draw(img)
+    draw.rectangle((0, 0, 480, 46), fill=(190, 30, 45))
+    draw.text((16, 16), "SAMPLE - demo data, not a real document", fill="white")
+    draw.text((16, 64), title, fill="black")
+    for i, line in enumerate(lines):
+        draw.text((16, 98 + 26 * i), line, fill=(60, 60, 60))
+    out = io.BytesIO()
+    img.save(out, format="PNG")
+    return out.getvalue()
+
+
+def _week_days(rng: random.Random, week_start: date, *, until: date | None = None, overtime: bool = False,
+               zero: bool = False) -> list[TimeEntryIn]:
+    """Monday to Friday (only up to `until`). About 8 hours a day; 10 hours mid-week in an overtime
+    week; 0 hours (logged) in a week off."""
+    days = []
+    for offset in range(1, 6):
+        day = week_start + timedelta(days=offset)
+        if until is not None and day > until:
+            break
+        if zero:
+            minutes, note = 0, "Week off"
+        elif overtime and offset in (2, 3, 4):
+            minutes, note = 600, "Release support"
+        else:
+            minutes, note = 480 + 15 * rng.randint(-2, 2), ""
+        days.append(TimeEntryIn(work_date=day, minutes=minutes, note=note))
+    return days
+
+
+# ---------------------------------------------------------------- reset
+def delete_seed_companies() -> list[int]:
+    """Remove the seed companies, their rows and their files. Never touches any other company."""
+    with admin_engine() as engine, engine.begin() as conn:
+        ids = list(conn.execute(text("SELECT id FROM companies WHERE slug IN :slugs")
+                                .bindparams(bindparam("slugs", expanding=True)), {"slugs": list(SEED_SLUGS)}).scalars())
+        if not ids:
+            return []
+        pg = conn.dialect.name == "postgresql"
+        # The audit log refuses deletes (migration 0004). Lifted inside this transaction only: if
+        # anything below fails, the rollback puts the guard back too.
+        conn.execute(text("ALTER TABLE audit_log DISABLE TRIGGER audit_log_no_change" if pg
+                          else "DROP TRIGGER IF EXISTS audit_log_no_delete"))
+        for table in _COMPANY_TABLES:
+            conn.execute(text(f"DELETE FROM {table} WHERE company_id IN :ids")
+                         .bindparams(bindparam("ids", expanding=True)), {"ids": ids})
+        conn.execute(text("DELETE FROM companies WHERE id IN :ids").bindparams(bindparam("ids", expanding=True)),
+                     {"ids": ids})
+        conn.execute(text("ALTER TABLE audit_log ENABLE TRIGGER audit_log_no_change" if pg else
+                          "CREATE TRIGGER audit_log_no_delete BEFORE DELETE ON audit_log "
+                          "BEGIN SELECT RAISE(ABORT, 'audit_log is append-only'); END"))
+    for company_id in ids:  # after the commit: rows never point at deleted files
+        shutil.rmtree(get_settings().upload_dir / "companies" / str(company_id), ignore_errors=True)
+    return ids
+
+
+# ---------------------------------------------------------------- one company
+class _Seeder:
+    def __init__(self, db: Session, spec: CompanySpec, password_hash: str) -> None:
+        self.db, self.spec, self.password_hash = db, spec, password_hash
+        self.rng = random.Random(f"{_SEED}-{spec.slug}")
+        self.today = date.today()
+        this_week = week_start_sunday(self.today)
+        self.weeks = [this_week - timedelta(weeks=k) for k in range(WEEKS, 0, -1)]  # oldest first
+        self.this_week = this_week
+
+    def run(self) -> list[tuple[str, str, str]]:
+        spec, db = self.spec, self.db
+        company = Company(name=spec.name, slug=spec.slug, status=CompanyStatus.ACTIVE, display_name=spec.name,
+                          logo_path="", primary_color=spec.color, email_sender_name=spec.name)
+        db.add(company)
+        db.flush()
+        self.company = company
+        scope_to_company(db, company.id)  # everything below belongs to this company
+        if spec.with_logo:
+            logo = images.prepare_logo(_sample_image(spec.name, ["Company logo (sample)"]))
+            company.logo_path = storage.save_company_file(company.id, f"logo-{hashlib.sha256(logo).hexdigest()[:16]}.png", logo)
+
+        self.owner = self._account(*spec.owner, Role.OWNER)
+        self.admin = self._account(*spec.admin, Role.ADMIN)
+        self.employees = [self._account(first, last, Role.USER) for first, last in spec.employees]
+        db.commit()
+
+        for i, user in enumerate(self.employees):
+            self._profile(i, user)
+            self._rates(i, user)
+            self._timesheets(i, user)
+            self._receipts(i, user)
+        self._advances()
+        self._finish_edge_cases()
+        db.commit()
+        return [(spec.name, u.role, u.email) for u in (self.owner, self.admin, *self.employees)]
+
+    def _account(self, first: str, last: str, role: str) -> User:
+        user = User(company_id=self.company.id, email=_email(first, last, self.spec.domain), full_name=f"{first} {last}",
+                    role=role, password_hash=self.password_hash, must_change_password=False, token_version=0)
+        self.db.add(user)
+        self.db.flush()
+        if role == Role.OWNER:
+            audit.record(self.db, "seed script", AuditAction.CREATED, user, {"email": user.email, "role": role})
+        else:
+            audit.record(self.db, self.owner, AuditAction.CREATED, user, {"email": user.email, "role": role})
+        return user
+
+    def _profile(self, i: int, user: User) -> None:
+        client, project = _CLIENTS[i % len(_CLIENTS)]
+        manager_first = ("Alex", "Jordan", "Sam", "Taylor")[i % 4]
+        profiles.update_assignment(self.db, self.admin, user.id, ProfileAssignmentIn(
+            employee_code=f"{self.spec.code_prefix}-{101 + i}", job_title=_TITLES[i % len(_TITLES)],
+            department="Delivery", employment_type="Contract" if i % 3 == 2 else "Full-time",
+            start_date=self.weeks[0] - timedelta(days=90 + 30 * i), work_location="Remote" if i % 2 else "On site",
+            reports_to=self.admin.full_name, responsibilities="Client delivery\nWeekly status report",
+            client_name=client, client_project=project,
+            client_manager_name=f"{manager_first} Morgan",
+            client_manager_email=_email(manager_first, "Morgan", f"{client.split()[0].lower()}.example"),
+            assignment_start=self.weeks[0] - timedelta(days=60),
+        ))
+
+    def _rates(self, i: int, user: User) -> None:
+        if i == NEW_HIRE:
+            return  # no rates at all yet
+        hourly = 2500 + 250 * self.rng.randint(0, 14)
+        request = RateRequestIn(hourly_rate_cents=hourly, overtime_rate_cents=hourly * 3 // 2)
+        timesheets.request_rates(self.db, user, request)
+        if i != RATES_PENDING:  # that one's request is still waiting for the admin
+            timesheets.approve_rates(self.db, user.id, request)
+
+    def _timesheets(self, i: int, user: User) -> None:
+        if i in (RATES_PENDING, NEW_HIRE):
+            if i == RATES_PENDING:  # hours logged this week, but no approved rates to submit them with
+                self._save(user, self.this_week, _week_days(self.rng, self.this_week, until=self.today))
+            return
+        weeks = self.weeks[:4] if i == DEACTIVATED else self.weeks
+        for n, week in enumerate(weeks):
+            last = n == len(weeks) - 1
+            days = _week_days(self.rng, week, overtime=(i == WAITING and n in (3, 6)), zero=(i == STEADY and n == 4))
+            outcome = ("submitted" if last and i == WAITING else "returned" if last and i == SENT_BACK else "approved")
+            self._submit(user, week, days, outcome)
+        if i == STEADY:  # this week so far: logged, not submitted yet
+            self._save(user, self.this_week, _week_days(self.rng, self.this_week, until=self.today))
+
+    def _save(self, user: User, week: date, days: list[TimeEntryIn]) -> None:
+        timesheets.save_week(self.db, user.id, TimesheetWeekIn(week_start=week, days=days))
+
+    def _submit(self, user: User, week: date, days: list[TimeEntryIn], outcome: str) -> None:
+        self._save(user, week, days)
+        hours = sum(d.minutes for d in days) / 60
+        shot = _sample_image("Client-approved timesheet", [user.full_name, f"Week of {week.isoformat()}",
+                                                          f"Total: {hours:g} hours"])
+        timesheets.add_attachment(self.db, user.id, week, shot, f"timesheet-{week.isoformat()}.png")
+        timesheets.submit_week(self.db, user.id, week)
+        submission = TimesheetRepository(self.db).list_submissions_for_week(user.id, week)[-1]
+        if outcome == "approved":
+            timesheets.approve(self.db, submission.id, self.admin)
+        elif outcome == "returned":
+            timesheets.send_back(self.db, submission.id, self.admin,
+                                 "Thursday's hours don't match the client's timesheet. Please correct and resubmit.")
+        # Real dates instead of "now": submitted on the Friday evening, decided the next day.
+        submission.submitted_at = _at(week + timedelta(days=5), 18)
+        if submission.status != TimesheetStatus.SUBMITTED:
+            submission.decided_at = _at(week + timedelta(days=6), 10)
+        self.db.commit()
+
+    def _receipts(self, i: int, user: User) -> None:
+        if i in (RATES_PENDING, NEW_HIRE):
+            return
+        weeks = self.weeks[:4] if i == DEACTIVATED else self.weeks[-4:]
+        for n, week in enumerate(weeks):
+            merchant, items = self.rng.choice(_MERCHANTS)
+            self._receipt(user, week + timedelta(days=1 + n % 5), merchant, items, ReceiptStatus.CONFIRMED, n)
+        if i == STEADY:
+            self._receipt(user, weeks[-1] + timedelta(days=2), *_SHARED_RECEIPT, ReceiptStatus.CONFIRMED, 99)
+        for week in weeks[:-1]:  # every week but the latest is already sent to the admin
+            receipt_workflow.submit_week(self.db, user.id, week)
+        if i == WAITING:
+            self._receipt(user, self.weeks[-1] + timedelta(days=4), *_MERCHANTS[1], ReceiptStatus.NEEDS_REVIEW, 50)
+        if i == SENT_BACK:
+            self._receipt(user, self.weeks[-1] + timedelta(days=3), *_MERCHANTS[0], ReceiptStatus.FAILED, 51)
+
+    def _receipt(self, user: User, day: date, merchant: str, items: tuple, status: str, n: int) -> None:
+        subtotal = sum(cents for _, cents, _ in items)
+        tax = 0 if merchant == _SHARED_RECEIPT[0] else round(subtotal * 0.07)
+        lines = [day.isoformat(), *(f"{desc}  ${cents / 100:,.2f}" for desc, cents, _ in items),
+                 f"Tax  ${tax / 100:,.2f}", f"TOTAL  ${(subtotal + tax) / 100:,.2f}"]
+        # The shared receipt's image is identical in both companies; every other one names its owner.
+        title = merchant if merchant == _SHARED_RECEIPT[0] else f"{merchant}  (#{n} {user.full_name})"
+        data = _sample_image(title, lines)
+        sha = hashlib.sha256(data).hexdigest()
+        receipt = Receipt(company_id=self.company.id, user_id=user.id, status=ReceiptStatus.PROCESSING,
+                          image_path=storage.save_image(self.company.id, user.id, sha, ".png", data), image_sha256=sha,
+                          original_filename=f"receipt-{day.isoformat()}.png", pipeline_thread_id="")
+        self.db.add(receipt)
+        self.db.flush()
+        confirmed = ReceiptConfirm(merchant=merchant, receipt_date=day, subtotal_cents=subtotal, tax_cents=tax,
+                                   total_cents=subtotal + tax,
+                                   line_items=[DraftLineItem(description=d, amount_cents=c, category=cat)
+                                               for d, c, cat in items])
+        if status == ReceiptStatus.CONFIRMED:
+            receipt_service.save_confirmed(self.db, receipt, confirmed)
+        elif status == ReceiptStatus.NEEDS_REVIEW:  # as if the AI had read it; the user still has to check it
+            receipt.status = ReceiptStatus.NEEDS_REVIEW
+            receipt.draft_json = ReceiptDraft(**confirmed.model_dump()).model_dump_json()
+            receipt.warnings_json = '["Sample: please check the tax amount"]'
+        else:
+            receipt.status = ReceiptStatus.FAILED
+            receipt.error = "The total couldn't be read (sample). Enter the receipt by hand."
+        self.db.commit()
+
+    def _advances(self) -> None:
+        db, admin, staff, weeks = self.db, self.admin, self.employees, self.weeks
+
+        def request(user: User, category: str, cents: int, reason: str, on: date) -> int:
+            out = advances.request_advance(db, user, AdvanceRequestIn(category=category, amount_cents=cents, reason=reason))
+            advance = AdvanceRepository(db).get(out.id)
+            advance.requested_at = _at(on, 9)
+            db.commit()
+            return out.id
+
+        def pay(advance_id: int, on: date) -> None:
+            advances.approve(db, admin, advance_id)
+            advances.mark_paid(db, admin, advance_id, AdvancePaidIn(paid_on=on, payment_method="Bank transfer",
+                                                                    payment_reference=f"TRF-{advance_id:05d}"))
+
+        part = request(staff[STEADY], "Travel", 80000, "Flights for the client kickoff", weeks[2])
+        pay(part, weeks[2] + timedelta(days=2))
+        advances.record_repayment(db, admin, part, RepaymentIn(amount_cents=30000, repaid_on=weeks[5],
+                                                               method="Deducted from pay"))
+        settled = request(staff[WAITING], "Salary", 50000, "Salary advance for moving costs", weeks[1])
+        pay(settled, weeks[1] + timedelta(days=1))
+        advances.record_repayment(db, admin, settled, RepaymentIn(amount_cents=50000, repaid_on=weeks[4],
+                                                                  method="Deducted from pay"))
+        approved = request(staff[STEADY], "Accommodation", 40000, "Hotel for the on-site week", weeks[-1])
+        advances.approve(db, admin, approved)
+        request(staff[SENT_BACK], "Expenses", 25000, "Conference registration", weeks[-1] + timedelta(days=2))
+        rejected = request(staff[RATES_PENDING], "Other", 15000, "Home office chair", weeks[-2])
+        advances.reject(db, admin, rejected, "Please submit this as an expense receipt instead.")
+
+    def _finish_edge_cases(self) -> None:
+        if len(self.employees) > DEACTIVATED:
+            gone = self.employees[DEACTIVATED]
+            gone.is_active = False
+            gone.token_version += 1
+            audit.record(self.db, self.admin, AuditAction.DEACTIVATED, gone)
+        if len(self.employees) > NEW_HIRE:  # never signed in: must choose a password first
+            new = self.employees[NEW_HIRE]
+            new.must_change_password = True
+            new.temp_password_expires_at = datetime.now(timezone.utc) + timedelta(hours=get_settings().temp_password_hours)
+
+
+# ---------------------------------------------------------------- entry points
+def seed(reset: bool = False) -> int:
+    try:
+        require_development()
+    except NotDevelopment as exc:
+        print(exc)
+        return 1
+    if reset:
+        removed = delete_seed_companies()
+        print(f"Removed {len(removed)} seed compan{'y' if len(removed) == 1 else 'ies'} and their data.")
+    with session_factory()() as db:
+        if db.scalar(select(Company.id).where(Company.slug.in_(SEED_SLUGS))) is not None:
+            print("The seed companies already exist. Run with --reset to delete and recreate them.")
+            return 1
+    password_hash = hash_password(SEED_PASSWORD)
+    logins: list[tuple[str, str, str]] = []
+    for spec in COMPANIES:
+        with session_factory()() as db:
+            logins += _Seeder(db, spec, password_hash).run()
+    print(f"\nSeeded {len(COMPANIES)} companies. Every account's password: {SEED_PASSWORD}\n")
+    for company, role, email in logins:
+        print(f"  {company:22} {role:6} {email}")
+    print("\nnora.quinn@bluepeak.example must choose a new password at first sign-in; "
+          "grace.liu@northwind.example and lucas.silva@bluepeak.example are deactivated.")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Demo data for two fictional companies (development only).")
+    parser.add_argument("--reset", action="store_true", help="delete the seed companies first, then recreate them")
+    return seed(parser.parse_args(argv).reset)
+
+
+if __name__ == "__main__":
+    use_admin_login()  # a person on the server: the admin login, not the app's restricted one
+    sys.exit(main())

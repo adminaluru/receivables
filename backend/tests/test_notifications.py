@@ -179,6 +179,25 @@ def test_super_admin_is_emailed_when_an_admin_resets_or_deactivates_another_admi
     assert "https://app.example.com/admin/audit" in reset
 
 
+def test_owner_is_emailed_when_an_admin_creates_or_renames_another_admin(
+        client: TestClient, admin_headers: dict, outbox: list) -> None:
+    _, ops = make_admin(client, admin_headers, "ops@x.com")
+    outbox.clear()
+    r = client.post("/api/admin/admins", headers=ops, json={"email": "lead@x.com", "first_name": "Lead", "last_name": "Admin"})
+    assert r.status_code == 201
+    lead = r.json()["user"]["id"]
+    client.patch(f"/api/admin/users/{lead}", headers=ops, json={"full_name": "Lead Person"})
+    client.patch(f"/api/admin/users/{lead}", headers=ops, json={"full_name": "Lead Person"})  # no change: no email
+    to_owner = [m for m in outbox if m["to"] == [ADMIN_EMAIL]]
+    assert [m["subject"] for m in to_owner] == ["New admin: Lead Admin (by ops Test)",
+                                               "Admin details edited: Lead Person (by ops Test)"]
+    assert "full name: Lead Admin → Lead Person" in to_owner[1]["body"]
+    # the owner's own changes alert nobody
+    outbox.clear()
+    client.patch(f"/api/admin/users/{lead}", headers=admin_headers, json={"full_name": "Lead P"})
+    assert outbox == []
+
+
 def test_no_alert_for_the_super_admins_own_actions_or_for_employees(
         client: TestClient, admin_headers: dict, outbox: list) -> None:
     _, ops = make_admin(client, admin_headers, "ops@x.com")

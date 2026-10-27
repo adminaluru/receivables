@@ -25,7 +25,7 @@ def upload_receipt(
     Poll GET /{id} for status."""
     limit = get_settings().max_upload_mb * 1024 * 1024
     data = file.file.read(limit + 1)  # read one extra byte so the service can detect "too large"
-    accepted, receipt = workflow.upload(db, user.id, data, file.filename or "")
+    accepted, receipt = workflow.upload(db, user.company_id, user.id, data, file.filename or "")
     if receipt is not None:
         activity.record(user.id, "receipt_uploaded", receipt_id=receipt.id)
         receipt_queue.enqueue(receipt.id)

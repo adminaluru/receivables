@@ -60,10 +60,13 @@ def test_logo_is_re_encoded_and_shown_only_to_its_company(client: TestClient, ad
         assert img.format == "PNG" and max(img.size) == 512
     assert client.get(LOGO, headers=acme["owner"]).status_code == 404  # Acme has no logo; never Kalven's
 
+    from app import storage
     from app.db import session_factory
     from app.models import Company
     with session_factory()() as db:
-        old_path = Path(db.query(Company).filter(Company.slug == "kalven").one().logo_path)
+        key = db.query(Company).filter(Company.slug == "kalven").one().logo_path
+    assert key.startswith("companies/") and not Path(key).is_absolute()
+    old_path = storage.path_for(key)
     assert old_path.is_file()
     assert _upload(client, admin_headers, _png(300, 300)).status_code == 200
     assert not old_path.exists()  # replaced: the old file is gone

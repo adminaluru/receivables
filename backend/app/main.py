@@ -33,6 +33,7 @@ def _startup_checks() -> None:
     s.upload_dir.mkdir(parents=True, exist_ok=True)
     s.checkpoint_db_path.parent.mkdir(parents=True, exist_ok=True)
     db_url, app_url = s.sqlalchemy_url(), s.app_sqlalchemy_url()
+    logger.info("Environment: %s", s.app_env)
     # Log where we connect, never the password.
     logger.info("Database: %s (app login: %s, migrations: %s)",
                 app_url.render_as_string(hide_password=True), app_url.username, db_url.username)
@@ -42,14 +43,23 @@ def _startup_checks() -> None:
     logger.info("LLM provider=%s model=%s", s.llm_provider, s.llm_model)
 
 
+def bootstrap_default_owner() -> None:
+    """Development only: make ADMIN_EMAIL the default company's owner if it has none. In production
+    owners are created only on the server (scripts/companies.py, scripts/recover_owner.py), so a
+    password in .env can never create or take over an owner account."""
+    s = get_settings()
+    if s.app_env != "development":
+        return
+    with session_factory()() as db:
+        users.ensure_default_owner(db, s.admin_email, s.admin_password)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     _startup_checks()
     with admin_engine() as engine:
         migrate(engine)  # Alembic, on the admin login: bring the schema to the latest version
-    s = get_settings()
-    with session_factory()() as db:
-        users.ensure_default_owner(db, s.admin_email, s.admin_password)
+    bootstrap_default_owner()
     get_graph()  # compile the agent graph once at startup
     receipt_queue.start()
     resumed = receipt_queue.requeue_unfinished()

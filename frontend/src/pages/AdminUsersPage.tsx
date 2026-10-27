@@ -143,7 +143,8 @@ export function AdminUsersPage() {
           void load()
         }} />
       <EditAccountDialog account={editing} onClose={() => setEditing(null)}
-        canEditDetails={editing !== null && can(me, 'edit', editing)}
+        canEditName={editing !== null && can(me, 'edit_name', editing)}
+        canEditEmail={editing !== null && can(me, 'edit', editing)}
         actions={editing && editing.role === 'admin' && !can(me, 'edit', editing) ? accountActions(editing, 'medium') : null}
         onSaved={(u) => { setEditing(null); setNotice(`Saved ${u.email}.`); void load() }} />
       <DeleteAccountDialog account={deleting} onClose={() => setDeleting(null)}
@@ -327,10 +328,11 @@ function TemporaryPasswordDialog({ issued, onClose }: { issued: { title: string;
   )
 }
 
-function EditAccountDialog({ account, canEditDetails, actions, onClose, onSaved }: {
+function EditAccountDialog({ account, canEditName, canEditEmail, actions, onClose, onSaved }: {
   account: AccountListItem | null
-  /** False: name and email are shown read-only (a regular admin looking at another admin). */
-  canEditDetails: boolean
+  /** A regular admin may rename another admin but not change their email (owner only). */
+  canEditName: boolean
+  canEditEmail: boolean
   /** Account actions (reset password, deactivate) shown in the dialog. */
   actions: ReactNode
   onClose: () => void
@@ -374,12 +376,13 @@ function EditAccountDialog({ account, canEditDetails, actions, onClose, onSaved 
           <Stack spacing={2} sx={{ mt: 1 }}>
             {error && <Alert severity="error">{error}</Alert>}
             <TextField label="Full name" value={name} onChange={(e) => setName(e.target.value)}
-              disabled={!canEditDetails} />
+              disabled={!canEditName}
+              helperText={canEditName && !canEditEmail ? "The owner is emailed when you change an admin's name." : undefined} />
             <TextField label="Email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)}
-              disabled={!canEditDetails}
-              helperText={canEditDetails
+              disabled={!canEditEmail}
+              helperText={canEditEmail
                 ? 'They sign in with this email. Stored in lowercase.'
-                : "Only the owner can change an admin's name or email."} />
+                : "Only the owner can change an admin's email."} />
             {actions && (
               <div>
                 <Typography variant="subtitle2" gutterBottom>Account</Typography>
@@ -389,8 +392,8 @@ function EditAccountDialog({ account, canEditDetails, actions, onClose, onSaved 
           </Stack>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => { setLoadedFor(null); onClose() }}>{canEditDetails ? 'Cancel' : 'Close'}</Button>
-          {canEditDetails && <Button type="submit" variant="contained" disabled={busy}>Save</Button>}
+          <Button onClick={() => { setLoadedFor(null); onClose() }}>{canEditName ? 'Cancel' : 'Close'}</Button>
+          {canEditName && <Button type="submit" variant="contained" disabled={busy}>Save</Button>}
         </DialogActions>
       </form>
     </Dialog>

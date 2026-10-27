@@ -198,21 +198,25 @@ def create_account(db: Session, actor: User, body: AccountCreate, role: str) -> 
     return user, issued
 
 
-def update_details(db: Session, actor: User, user_id: int, body: AccountUpdate) -> User:
+def update_details(db: Session, actor: User, user_id: int, body: AccountUpdate) -> tuple[User, dict]:
+    """Change name and/or email. Returns (account, changes) — changes is empty when nothing changed.
+    An admin may rename another admin but never change their email (owner only): a request that
+    tries changes nothing at all."""
     target = _account(db, user_id)
-    authorize(actor, Perm.EDIT, target)
+    authorize(actor, Perm.EDIT_NAME, target)
     repo = UserRepository(db)
     new_email = normalise_email(body.email) if body.email is not None else target.email
     new_name = body.full_name.strip() if body.full_name is not None else target.full_name
     if new_email != target.email:
+        authorize(actor, Perm.EDIT, target)
         _check_email_free(repo, new_email, exclude_id=target.id)
     changes = audit.diff(email=(target.email, new_email), full_name=(target.full_name, new_name))
     if not changes:
-        return target
+        return target, changes
     target.email, target.full_name = new_email, new_name
     audit.record(db, actor, AuditAction.EDITED, target, changes)
     repo.save()
-    return target
+    return target, changes
 
 
 def set_active(db: Session, actor: User, user_id: int, is_active: bool) -> tuple[User, bool]:

@@ -5,7 +5,8 @@ drift between routes. Hiding buttons in the UI is a convenience only; this is th
 
     action                      target=user          target=admin         target=owner
     create                      admin, owner   admin, owner   — (never via the API)
-    edit name/email             admin, owner   owner          nobody
+    edit name                   admin, owner   admin, owner   nobody
+    edit email (and profile)    admin, owner   owner          nobody
     deactivate / reactivate     admin, owner   admin, owner   nobody
     issue temporary password    admin, owner   admin, owner   nobody
     delete                      owner          owner          nobody
@@ -18,7 +19,8 @@ from app.models import Role, User
 
 
 class Perm:
-    EDIT = "edit"
+    EDIT = "edit"            # sign-in email, and the employee profile assignment
+    EDIT_NAME = "edit_name"
     SET_ACTIVE = "set_active"
     RESET_PASSWORD = "reset_password"
     DELETE = "delete"
@@ -31,6 +33,8 @@ _OWNER = frozenset({Role.OWNER})
 _RULES: dict[tuple[str, str], frozenset[str]] = {
     (Perm.EDIT, Role.USER): _EITHER,
     (Perm.EDIT, Role.ADMIN): _OWNER,  # an admin's sign-in email is changed by the owner only
+    (Perm.EDIT_NAME, Role.USER): _EITHER,
+    (Perm.EDIT_NAME, Role.ADMIN): _EITHER,  # the owner is emailed when an admin does it
     (Perm.SET_ACTIVE, Role.USER): _EITHER,
     (Perm.SET_ACTIVE, Role.ADMIN): _EITHER,
     (Perm.RESET_PASSWORD, Role.USER): _EITHER,

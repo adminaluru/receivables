@@ -80,9 +80,13 @@ def test_admin_cannot_delete_users_or_manage_admins_beyond_their_rights(client: 
     client.patch(f"/api/admin/users/{user_id}/active", headers=h, json={"is_active": False})
     # delete a user — super admin only, even when deactivated and confirmed
     assert client.request("DELETE", f"/api/admin/users/{user_id}", headers=h, json={"confirm_email": "u@x.com"}).status_code == 403
-    # another admin's name and email, and removing them — super admin only
+    # another admin's email, and removing them — owner only (with a new email, not even the name changes)
     assert client.patch(f"/api/admin/users/{other_admin}", headers=h, json={"email": "mine@x.com"}).status_code == 403
-    assert client.patch(f"/api/admin/users/{other_admin}", headers=h, json={"full_name": "Renamed"}).status_code == 403
+    assert client.patch(f"/api/admin/users/{other_admin}", headers=h,
+                        json={"email": "mine@x.com", "full_name": "Renamed"}).status_code == 403
+    assert login(client, "ops2@x.com", "admin-pass-12")
+    assert next(a for a in client.get("/api/admin/admins", headers=admin_headers).json()
+                if a["id"] == other_admin)["full_name"] == "ops2 Test"
     client.patch(f"/api/admin/users/{other_admin}/active", headers=h, json={"is_active": False})
     assert client.request("DELETE", f"/api/admin/users/{other_admin}", headers=h,
                           json={"confirm_email": "ops2@x.com"}).status_code == 403
@@ -200,10 +204,15 @@ def test_admin_edits_users_and_other_admins(client: TestClient, admin_headers: d
     r = client.patch(f"/api/admin/users/{user_id}", headers=h, json={"email": " Renamed@X.COM ", "full_name": "Renamed"})
     assert r.status_code == 200 and r.json()["email"] == "renamed@x.com"
     assert client.post("/api/auth/login", json={"email": "RENAMED@x.com", "password": "real-pass-12"}).status_code == 200
-    assert client.patch(f"/api/admin/users/{other_admin}", headers=h, json={"full_name": "Ops Two"}).status_code == 403
-    assert client.patch(f"/api/admin/users/{other_admin}", headers=admin_headers, json={"full_name": "Ops Two"}).status_code == 200
+    # another admin: an admin may change the name (the owner is emailed); the email is the owner's to change
+    r = client.patch(f"/api/admin/users/{other_admin}", headers=h, json={"full_name": "Ops Two"})
+    assert r.status_code == 200 and r.json()["full_name"] == "Ops Two"
+    r = client.patch(f"/api/admin/users/{other_admin}", headers=h, json={"full_name": "Ops Two", "email": "ops2@x.com"})
+    assert r.status_code == 200  # the same email is not a change
+    r = client.patch(f"/api/admin/users/{other_admin}", headers=admin_headers, json={"email": "Ops.Two@x.com"})
+    assert r.status_code == 200 and r.json()["email"] == "ops.two@x.com"
     # an email already in use is refused
-    assert client.patch(f"/api/admin/users/{user_id}", headers=h, json={"email": "ops2@x.com"}).status_code == 409
+    assert client.patch(f"/api/admin/users/{user_id}", headers=h, json={"email": "ops.two@x.com"}).status_code == 409
     edited = next(e for e in _audit(client, h) if e["action"] == "edited")
     assert edited["changes"] == {"email": {"from": "u@x.com", "to": "renamed@x.com"},
                                  "full_name": {"from": "u Test", "to": "Renamed"}}

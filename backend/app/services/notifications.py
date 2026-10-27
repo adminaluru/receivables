@@ -167,12 +167,22 @@ _ADMIN_ACTIONS = {
                        "sessions no longer work."),
     "deactivated": ("Admin deactivated", "deactivated", "They are signed out and can't sign in until reactivated."),
     "reactivated": ("Admin reactivated", "reactivated", "They can sign in again."),
+    "created": ("New admin", "created", "Their temporary password was emailed to them (the admin who created "
+                "the account doesn't see it)."),
+    "edited": ("Admin details edited", "edited", "Only the owner can change an admin's sign-in email."),
 }
 
 
-def admin_acted_on_admin(actor_id: int, target_id: int, action: str) -> None:
-    """Alert the owner when a regular admin resets another admin's password, or deactivates
-    or reactivates them. Always sent (no opt-in): it's how the owner keeps watch over admins."""
+def describe_changes(changes: dict) -> str:
+    """An audit-style diff as text: "full name: Ann Lee → Ann Smith"."""
+    return "; ".join(f"{field.replace('_', ' ')}: {v['from'] or '(empty)'} → {v['to'] or '(empty)'}"
+                     for field, v in changes.items())
+
+
+def admin_acted_on_admin(actor_id: int, target_id: int, action: str, details: str = "") -> None:
+    """Alert the owner when a regular admin creates, edits, resets the password of, deactivates or
+    reactivates another admin (`details`: what changed, for an edit). Always sent (no opt-in): it's
+    how the owner keeps watch over admins."""
     with _session_for(actor_id) as (db, actor):
         users = UserRepository(db)
         # Scoped to the actor's company: a target or owner elsewhere is simply not found.
@@ -184,6 +194,7 @@ def admin_acted_on_admin(actor_id: int, target_id: int, action: str) -> None:
         link = _link("/admin/audit")
         _send([owner.email], f"{title}: {_name(target)} (by {_name(actor)})", [
             f"{_name(actor)} ({actor.email}) {verb} the admin account of {_name(target)} ({target.email}).",
+            *(["", f"Changed: {details}"] if details else []),
             "",
             consequence,
             "",
