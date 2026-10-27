@@ -21,7 +21,7 @@ def outbox(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
     monkeypatch.setenv("APP_BASE_URL", "https://app.example.com/")
     config.get_settings.cache_clear()
     sent: list[dict] = []
-    monkeypatch.setattr(mailer, "send", lambda to, subject, body, reply_to=None: sent.append(
+    monkeypatch.setattr(mailer, "send", lambda to, subject, body, reply_to=None, from_name=None: sent.append(
         {"to": to, "subject": subject, "body": body}))
     yield sent
     config.get_settings.cache_clear()
@@ -167,7 +167,8 @@ def test_super_admin_is_emailed_when_an_admin_resets_or_deactivates_another_admi
     client.patch(f"/api/admin/users/{other}/active", headers=ops, json={"is_active": False})
     client.patch(f"/api/admin/users/{other}/active", headers=ops, json={"is_active": False})  # no change: no email
     client.patch(f"/api/admin/users/{other}/active", headers=ops, json={"is_active": True})
-    assert [m["to"] for m in outbox] == [[ADMIN_EMAIL]] * 3
+    assert [m["to"] for m in outbox] == [["ops2@x.com"]] + [[ADMIN_EMAIL]] * 3  # the reset password went to ops2
+    outbox.pop(0)
     assert [m["subject"] for m in outbox] == [
         "Admin password reset: ops2 Test (by ops Test)",
         "Admin deactivated: ops2 Test (by ops Test)",
@@ -187,4 +188,4 @@ def test_no_alert_for_the_super_admins_own_actions_or_for_employees(
     client.post(f"/api/admin/users/{other}/reset-password", headers=admin_headers)  # the super admin did it
     client.post(f"/api/admin/users/{uid}/reset-password", headers=ops)  # an employee, not an admin
     client.patch(f"/api/admin/users/{uid}/active", headers=ops, json={"is_active": False})
-    assert outbox == []
+    assert [(m["to"], m["subject"]) for m in outbox] == [(["ops2@x.com"], "Your Hourwisely password was reset")]

@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from tests.conftest import ADMIN_EMAIL, login, make_admin, make_user, make_worker
+from tests.conftest import ADMIN_EMAIL, capture_mail, emailed_password, login, make_admin, make_user, make_worker
 from tests.test_advances import _request
 from tests.test_approvals import _confirm
 from tests.test_notifications import _set, outbox  # noqa: F401  (fixture)
@@ -84,7 +84,7 @@ def test_another_company_sees_none_of_kalvens_data(client: TestClient, admin_hea
     assert [x["email"] for x in client.get("/api/admin/admins", headers=a).json()] == ["boss@acme.example"]
     assert client.get("/api/admin/timesheets", headers=a).json() == []
     assert client.get("/api/admin/advances", headers=a).json() == []
-    assert client.get("/api/admin/inquiries", headers=a).json() == []
+    assert client.get("/api/admin/inquiries", headers=a).status_code == 404  # no inbox without the flag
     assert client.get("/api/admin/pending", headers=a).json() == {
         "timesheets": 0, "rate_requests": 0, "advances_to_approve": 0, "advances_to_pay": 0}
     assert all(e["target_email"] == "boss@acme.example" for e in client.get("/api/admin/audit", headers=a).json())
@@ -205,6 +205,24 @@ def test_notifications_and_summaries_never_cross_companies(client: TestClient, a
     assert any(m["to"] == [ADMIN_EMAIL] and m["subject"].startswith("Waiting for approval") for m in outbox)
 
 
+def test_only_a_company_with_the_flag_has_an_inquiries_inbox(client: TestClient, admin_headers: dict, acme: dict) -> None:
+    client.post("/api/inquiries", json={"kind": "contact", "topic": "Sales", "name": "Ada", "email": "ada@example.com",
+                                        "subject": "Hello", "message": "Hi"})
+    kalven = client.get("/api/auth/me", headers=admin_headers).json()["company"]
+    assert kalven["website_inquiries_enabled"] is True and kalven["name"]
+    rows = client.get("/api/admin/inquiries", headers=admin_headers).json()
+    assert len(rows) == 1
+    assert client.patch(f"/api/admin/inquiries/{rows[0]['id']}", headers=admin_headers,
+                        json={"handled": True}).status_code == 200
+
+    me = client.get("/api/auth/me", headers=acme["owner"]).json()
+    assert (me["company"]["name"], me["company"]["display_name"], me["company"]["website_inquiries_enabled"]) == \
+        ("Acme", "Acme", False)
+    assert client.get("/api/admin/inquiries", headers=acme["owner"]).status_code == 404
+    assert client.patch(f"/api/admin/inquiries/{rows[0]['id']}", headers=acme["owner"],
+                        json={"handled": False}).status_code == 404
+
+
 def test_website_inquiries_belong_to_kalven(client: TestClient, admin_headers: dict, acme: dict) -> None:
     from app.models import Company, Inquiry
     client.post("/api/inquiries", json={"kind": "contact", "topic": "Sales", "name": "Ada", "email": "ada@example.com",
@@ -226,9 +244,57 @@ def test_recovery_script_transfers_a_companys_ownership(client: TestClient, admi
     # an email from another company can't take Kalven's ownership
     assert recover_owner.reassign("kalven", "boss@acme.example") == 1
     assert recover_owner.reassign("no-such-company", "x@x.com") == 1
-    # a brand-new person can be made owner too (created inside the company)
-    assert recover_owner.reassign("acme", "new.boss@acme.example", password="new-boss-pass-1") == 0
-    assert client.get("/api/auth/me", headers=login(client, "new.boss@acme.example", "new-boss-pass-1")).json()["role"] == "owner"
+    # a brand-new person gets an emailed temporary password; never without email
+    assert recover_owner.reassign("acme", "new.boss@acme.example", "New Boss") == 1
+    with capture_mail() as sent:
+        assert recover_owner.reassign("acme", "new.boss@acme.example", "New Boss") == 0
+    temp = emailed_password(sent, "new.boss@acme.example")
+    assert sent[0]["subject"] == "You are now the owner of Acme on Hourwisely"
+    assert client.get("/api/auth/me", headers=login(client, "new.boss@acme.example", temp)).json()["role"] == "owner"
+
+
+def test_companies_script_creates_a_company_and_emails_its_owner(client: TestClient, admin_headers: dict,
+                                                                 capsys: pytest.CaptureFixture) -> None:
+    from app.models import Company, User
+    from scripts import companies, platform_admin
+    assert platform_admin.create("me@platform.example", "Plat Form", password="platform-pass-1") == 0
+    args = dict(name="Globex Corp", slug="globex", owner_email="Jo@Globex.example", owner_name="Jo Smith",
+                by="me@platform.example")
+
+    assert companies.create(**args) == 1  # no email: nothing is created
+    with capture_mail() as sent:
+        for bad in (dict(slug="Globex Corp"), dict(slug="kalven"), dict(owner_email=ADMIN_EMAIL),
+                    dict(by="nobody@platform.example"), dict(name=" ")):
+            assert companies.create(**{**args, **bad}) == 1, bad
+        assert sent == []
+        with _db() as db:
+            assert db.scalar(select(Company).where(Company.slug == "globex")) is None
+            assert db.scalar(select(User).where(User.email == "jo@globex.example")) is None
+
+        assert companies.create(**args) == 0
+    temp = emailed_password(sent, "jo@globex.example")
+    assert sent[0]["subject"] == "Globex Corp is ready on Hourwisely"
+    assert "you are its owner" in sent[0]["body"]
+    out = capsys.readouterr().out
+    assert temp not in out and "emailed to jo@globex.example" in out
+
+    first = login(client, "jo@globex.example", temp)
+    me = client.get("/api/auth/me", headers=first).json()
+    assert me["role"] == "owner" and me["must_change_password"] is True
+    assert client.post("/api/auth/change-password", headers=first,
+                       json={"current_password": temp, "new_password": "globex-owner-1"}).status_code == 200
+    owner = login(client, "jo@globex.example", "globex-owner-1")
+    # its audit trail records who created it; Kalven's trail doesn't see it
+    entries = client.get("/api/admin/audit", headers=owner).json()
+    assert [(e["action"], e["actor_email"]) for e in entries] == [("created", "platform admin me@platform.example")]
+    assert temp not in str(entries)
+    assert "jo@globex.example" not in client.get("/api/admin/audit", headers=admin_headers).text
+    with _db() as db:
+        globex = db.scalar(select(Company).where(Company.slug == "globex"))
+        assert (globex.name, globex.email_sender_name, globex.website_inquiries_enabled) == ("Globex Corp", "Globex Corp", False)
+
+    assert companies.list_companies() == 0
+    assert "jo@globex.example" in capsys.readouterr().out
 
 
 def test_platform_admin_script(client: TestClient, capsys: pytest.CaptureFixture) -> None:

@@ -3,7 +3,7 @@ keeps their own contact details up to date."""
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.conftest import make_admin, make_user
+from tests.conftest import capture_mail, make_admin, make_user
 
 MINE = "/api/profile"
 
@@ -141,7 +141,8 @@ def test_employee_id_is_required_for_users_and_unique(client: TestClient, admin_
     dup = client.post("/api/admin/users", headers=admin_headers, json={"email": "b@x.com", **names, "employee_code": "e-9"})
     assert dup.status_code == 409
     # admins don't need one
-    assert client.post("/api/admin/admins", headers=admin_headers, json={"email": "c@x.com", **names}).status_code == 201
+    with capture_mail():  # an admin's temporary password is emailed
+        assert client.post("/api/admin/admins", headers=admin_headers, json={"email": "c@x.com", **names}).status_code == 201
 
     # the profile form keeps the same rules
     other, _ = make_user(client, admin_headers, "d@x.com")

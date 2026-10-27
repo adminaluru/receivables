@@ -19,7 +19,7 @@ import sys
 
 from sqlalchemy import select
 
-from app.db import session_factory
+from app.db import session_factory, use_admin_login
 from app.models import PlatformAdmin
 from app.security import hash_password
 from app.services.users import normalise_email
@@ -94,4 +94,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    use_admin_login()  # a person on the server: the admin login, not the app's restricted one
     sys.exit(main())

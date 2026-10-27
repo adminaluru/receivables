@@ -13,11 +13,11 @@ from fastapi.responses import JSONResponse
 
 from app.agents.receipt_graph import close_graph, get_graph
 from app.config import get_settings
-from app.db import get_engine, session_factory
+from app.db import admin_engine, session_factory
 from app.errors import DomainError
 from app.frontend import mount_frontend
 from app.migrations import migrate
-from app.routers import admin, advances, auth, feed, inquiries, overview, profile, receipts, reports, timesheets
+from app.routers import admin, advances, auth, company, feed, inquiries, overview, profile, receipts, reports, timesheets
 from app.services import mail_worker, receipt_queue, users
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -32,16 +32,21 @@ def _startup_checks() -> None:
         raise RuntimeError("Set JWT_SECRET in backend/.env to a random string of at least 32 characters.")
     s.upload_dir.mkdir(parents=True, exist_ok=True)
     s.checkpoint_db_path.parent.mkdir(parents=True, exist_ok=True)
-    db_url = s.sqlalchemy_url()
+    db_url, app_url = s.sqlalchemy_url(), s.app_sqlalchemy_url()
     # Log where we connect, never the password.
-    logger.info("Database: %s", db_url.render_as_string(hide_password=True))
+    logger.info("Database: %s (app login: %s, migrations: %s)",
+                app_url.render_as_string(hide_password=True), app_url.username, db_url.username)
+    if app_url == db_url and db_url.get_backend_name() != "sqlite":
+        logger.warning("APP_DB_USER is not set: the app connects with the admin login %s, which skips "
+                       "row-level security. Set APP_DB_USER / APP_DB_PASSWORD in backend/.env.", db_url.username)
     logger.info("LLM provider=%s model=%s", s.llm_provider, s.llm_model)
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     _startup_checks()
-    migrate(get_engine())  # Alembic: bring the schema to the latest version
+    with admin_engine() as engine:
+        migrate(engine)  # Alembic, on the admin login: bring the schema to the latest version
     s = get_settings()
     with session_factory()() as db:
         users.ensure_default_owner(db, s.admin_email, s.admin_password)
@@ -82,6 +87,7 @@ app.include_router(profile.router)
 app.include_router(advances.router)
 app.include_router(feed.router)
 app.include_router(admin.router)
+app.include_router(company.router)
 app.include_router(inquiries.router)
 
 

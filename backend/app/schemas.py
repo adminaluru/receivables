@@ -138,6 +138,28 @@ class UserOut(BaseModel):
     created_at: datetime
 
 
+class CompanyBrief(BaseModel):
+    """The signed-in user's company, as the app needs it: its branding and which features it has.
+    Built by services/company_settings.brief (has_logo isn't a column)."""
+    name: str
+    display_name: str
+    website_inquiries_enabled: bool
+    has_logo: bool
+    primary_color: str  # "#rrggbb", or "" for the product's own colour
+    email_sender_name: str
+
+
+class CompanySettingsIn(BaseModel):
+    """What the owner sets on the Company page (the logo has its own upload route)."""
+    display_name: str = Field(min_length=1, max_length=200)
+    primary_color: str = Field(default="", max_length=7)
+    email_sender_name: str = Field(default="", max_length=100)
+
+
+class MeOut(UserOut):
+    company: CompanyBrief
+
+
 class AccountListItem(BaseModel):
     """A row of the admin list. The owner's account status (active, temporary password,
     created) is shown only to the owner: for everyone else those fields are null."""
@@ -154,9 +176,11 @@ class AccountListItem(BaseModel):
 
 class AccountWithPassword(BaseModel):
     """Returned ONCE when an account is created or its temporary password is reset. The password
-    is system-generated, never stored in readable form, and can't be fetched again."""
+    is system-generated, never stored in readable form, and can't be fetched again. For an admin it
+    is emailed to them instead: temporary_password is then None and emailed_to says where it went."""
     user: UserOut
-    temporary_password: str
+    temporary_password: str | None = None
+    emailed_to: str | None = None
     expires_at: datetime
 
 

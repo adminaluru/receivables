@@ -62,7 +62,7 @@ export function AdminUsersPage() {
         {can(me!, 'reset_password', target) && (
           <Button size={size} onClick={() => ask({
             title: `Reset password for ${name}?`,
-            body: 'A new temporary password is generated and shown to you once. Their current password and sessions stop working; they must choose a new password at sign-in.',
+            body: `A new temporary password is generated and ${target.role === 'user' ? 'shown to you once' : 'emailed to them (admins\' passwords are never shown)'}. Their current password and sessions stop working; they must choose a new password at sign-in.`,
             confirm: 'Generate temporary password', run: () => resetPassword(target), done: '',
           })}>Reset password</Button>
         )}
@@ -272,10 +272,12 @@ function CreateAccountDialog({ kind, onClose, onCreated }: {
   )
 }
 
-/** Shows a system-generated temporary password ONCE. It can't be retrieved after closing. */
+/** Shows a system-generated temporary password ONCE. It can't be retrieved after closing.
+ *  An admin's password is emailed to them instead; then this only says where it went. */
 function TemporaryPasswordDialog({ issued, onClose }: { issued: { title: string; result: AccountWithPassword } | null; onClose: () => void }) {
   const [copied, setCopied] = useState(false)
   const password = issued?.result.temporary_password ?? ''
+  const emailedTo = issued?.result.emailed_to ?? null
 
   async function copy() {
     try {
@@ -291,17 +293,25 @@ function TemporaryPasswordDialog({ issued, onClose }: { issued: { title: string;
       <DialogTitle>{issued?.title}</DialogTitle>
       <DialogContent>
         <Stack spacing={2}>
-          <Alert severity="warning">
-            This temporary password is shown <strong>only now</strong>. Share it securely; it can't be shown again.
-          </Alert>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, p: 1.5, borderRadius: 2, bgcolor: 'grey.100' }}>
-            <Typography sx={{ fontFamily: 'ui-monospace, Consolas, monospace', fontSize: '1.3rem', letterSpacing: '0.05em', flexGrow: 1 }}>
-              {password}
-            </Typography>
-            <Tooltip title={copied ? 'Copied' : 'Copy'}>
-              <IconButton onClick={copy} aria-label="Copy temporary password"><ContentCopyIcon /></IconButton>
-            </Tooltip>
-          </Box>
+          {emailedTo ? (
+            <Alert severity="success">
+              A temporary password was emailed to <strong>{emailedTo}</strong>. Admins' passwords are never shown on screen.
+            </Alert>
+          ) : (
+            <>
+              <Alert severity="warning">
+                This temporary password is shown <strong>only now</strong>. Share it securely; it can't be shown again.
+              </Alert>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, p: 1.5, borderRadius: 2, bgcolor: 'grey.100' }}>
+                <Typography sx={{ fontFamily: 'ui-monospace, Consolas, monospace', fontSize: '1.3rem', letterSpacing: '0.05em', flexGrow: 1 }}>
+                  {password}
+                </Typography>
+                <Tooltip title={copied ? 'Copied' : 'Copy'}>
+                  <IconButton onClick={copy} aria-label="Copy temporary password"><ContentCopyIcon /></IconButton>
+                </Tooltip>
+              </Box>
+            </>
+          )}
           {issued && (
             <Typography variant="body2" color="text.secondary">
               For {issued.result.user.email}. Expires {formatWhen(issued.result.expires_at)}. They must choose their own

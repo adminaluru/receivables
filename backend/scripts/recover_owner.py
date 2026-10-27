@@ -1,29 +1,32 @@
 """Company owner recovery — run ONLY on the server, from the backend folder. There is no API for this.
 
     python -m scripts.recover_owner reset-password --company kalven
-        Set a new password for that company's owner (typed at the prompt, never shown or logged).
+        Give that company's owner a new temporary password, emailed to them (never shown here). They
+        choose their own at sign-in.
 
-    python -m scripts.recover_owner reassign --company kalven --email new.person@example.com
+    python -m scripts.recover_owner reassign --company kalven --email new.person@example.com [--name "Jo Smith"]
         Transfer the company's ownership to another person. If an account in that company has the
-        email, it becomes the owner; if no account has it, one is created in the company with a
-        password typed at the prompt. The previous owner becomes a regular admin. An email that
-        belongs to another company is refused (one email = one account).
+        email, it becomes the owner (keeping its password); if no account has it, one is created in
+        the company and its temporary password is emailed to them. The previous owner becomes a
+        regular admin. An email that belongs to another company is refused (one email = one account).
 
-Both sign the affected accounts out everywhere and write an audit entry in the company's trail.
-Passwords are hashed with the app's own method (app.security.hash_password). The platform admin's
-own password is reset with scripts/platform_admin.py.
+An owner's password is never typed or shown by someone else, so whenever one is issued, email
+(SMTP_* in .env) must be set up — otherwise nothing changes. Both commands sign the affected
+accounts out everywhere and write an audit entry in the company's trail. The platform admin's own
+password is set with scripts/platform_admin.py (which uses prompt_password below).
 """
 import argparse
 import getpass
 import sys
 
-from app.db import session_factory
+from app import mailer
+from app.db import session_factory, use_admin_login
 from app.models import AuditAction, Company, Role, User
 from app.repositories.companies import CompanyRepository
 from app.repositories.users import UserRepository
 from app.security import hash_password
-from app.services import audit
-from app.services.users import normalise_email
+from app.services import audit, notifications
+from app.services.users import issue_temp_password, normalise_email
 
 MIN_LENGTH = 8
 
@@ -45,11 +48,14 @@ def prompt_password() -> str:
         return first
 
 
-def _set_password(user: User, password: str) -> None:
-    user.password_hash = hash_password(password)
-    user.must_change_password = False
-    user.temp_password_expires_at = None
-    user.token_version += 1  # sign out everywhere
+NO_EMAIL = "Email isn't set up (SMTP_* in .env), so a temporary password can't be sent. Nothing was changed."
+
+
+def _email_password(user_id: int, email: str, issued, reason: str) -> None:  # noqa: ANN001
+    sent = notifications.temporary_password(user_id, notifications.PLATFORM_TEAM, issued.password,
+                                            issued.expires_at, reason)
+    print(f"A temporary password was emailed to {email}." if sent else
+          f"The email to {email} couldn't go out yet; it is queued and the mail worker retries it.")
 
 
 def _company(db, slug: str) -> Company | None:  # noqa: ANN001
@@ -59,7 +65,10 @@ def _company(db, slug: str) -> Company | None:  # noqa: ANN001
     return company
 
 
-def reset_password(slug: str, password: str | None = None) -> int:
+def reset_password(slug: str) -> int:
+    if not mailer.is_configured():
+        print(NO_EMAIL)
+        return 1
     with session_factory()() as db:
         company = _company(db, slug)
         if company is None:
@@ -70,15 +79,18 @@ def reset_password(slug: str, password: str | None = None) -> int:
             print(f"{company.name} has no owner. Use `reassign` to make someone the owner.")
             return 1
         print(f"Resetting the password for {company.name}'s owner {owner.email}.")
-        _set_password(owner, password or prompt_password())
+        issued = issue_temp_password(owner)  # also signs them out everywhere
         owner.is_active = True
-        audit.record(db, audit.SYSTEM_RECOVERY_SCRIPT, AuditAction.RECOVERY_PASSWORD_RESET, owner)
+        audit.record(db, audit.SYSTEM_RECOVERY_SCRIPT, AuditAction.RECOVERY_PASSWORD_RESET, owner,
+                     {"temporary_password_expires_at": issued.expires_at})
         repo.save()
-    print("Done. The owner has been signed out everywhere; sign in with the new password.")
+        owner_id, owner_email = owner.id, owner.email
+    print("Done. The owner has been signed out everywhere.")
+    _email_password(owner_id, owner_email, issued, "owner_reset")
     return 0
 
 
-def reassign(slug: str, email: str, password: str | None = None) -> int:
+def reassign(slug: str, email: str, name: str = "") -> int:
     new_email = normalise_email(email)
     with session_factory()() as db:
         company = _company(db, slug)
@@ -93,16 +105,20 @@ def reassign(slug: str, email: str, password: str | None = None) -> int:
         if target is not None and target.company_id != company.id:
             print(f"{new_email} belongs to another company and can't own {company.name}.")
             return 1
+        if target is None and not mailer.is_configured():
+            print(NO_EMAIL)
+            return 1
         if old is not None:  # demote first: the database allows only one owner per company
             old.role = Role.ADMIN
             old.token_version += 1
             db.flush()
         if target is None:
             print(f"No account uses {new_email}; creating it in {company.name}.")
-            target = repo.stage(User(company_id=company.id, email=new_email, full_name="Owner", role=Role.OWNER,
-                                     password_hash="!", must_change_password=False, token_version=0))
-            _set_password(target, password or prompt_password())
+            target = repo.stage(User(company_id=company.id, email=new_email, full_name=name.strip(), role=Role.OWNER,
+                                     password_hash="!", token_version=0))
+            issued = issue_temp_password(target)
         else:
+            issued = None
             target.role = Role.OWNER
             target.is_active = True
             target.token_version += 1
@@ -113,7 +129,10 @@ def reassign(slug: str, email: str, password: str | None = None) -> int:
             audit.record(db, audit.SYSTEM_RECOVERY_SCRIPT, AuditAction.RECOVERY_REASSIGNED, old,
                          {"role": {"from": Role.OWNER, "to": Role.ADMIN}})
         repo.save()
+        target_id = target.id
     print(f"Done. {new_email} is now {company.name}'s owner" + (f"; {old.email} is a regular admin." if old else "."))
+    if issued is not None:
+        _email_password(target_id, new_email, issued, "owner_assigned")
     print("If ADMIN_EMAIL in .env names the old owner, update it (it is only used when the default company has no owner).")
     return 0
 
@@ -126,11 +145,13 @@ def main(argv: list[str] | None = None) -> int:
     reassign_cmd = sub.add_parser("reassign", help="transfer a company's ownership to another person")
     reassign_cmd.add_argument("--company", required=True, help="the company's slug, e.g. kalven")
     reassign_cmd.add_argument("--email", required=True)
+    reassign_cmd.add_argument("--name", default="", help="the new owner's full name, if their account is created")
     args = parser.parse_args(argv)
     if args.command == "reset-password":
         return reset_password(args.company)
-    return reassign(args.company, args.email)
+    return reassign(args.company, args.email, args.name)
 
 
 if __name__ == "__main__":
+    use_admin_login()  # a person on the server: the admin login, not the app's restricted one
     sys.exit(main())

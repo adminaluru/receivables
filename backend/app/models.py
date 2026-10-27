@@ -491,6 +491,8 @@ class OutgoingEmail(CompanyOwned, Base):
     to_addresses: Mapped[str] = mapped_column(Text)  # comma-separated
     subject: Mapped[str] = mapped_column(String(300))
     body: Mapped[str] = mapped_column(Text)
+    # The body holds a temporary password: it is wiped once the email is sent or given up.
+    contains_secret: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     status: Mapped[str] = mapped_column(String(20), default=OutboxStatus.PENDING, index=True)
     attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     last_error: Mapped[str] = mapped_column(Text, default="", server_default="")

@@ -9,10 +9,15 @@ and is retried later when it isn't. Nothing here ever raises into the caller.
 import logging
 from datetime import datetime, timedelta, timezone
 
+from sqlalchemy.orm import Session
+
 from app import mailer
+from app.branding import sender_name
 from app.db import session_factory
 from app.models import OutboxStatus, OutgoingEmail
+from app.repositories.companies import CompanyRepository
 from app.repositories.email_outbox import EmailOutboxRepository
+from app.services import company_settings
 from app.timeutil import as_utc
 
 logger = logging.getLogger(__name__)
@@ -23,23 +28,39 @@ RETRY_GAPS = [timedelta(minutes=1), timedelta(minutes=5), timedelta(minutes=15),
 MAX_ATTEMPTS = len(RETRY_GAPS) + 1
 # A SENDING row older than this belongs to a process that stopped mid-send.
 _STUCK_AFTER = timedelta(minutes=10)
+# What a contains_secret email's stored body becomes once it is sent or given up.
+SECRET_REMOVED = "(Removed: this email contained a temporary password.)"
 
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def queue(to: list[str], subject: str, body: str, kind: str, *, company_id: int | None) -> int | None:
+def queue(to: list[str], subject: str, body: str, kind: str, *, company_id: int | None,
+          contains_secret: bool = False) -> int | None:
     """Save the email for sending. None (and nothing saved) when SMTP isn't configured.
-    `company_id`: the company the email is about (None only for platform emails)."""
+    `company_id`: the company the email is about (None only for platform emails).
+    `contains_secret`: the body holds a temporary password; it is wiped once sent or given up."""
     if not to or not mailer.is_configured():
         return None
     with session_factory()() as db:
         email = EmailOutboxRepository(db).add(OutgoingEmail(
             company_id=company_id, kind=kind, to_addresses=", ".join(to), subject=subject, body=body,
-            status=OutboxStatus.PENDING, next_attempt_at=_now(),
+            contains_secret=contains_secret, status=OutboxStatus.PENDING, next_attempt_at=_now(),
         ))
         return email.id
+
+
+def _forget_secret(email: OutgoingEmail) -> None:
+    """Once an email has gone out or been given up, a password in it has no reason to stay stored."""
+    if email.contains_secret:
+        email.body = SECRET_REMOVED
+
+
+def _from_name(db: Session, company_id: int | None) -> str:
+    """"Acme Inc via Hourwisely" for a company's email; the product's name alone for a platform email."""
+    company = CompanyRepository(db).get(company_id) if company_id is not None else None
+    return sender_name(company_settings.sender_for(company)) if company else sender_name()
 
 
 def deliver(email_id: int) -> bool:
@@ -51,12 +72,14 @@ def deliver(email_id: int) -> bool:
         email = repo.get(email_id)
         assert email is not None
         try:
-            mailer.send([a.strip() for a in email.to_addresses.split(",") if a.strip()], email.subject, email.body)
+            mailer.send([a.strip() for a in email.to_addresses.split(",") if a.strip()], email.subject, email.body,
+                        from_name=_from_name(db, email.company_id))
         except Exception as exc:  # any SMTP or network problem: keep it queued
             email.attempts += 1
             email.last_error = f"{type(exc).__name__}: {exc}"[:2000]
             if email.attempts >= MAX_ATTEMPTS:
                 email.status = OutboxStatus.FAILED
+                _forget_secret(email)
                 logger.error("Gave up on email %s (%s) after %d attempts: %s",
                              email.id, email.subject, email.attempts, email.last_error)
             else:
@@ -68,18 +91,21 @@ def deliver(email_id: int) -> bool:
             return False
         email.attempts += 1
         email.status, email.sent_at, email.last_error = OutboxStatus.SENT, _now(), ""
+        _forget_secret(email)
         repo.save()
         return True
 
 
-def queue_and_send(to: list[str], subject: str, body: str, kind: str, *, company_id: int | None) -> None:
-    """Queue the email and try to send it right away; the mail worker retries it if that fails."""
+def queue_and_send(to: list[str], subject: str, body: str, kind: str, *, company_id: int | None,
+                   contains_secret: bool = False) -> bool:
+    """Queue the email and try to send it right away; the mail worker retries it if that fails.
+    True if it went out now."""
     try:
-        email_id = queue(to, subject, body, kind, company_id=company_id)
-        if email_id is not None:
-            deliver(email_id)
+        email_id = queue(to, subject, body, kind, company_id=company_id, contains_secret=contains_secret)
+        return email_id is not None and deliver(email_id)
     except Exception:  # e.g. the database itself is unreachable: log it, never break the caller
         logger.exception("Could not queue email: %s", subject)
+        return False
 
 
 def deliver_due(now: datetime | None = None, limit: int = 50) -> int:

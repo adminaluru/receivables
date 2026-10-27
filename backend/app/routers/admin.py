@@ -32,9 +32,15 @@ from app.services.receipts import to_out
 router = APIRouter(prefix="/api/admin", tags=["admin"], dependencies=[Depends(require_admin)])
 
 
-def _with_password(user: User, issued: user_service.IssuedPassword) -> AccountWithPassword:
-    return AccountWithPassword(user=UserOut.model_validate(user), temporary_password=issued.password,
-                               expires_at=issued.expires_at)
+def _with_password(user: User, issued: user_service.IssuedPassword, actor: User, reason: str,
+                   background: BackgroundTasks) -> AccountWithPassword:
+    """A user's password goes back in the response (shown once); an admin's is emailed to them only."""
+    out = UserOut.model_validate(user)
+    if user_service.password_is_emailed(user.role):
+        background.add_task(notifications.temporary_password, user.id, actor.full_name or actor.email,
+                            issued.password, issued.expires_at, reason)
+        return AccountWithPassword(user=out, emailed_to=user.email, expires_at=issued.expires_at)
+    return AccountWithPassword(user=out, temporary_password=issued.password, expires_at=issued.expires_at)
 
 
 # ---------------------------------------------------------------- accounts
@@ -53,14 +59,19 @@ def list_admins(admin: User = Depends(require_admin), db: Session = Depends(get_
 
 
 @router.post("/users", response_model=AccountWithPassword, status_code=status.HTTP_201_CREATED)
-def create_user(body: AccountCreate, admin: User = Depends(require_admin), db: Session = Depends(get_db)) -> AccountWithPassword:
+def create_user(
+    body: AccountCreate, background: BackgroundTasks, admin: User = Depends(require_admin), db: Session = Depends(get_db)
+) -> AccountWithPassword:
     """The temporary password is system-generated and shown once, in this response only."""
-    return _with_password(*user_service.create_account(db, admin, body, Role.USER))
+    return _with_password(*user_service.create_account(db, admin, body, Role.USER), admin, "created", background)
 
 
 @router.post("/admins", response_model=AccountWithPassword, status_code=status.HTTP_201_CREATED)
-def create_admin(body: AccountCreate, admin: User = Depends(require_admin), db: Session = Depends(get_db)) -> AccountWithPassword:
-    return _with_password(*user_service.create_account(db, admin, body, Role.ADMIN))
+def create_admin(
+    body: AccountCreate, background: BackgroundTasks, admin: User = Depends(require_admin), db: Session = Depends(get_db)
+) -> AccountWithPassword:
+    """The temporary password is emailed to the new admin, never returned. 503 without email."""
+    return _with_password(*user_service.create_account(db, admin, body, Role.ADMIN), admin, "created", background)
 
 
 @router.patch("/users/{user_id}", response_model=UserOut)
@@ -100,8 +111,9 @@ def set_active(
 def reset_password(
     user_id: int, background: BackgroundTasks, admin: User = Depends(require_admin), db: Session = Depends(get_db)
 ) -> AccountWithPassword:
-    """New system-generated temporary password, shown once in this response."""
-    result = _with_password(*user_service.reset_password(db, admin, user_id))
+    """New system-generated temporary password: shown once in this response for a user, emailed
+    to them for an admin (503 without email)."""
+    result = _with_password(*user_service.reset_password(db, admin, user_id), admin, "reset", background)
     background.add_task(notifications.admin_acted_on_admin, admin.id, user_id, "password_reset")
     return result
 
@@ -326,13 +338,18 @@ def update_notification_setting(
 
 
 # ---------------------------------------------------------------- website inquiries
-@router.get("/inquiries", response_model=list[InquiryOut])
+def _website_inquiries_on(admin: User = Depends(require_admin), db: Session = Depends(get_db)) -> None:
+    """Only for a company with the website-inquiries flag (Kalven); 404 for every other company."""
+    inquiries.require_inbox(db, admin.company_id)
+
+
+@router.get("/inquiries", response_model=list[InquiryOut], dependencies=[Depends(_website_inquiries_on)])
 def list_inquiries(db: Session = Depends(get_db)) -> list[Inquiry]:
     """Contact Us and Free Business Assessment submissions, newest first."""
     return inquiries.list_recent(db)
 
 
-@router.patch("/inquiries/{inquiry_id}", response_model=InquiryOut)
+@router.patch("/inquiries/{inquiry_id}", response_model=InquiryOut, dependencies=[Depends(_website_inquiries_on)])
 def set_inquiry_handled(inquiry_id: int, body: InquiryHandledUpdate, db: Session = Depends(get_db)) -> Inquiry:
     return inquiries.set_handled(db, inquiry_id, body.handled)
 

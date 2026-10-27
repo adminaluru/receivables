@@ -1,12 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { api, setUnauthorizedHandler, tokenStore } from '../api/client'
-import type { UserOut } from '../api/types'
+import type { MeOut } from '../api/types'
 
 interface AuthState {
-  user: UserOut | null
+  user: MeOut | null
   loading: boolean
-  login: (email: string, password: string) => Promise<UserOut>
+  login: (email: string, password: string) => Promise<MeOut>
   logout: () => void
   refresh: () => Promise<void>
 }
@@ -14,7 +14,7 @@ interface AuthState {
 const AuthContext = createContext<AuthState | null>(null)
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<UserOut | null>(null)
+  const [user, setUser] = useState<MeOut | null>(null)
   const [loading, setLoading] = useState(true)
 
   const logout = useCallback(() => {

@@ -35,6 +35,10 @@ class Settings(BaseSettings):
     # Alternative: one full URL. If set, it takes precedence over the POSTGRES_* parts.
     # Special characters in the password must then be URL-encoded (@ -> %40).
     database_url: str = ""
+    # The restricted login the running app uses (no superuser, no BYPASSRLS, owns no tables), on the
+    # same server and database. POSTGRES_* / DATABASE_URL stay the admin login: migrations and scripts.
+    app_db_user: str = ""
+    app_db_password: str = ""
     # LangGraph pause/resume state only (not app data).
     # Pilot/production: FastAPI also serves the built UI (frontend/dist) on the same port.
     serve_frontend: bool = False
@@ -140,6 +144,14 @@ class Settings(BaseSettings):
             "Database not configured. In backend/.env set POSTGRES_DB, POSTGRES_USER and "
             "POSTGRES_PASSWORD (plus POSTGRES_HOST/POSTGRES_PORT if not localhost:5432)."
         )
+
+    def app_sqlalchemy_url(self) -> URL:
+        """Database URL the running app connects with: the admin URL with APP_DB_USER's login swapped
+        in. Unchanged when APP_DB_USER is unset or on SQLite (which has no logins)."""
+        url = self.sqlalchemy_url()
+        if not self.app_db_user or url.get_backend_name() == "sqlite":
+            return url
+        return url.set(username=self.app_db_user, password=self.app_db_password or None)
 
     @property
     def cors_origin_list(self) -> list[str]:

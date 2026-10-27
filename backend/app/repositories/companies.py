@@ -14,6 +14,15 @@ class CompanyRepository:
     def __init__(self, db: Session) -> None:
         self.db = db
 
+    def stage(self, company: Company) -> Company:
+        """Add without committing (flushes, so `company.id` is known)."""
+        self.db.add(company)
+        self.db.flush()
+        return company
+
+    def save(self) -> None:
+        self.db.commit()
+
     def get(self, company_id: int) -> Company | None:
         return self.db.get(Company, company_id)
 

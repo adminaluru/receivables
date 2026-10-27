@@ -9,21 +9,24 @@ the submission itself. Every email goes through the outbox (services/email_outbo
 mail server rejects is retried until it goes out."""
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import date
+from datetime import date, datetime
 
 from sqlalchemy.orm import Session
 
 from app import mailer
+from app.branding import PRODUCT_NAME
 from app.config import get_settings
 from app.db import session_factory
 from app.errors import NotFound
 from app.models import Advance, AuditAction, Role, TimesheetStatus, User
+from app.repositories.companies import CompanyRepository
 from app.repositories.receipts import ReceiptRepository
 from app.repositories.timesheets import TimesheetRepository
 from app.repositories.users import UserRepository
 from app.schemas import NotificationSettingOut, NotificationSettings, NotificationUpdate
 from app.services import audit, email_outbox
 from app.tenancy import scope_to_company
+from app.timeutil import as_utc
 
 
 # ---------------------------------------------------------------- settings (owner)
@@ -159,8 +162,8 @@ def timesheet_status_to_employee(submission_id: int) -> None:
 
 # ---------------------------------------------------------------- owner: admins acting on admins
 _ADMIN_ACTIONS = {
-    "password_reset": ("Admin password reset", "reset the password of", "They were given a temporary password, which "
-                       "the admin who reset it has seen. The account's previous password and "
+    "password_reset": ("Admin password reset", "reset the password of", "A new temporary password was emailed to "
+                       "them (the admin who reset it doesn't see it). The account's previous password and "
                        "sessions no longer work."),
     "deactivated": ("Admin deactivated", "deactivated", "They are signed out and can't sign in until reactivated."),
     "reactivated": ("Admin reactivated", "reactivated", "They can sign in again."),
@@ -187,6 +190,57 @@ def admin_acted_on_admin(actor_id: int, target_id: int, action: str) -> None:
             "If you didn't expect this, check with both admins. The action is in the audit trail.",
             f"Audit trail: {link}" if link else "See Audit in Hourwise.",
         ], kind="admin_security", company_id=actor.company_id)
+
+
+# ---------------------------------------------------------------- admins and owners: their own temporary password
+# reason -> (subject, what happened, whom to tell if it was unexpected). {by}: who issued the
+# password; {company}: the company's name; {product}: PRODUCT_NAME.
+_TEMP_PASSWORD_EMAILS = {
+    "created": ("Your new {product} admin account", "{by} created an admin account for you in {product}.",
+                "your company's owner"),
+    "reset": ("Your {product} password was reset",
+              "{by} reset your {product} password. Your previous password and sessions no longer work.",
+              "your company's owner"),
+    "company_created": ("{company} is ready on {product}",
+                        "{company} is set up on {product}, and you are its owner.", "the {product} team"),
+    "owner_reset": ("Your {product} password was reset",
+                    "{by} reset the password of your {company} owner account. Your previous password and "
+                    "sessions no longer work.", "the {product} team"),
+    "owner_assigned": ("You are now the owner of {company} on {product}",
+                       "{by} made you the owner of {company} in {product}.", "the {product} team"),
+}
+PLATFORM_TEAM = f"The {PRODUCT_NAME} team"  # `by` for passwords issued by the platform (server scripts)
+
+
+def temporary_password(user_id: int, issued_by: str, password: str, expires_at: datetime, reason: str) -> bool:
+    """Email an admin or owner the temporary password they were just given (`reason`: a key of
+    _TEMP_PASSWORD_EMAILS). It is never shown to whoever issued it, and the outbox forgets the email's
+    body once it has been sent or given up (contains_secret). True if it went out now; otherwise it
+    stays queued and the mail worker retries it."""
+    with _session_for(user_id) as (db, user):
+        if user is None:
+            return False
+        company = CompanyRepository(db).get(user.company_id)
+        names = {"by": issued_by, "product": PRODUCT_NAME,
+                 "company": (company.display_name or company.name) if company else ""}
+        subject, happened, tell = (part.format(**names) for part in _TEMP_PASSWORD_EMAILS[reason])
+        link = _link("/login")
+        lines = [
+            f"Hi {_name(user)},",
+            "",
+            happened,
+            "",
+            f"Email: {user.email}",
+            f"Temporary password: {password}",
+            "",
+            f"It expires {as_utc(expires_at):%b %d, %Y at %H:%M} UTC. When you first sign in with it you'll "
+            "choose your own password.",
+            f"Sign in: {link}" if link else f"Sign in to {PRODUCT_NAME} with your email and this password.",
+            "",
+            f"If you didn't expect this email, tell {tell}.",
+        ]
+        return email_outbox.queue_and_send([user.email], subject, "\n".join(lines), "temporary_password",
+                                           company_id=user.company_id, contains_secret=True)
 
 
 def expenses_submitted(user_id: int, week_start: date, count: int) -> None:

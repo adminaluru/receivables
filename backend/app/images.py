@@ -82,6 +82,28 @@ def check_attachment_upload(data: bytes) -> tuple[str, str]:
     return kind
 
 
+LOGO_MAX_PX = 512
+
+
+def prepare_logo(data: bytes) -> bytes:
+    """Check a company logo (JPEG, PNG or WEBP — never SVG, which can carry scripts) and re-save it
+    as a PNG at most LOGO_MAX_PX on its longest side. Only the pixels survive re-encoding: metadata
+    and anything else hidden in the file are dropped."""
+    _check_size(data)
+    kind = sniff_image(data)
+    if kind is None or kind[0] == PDF:
+        raise UnsupportedMedia("Upload a PNG, JPEG or WEBP image")
+    try:
+        with Image.open(io.BytesIO(data)) as img:
+            logo = ImageOps.exif_transpose(img).convert("RGBA")
+        logo.thumbnail((LOGO_MAX_PX, LOGO_MAX_PX))
+        out = io.BytesIO()
+        logo.save(out, format="PNG", optimize=True)
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as exc:
+        raise UnsupportedMedia("That image couldn't be read") from exc
+    return out.getvalue()
+
+
 def _first_pdf_page(data: bytes, max_px: int) -> Image.Image:
     """Render page 1 of a PDF so its longest side is about `max_px`."""
     import pypdfium2 as pdfium  # imported here: only PDF receipts need it

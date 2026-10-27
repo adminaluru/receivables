@@ -13,9 +13,17 @@ def save_image(user_id: int, sha256: str, ext: str, data: bytes, subdir: Path | 
     folder = get_settings().upload_dir / str(user_id)
     if subdir is not None:
         folder = folder / subdir
-    folder.mkdir(parents=True, exist_ok=True)
-    final_path = folder / f"{sha256}{ext}"
-    tmp_path = final_path.with_suffix(ext + ".part")
+    return _write(folder / f"{sha256}{ext}", data)
+
+
+def save_company_file(company_id: int, name: str, data: bytes) -> Path:
+    """A file that belongs to a company rather than a user (its logo): uploads/companies/<id>/<name>."""
+    return _write(get_settings().upload_dir / "companies" / str(company_id) / name, data)
+
+
+def _write(final_path: Path, data: bytes) -> Path:
+    final_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = final_path.with_name(final_path.name + ".part")
     tmp_path.write_bytes(data)
     tmp_path.replace(final_path)
     return final_path

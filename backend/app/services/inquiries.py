@@ -76,6 +76,14 @@ def send_alert(inquiry_id: int) -> None:
         repo.save()
 
 
+def require_inbox(db: Session, company_id: int) -> None:
+    """Only a company with website_inquiries_enabled has an inquiries inbox; for any other it
+    doesn't exist (404, like everything outside a company)."""
+    company = CompanyRepository(db).get(company_id)
+    if company is None or not company.website_inquiries_enabled:
+        raise NotFound("Not found")
+
+
 def list_recent(db: Session) -> list[Inquiry]:
     return InquiryRepository(db).list_recent(MAX_LISTED)
 

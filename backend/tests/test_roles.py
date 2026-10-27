@@ -9,7 +9,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import DatabaseError, IntegrityError
 
-from tests.conftest import ADMIN_EMAIL, ADMIN_PASSWORD, FAKE_JPEG, login, make_admin, make_user, upload
+from tests.conftest import (ADMIN_EMAIL, ADMIN_PASSWORD, FAKE_JPEG, capture_mail, emailed_password, login, make_admin,
+                            make_user, upload)
 
 SUPER_ID = 1
 ME = "/api/auth/me"
@@ -93,7 +94,9 @@ def test_admin_deactivates_and_resets_another_admin(client: TestClient, admin_he
     assert client.patch(f"/api/admin/users/{other_admin}/active", headers=h, json={"is_active": False}).status_code == 200
     assert client.get(ME, headers=other_h).status_code == 401  # signed out at once
     assert client.patch(f"/api/admin/users/{other_admin}/active", headers=h, json={"is_active": True}).status_code == 200
-    temp = client.post(f"/api/admin/users/{other_admin}/reset-password", headers=h).json()["temporary_password"]
+    with capture_mail() as sent:
+        assert client.post(f"/api/admin/users/{other_admin}/reset-password", headers=h).status_code == 200
+    temp = emailed_password(sent, "ops2@x.com")
     assert client.post("/api/auth/login", json={"email": "ops2@x.com", "password": temp}).json()["must_change_password"] is True
     # both are in the super admin's audit trail, not in the acting admin's
     actions = {(e["action"], e["actor_email"]) for e in _audit(client, admin_headers) if e["target_email"] == "ops2@x.com"}
@@ -148,12 +151,14 @@ def test_database_allows_only_one_owner_per_company(client: TestClient) -> None:
 
 
 def test_database_refuses_to_edit_or_delete_audit_entries(client: TestClient, admin_headers: dict) -> None:
-    from app.db import get_engine
+    from app.db import session_factory
 
     make_user(client, admin_headers, "u@x.com")
     for sql in ("UPDATE audit_log SET actor_email = 'x'", "DELETE FROM audit_log"):
-        with pytest.raises(DatabaseError), get_engine().begin() as conn:
-            conn.execute(text(sql))
+        # A system session sees every row (row-level security), so only the trigger can refuse.
+        with pytest.raises(DatabaseError), session_factory()() as db:
+            db.execute(text(sql))
+            db.commit()
     assert len(_audit(client, admin_headers)) >= 1
 
 
@@ -179,7 +184,8 @@ def test_create_user_with_one_time_temporary_password(client: TestClient, admin_
 
 def test_admin_creates_admin_and_super_admin_is_alerted(client: TestClient, admin_headers: dict, regular_admin) -> None:
     _, h = regular_admin
-    r = client.post("/api/admin/admins", headers=h, json={"email": "Lead@X.com", "first_name": "Lead", "last_name": "Admin"})
+    with capture_mail():
+        r = client.post("/api/admin/admins", headers=h, json={"email": "Lead@X.com", "first_name": "Lead", "last_name": "Admin"})
     assert r.status_code == 201 and r.json()["user"]["role"] == "admin"
     alerts = client.get("/api/admin/audit/new-admins", headers=admin_headers).json()
     assert [(a["admin_email"], a["created_by_email"]) for a in alerts] == [("lead@x.com", "ops@x.com"), ("ops@x.com", ADMIN_EMAIL)]
@@ -232,7 +238,9 @@ def test_admin_resets_a_user_and_super_admin_resets_an_admin(client: TestClient,
     assert client.post("/api/auth/login", json={"email": "u@x.com", "password": "real-pass-12"}).status_code == 401
     assert client.post("/api/auth/login", json={"email": "u@x.com", "password": temp}).json()["must_change_password"] is True
 
-    admin_temp = client.post(f"/api/admin/users/{admin_id}/reset-password", headers=admin_headers).json()["temporary_password"]
+    with capture_mail() as sent:
+        assert client.post(f"/api/admin/users/{admin_id}/reset-password", headers=admin_headers).status_code == 200
+    admin_temp = emailed_password(sent, "ops@x.com")
     assert client.get(ME, headers=h).status_code == 401
     assert client.post("/api/auth/login", json={"email": "ops@x.com", "password": admin_temp}).status_code == 200
     issued = [e for e in _audit(client, admin_headers) if e["action"] == "temporary_password_issued"]
@@ -319,20 +327,24 @@ def test_startup_promotes_configured_account_once(client: TestClient, admin_head
     assert [s["email"] for s in supers] == [ADMIN_EMAIL]
 
 
-def test_recovery_script_resets_and_reassigns(client: TestClient, admin_headers: dict, regular_admin,
-                                              monkeypatch: pytest.MonkeyPatch) -> None:
+def test_recovery_script_resets_and_reassigns(client: TestClient, admin_headers: dict, regular_admin) -> None:
     from scripts import recover_owner as script
 
     admin_id, h = regular_admin
-    monkeypatch.setattr(script.getpass, "getpass", lambda prompt="": "recovered-pass-1")
-    assert script.main(["reset-password", "--company", "kalven"]) == 0
+    assert script.main(["reset-password", "--company", "kalven"]) == 1  # no email: nothing changes
+    assert client.get(ME, headers=admin_headers).status_code == 200
+    with capture_mail() as sent:
+        assert script.main(["reset-password", "--company", "kalven"]) == 0
     assert client.get(ME, headers=admin_headers).status_code == 401  # old super admin sessions ended
-    assert login(client, ADMIN_EMAIL, "recovered-pass-1")
+    temp = emailed_password(sent, ADMIN_EMAIL)
+    recovered = "recovered-pass-1"
+    assert client.post("/api/auth/change-password", headers=login(client, ADMIN_EMAIL, temp),
+                       json={"current_password": temp, "new_password": recovered}).status_code == 200
 
     assert script.main(["reassign", "--company", "kalven", "--email", "OPS@x.com"]) == 0
     new_owner = login(client, "ops@x.com", "admin-pass-12")
     assert client.get(ME, headers=new_owner).json()["role"] == "owner"
-    old = login(client, ADMIN_EMAIL, "recovered-pass-1")
+    old = login(client, ADMIN_EMAIL, recovered)
     assert client.get(ME, headers=old).json()["role"] == "admin"
     entries = _audit(client, new_owner)
     script_entries = [e for e in entries if e["actor_email"] == "system (recover_owner.py)"]

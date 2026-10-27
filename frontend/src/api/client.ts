@@ -11,11 +11,14 @@ import type {
   AdvanceSummary,
   ActivitySummary,
   AuditEntry,
+  CompanyBrief,
+  CompanySettingsIn,
   EmployeeProfileOut,
   FeedItem,
   PendingCounts,
   InquiryIn,
   InquiryOut,
+  MeOut,
   MonthlyOverview,
   NewAdminAlert,
   NotificationSettingOut,
@@ -142,7 +145,7 @@ export const api = {
   // auth
   login: (email: string, password: string) =>
     request<TokenResponse>('/api/auth/login', { method: 'POST', body: json({ email, password }) }),
-  me: () => request<UserOut>('/api/auth/me'),
+  me: () => request<MeOut>('/api/auth/me'),
   /** Changing the password signs out every other device; the server returns a new token that
    *  keeps this one signed in, so it replaces the old (now invalid) token here. */
   changePassword: async (current_password: string, new_password: string) => {
@@ -269,6 +272,17 @@ export const api = {
   notificationSettings: () => request<NotificationSettings>('/api/admin/notifications'),
   setNotifications: (adminId: number, flags: Pick<NotificationSettingOut, 'notify_timesheets' | 'notify_expenses' | 'notify_advances'>) =>
     request<NotificationSettingOut>(`/api/admin/notifications/${adminId}`, { method: 'PUT', body: json(flags) }),
+  // the signed-in user's company: branding (owner sets it; everyone sees the logo)
+  companySettings: () => request<CompanyBrief>('/api/company/settings'),
+  updateCompanySettings: (body: CompanySettingsIn) =>
+    request<CompanyBrief>('/api/company/settings', { method: 'PUT', body: json(body) }),
+  uploadCompanyLogo: (file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return request<CompanyBrief>('/api/company/logo', { method: 'POST', body: form }, 60_000)
+  },
+  removeCompanyLogo: () => request<CompanyBrief>('/api/company/logo', { method: 'DELETE' }),
+  companyLogo: () => request<Blob>('/api/company/logo'),
   // admin: website inquiries
   inquiries: () => request<InquiryOut[]>('/api/admin/inquiries'),
   setInquiryHandled: (id: number, handled: boolean) =>

@@ -10,17 +10,17 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
 
-from app import storage
+from app import mailer, storage
 from app.config import get_settings
-from app.errors import Conflict, Forbidden, InvalidInput, NotFound, Unauthorized
+from app.errors import Conflict, Forbidden, InvalidInput, NotFound, ServiceUnavailable, Unauthorized
 from app.models import AuditAction, CompanyStatus, Role, User
 from app.permissions import Perm, authorize, authorize_create
 from app.repositories.companies import CompanyRepository
 from app.repositories.profiles import ProfileRepository
 from app.repositories.users import UserRepository
-from app.schemas import AccountCreate, AccountListItem, AccountUpdate, TokenResponse
+from app.schemas import AccountCreate, AccountListItem, AccountUpdate, MeOut, TokenResponse, UserOut
 from app.security import create_access_token, hash_password, verify_password
-from app.services import activity, audit, login_limits
+from app.services import activity, audit, company_settings, login_limits
 from app.tenancy import unscoped
 from app.timeutil import as_utc
 
@@ -46,7 +46,19 @@ def _generate_temp_password() -> str:
     return "-".join(groups)  # e.g. "k7Pq-Wz3m-Hd9x": 14 characters, ~70 bits
 
 
-def _issue_temp_password(user: User) -> IssuedPassword:
+def password_is_emailed(role: str) -> bool:
+    """An admin's (or owner's) temporary password goes to them by email only and is never shown
+    to whoever issued it. Regular users' passwords are shown once, to be handed over."""
+    return role in Role.ADMINS
+
+
+def _require_mail_for(role: str) -> None:
+    """Checked before anything changes: without email an admin's new password could reach nobody."""
+    if password_is_emailed(role) and not mailer.is_configured():
+        raise ServiceUnavailable("Email isn't set up, so an admin's temporary password can't be sent")
+
+
+def issue_temp_password(user: User) -> IssuedPassword:
     """Replace the password with a new system-generated one that must be changed at first sign-in
     and expires. Signs the account out everywhere."""
     password = _generate_temp_password()
@@ -59,6 +71,12 @@ def _issue_temp_password(user: User) -> IssuedPassword:
 
 
 # ---------------------------------------------------------------- sign-in
+def me(db: Session, user: User) -> MeOut:
+    """The signed-in user with their company (it exists and is active: get_current_user checked)."""
+    company = CompanyRepository(db).get(user.company_id)
+    return MeOut(**UserOut.model_validate(user).model_dump(), company=company_settings.brief(company))
+
+
 def _token(user: User) -> TokenResponse:
     return TokenResponse(
         access_token=create_access_token(user), role=user.role, must_change_password=user.must_change_password
@@ -153,7 +171,8 @@ def _check_email_free(repo: UserRepository, email: str, exclude_id: int | None =
 
 # ---------------------------------------------------------------- managing accounts
 def create_account(db: Session, actor: User, body: AccountCreate, role: str) -> tuple[User, IssuedPassword]:
-    """Create a user or an admin with a system-generated temporary password (returned once)."""
+    """Create a user or an admin with a system-generated temporary password (returned once; for an
+    admin the caller emails it — see password_is_emailed)."""
     authorize_create(actor, role)
     repo = UserRepository(db)
     profiles = ProfileRepository(db)
@@ -164,9 +183,10 @@ def create_account(db: Session, actor: User, body: AccountCreate, role: str) -> 
         raise InvalidInput("Employee ID is required")
     if code and profiles.get_by_employee_code(code) is not None:
         raise Conflict("Another account already has this employee ID")
+    _require_mail_for(role)
     user = User(company_id=actor.company_id, email=email, full_name=f"{body.first_name} {body.last_name}",
                 role=role, password_hash="!", token_version=0)
-    issued = _issue_temp_password(user)
+    issued = issue_temp_password(user)
     repo.stage(user)
     if code:
         profiles.get_or_new(user).employee_code = code
@@ -213,7 +233,8 @@ def reset_password(db: Session, actor: User, user_id: int) -> tuple[User, Issued
     """For a forgotten password: issue a new system-generated temporary password (returned once)."""
     target = _account(db, user_id)
     authorize(actor, Perm.RESET_PASSWORD, target)
-    issued = _issue_temp_password(target)
+    _require_mail_for(target.role)
+    issued = issue_temp_password(target)
     audit.record(db, actor, AuditAction.TEMPORARY_PASSWORD_ISSUED, target,
                  {"temporary_password_expires_at": issued.expires_at})
     UserRepository(db).save()

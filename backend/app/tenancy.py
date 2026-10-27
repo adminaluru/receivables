@@ -12,12 +12,21 @@ the second). Every database session carries a company scope:
       company is known (sign-in, loading the token's user). Background work (mail worker, receipt
       reading, scripts) opens its own sessions, which are system sessions and set company_id
       explicitly on every row they create.
+
+The same scope is handed to PostgreSQL at the start of every transaction (and again whenever it
+changes mid-transaction), as two transaction-local settings that the row-level security policies
+(migration 0013) check:
+
+    app.company_id   the scoped company: only its rows are visible or writable
+    app.system       "on" for system sessions and inside `unscoped()`: rows of every company
+
+A request session with no scope sets neither, so PostgreSQL shows it no company rows at all.
 """
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-from sqlalchemy import event
-from sqlalchemy.orm import ORMExecuteState, Session, with_loader_criteria
+from sqlalchemy import Connection, event, text
+from sqlalchemy.orm import ORMExecuteState, Session, SessionTransaction, with_loader_criteria
 
 from app.models import CompanyOwned
 
@@ -37,10 +46,12 @@ class CrossCompanyWrite(RuntimeError):
 def mark_request(db: Session) -> None:
     """A request session: company data is off limits until it is scoped."""
     db.info[_REQUEST] = True
+    _resync(db)
 
 
 def scope_to_company(db: Session, company_id: int) -> None:
     db.info[_COMPANY] = company_id
+    _resync(db)
 
 
 def company_of(db: Session) -> int | None:
@@ -52,10 +63,40 @@ def unscoped(db: Session) -> Iterator[Session]:
     """Look across companies for the duration (sign-in lookups only). Writes stay guarded."""
     previous = db.info.get(_UNSCOPED, False)
     db.info[_UNSCOPED] = True
+    _resync(db)
     try:
         yield db
     finally:
         db.info[_UNSCOPED] = previous
+        _resync(db)
+
+
+# ------------------------------------------------------------------ PostgreSQL row-level security
+def _database_scope(info: dict) -> tuple[str, str]:
+    """(app.company_id, app.system) for a session's current scope."""
+    company_id = info.get(_COMPANY)
+    system = info.get(_UNSCOPED) or (company_id is None and not info.get(_REQUEST))
+    return ("" if company_id is None else str(company_id)), ("on" if system else "off")
+
+
+def _push(info: dict, connection: Connection) -> None:
+    if connection.dialect.name != "postgresql":
+        return  # SQLite has no row-level security; the ORM filter above is the only layer there
+    company_id, system = _database_scope(info)
+    connection.execute(text("SELECT set_config('app.company_id', :company_id, true), "
+                            "set_config('app.system', :system, true)"),
+                       {"company_id": company_id, "system": system})
+
+
+def _resync(db: Session) -> None:
+    """The scope changed: tell an open transaction now (a new one is told in _on_begin)."""
+    if db.in_transaction():
+        _push(db.info, db.connection())
+
+
+@event.listens_for(Session, "after_begin")
+def _on_begin(session: Session, _transaction: SessionTransaction, connection: Connection) -> None:
+    _push(session.info, connection)
 
 
 def _touches_company_data(state: ORMExecuteState) -> bool:
