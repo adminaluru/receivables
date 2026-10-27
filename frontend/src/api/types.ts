@@ -15,7 +15,7 @@ export const CATEGORIES = [
 ] as const
 export type Category = (typeof CATEGORIES)[number]
 
-export type Role = 'user' | 'admin' | 'super_admin'
+export type Role = 'user' | 'admin' | 'owner'
 export type ReceiptStatus = 'processing' | 'needs_review' | 'confirmed' | 'failed'
 
 export interface TokenResponse {
@@ -45,7 +45,30 @@ export interface UserOut {
   created_at: string
 }
 
-/** A row of the account lists. For anyone but the super admin, the super admin's account
+/** The signed-in user's company, as the app needs it: its branding and which features it has. */
+export interface CompanyBrief {
+  name: string
+  display_name: string
+  website_inquiries_enabled: boolean
+  has_logo: boolean
+  /** "#rrggbb", or "" for the product's own colour. */
+  primary_color: string
+  email_sender_name: string
+}
+
+/** What the owner sets on the Company page (the logo has its own upload). */
+export interface CompanySettingsIn {
+  display_name: string
+  primary_color: string
+  email_sender_name: string
+}
+
+/** GET /api/auth/me: the signed-in user and their company. */
+export interface MeOut extends UserOut {
+  company: CompanyBrief
+}
+
+/** A row of the account lists. For anyone but the owner, the owner's account
  *  status (active, temporary password, created) comes back as null. */
 export interface AccountListItem {
   id: number
@@ -58,10 +81,12 @@ export interface AccountListItem {
   created_at: string | null
 }
 
-/** Returned once when an account is created or its password reset; never retrievable again. */
+/** Returned once when an account is created or its password reset; never retrievable again.
+ *  For an admin the password is emailed instead: temporary_password is null, emailed_to is set. */
 export interface AccountWithPassword {
   user: UserOut
-  temporary_password: string
+  temporary_password: string | null
+  emailed_to: string | null
   expires_at: string
 }
 
@@ -418,7 +443,7 @@ export interface EmployeeProfileOut extends ProfilePersonalIn, ProfileAssignment
 }
 
 // ---------------------------------------------------------------- admin email notifications
-/** An admin (or the super admin) and which submission emails they receive. */
+/** An admin (or the owner) and which submission emails they receive. */
 export interface NotificationSettingOut {
   id: number
   email: string

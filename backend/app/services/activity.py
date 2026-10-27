@@ -10,6 +10,7 @@ import logging
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 
+from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -33,14 +34,17 @@ def record(user_id: int | None, event: str, **detail: object) -> None:
     session: a logging failure can't affect the action being logged."""
     try:
         with session_factory()() as db:
-            ActivityRepository(db).add(ActivityEvent(user_id=user_id, event=event, detail=json.dumps(detail, default=str)))
+            # The user's company (None for an unknown email at sign-in: shown to no company).
+            company_id = db.scalar(select(User.company_id).where(User.id == user_id)) if user_id is not None else None
+            ActivityRepository(db).add(ActivityEvent(company_id=company_id, user_id=user_id, event=event,
+                                                     detail=json.dumps(detail, default=str)))
     except SQLAlchemyError:
         logger.exception("Could not record activity event %s", event)
 
 
 def summary(db: Session, days: int, viewer: User) -> ActivitySummary:
-    """Daily totals for everyone. The recent-events list leaves out the super admin's own events
-    (sign-ins, failed sign-ins) unless the super admin is looking, as the audit trail does."""
+    """Daily totals for everyone. The recent-events list leaves out the owner's own events
+    (sign-ins, failed sign-ins) unless the owner is looking, as the audit trail does."""
     days = max(1, min(days, MAX_DAYS))
     today = datetime.now(timezone.utc).date()
     first = today - timedelta(days=days - 1)
@@ -65,9 +69,9 @@ def summary(db: Session, days: int, viewer: User) -> ActivitySummary:
     ]
     recent = []
     hidden = None
-    if viewer.role != Role.SUPER_ADMIN:
-        super_admin = UserRepository(db).get_super_admin()
-        hidden = super_admin.id if super_admin else None
+    if viewer.role != Role.OWNER:
+        owner = UserRepository(db).get_owner()
+        hidden = owner.id if owner else None
     for ev, email in repo.recent(RECENT_LIMIT, exclude_user_id=hidden):
         try:
             detail = json.loads(ev.detail or "{}")

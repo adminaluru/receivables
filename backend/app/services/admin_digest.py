@@ -5,9 +5,9 @@ requests not yet decided, and approved advances not yet paid out.
 
 On ADMIN_DIGEST_DAYS (Friday, Saturday and Sunday by default), from ADMIN_DIGEST_HOUR in
 REMINDER_TIMEZONE, each admin gets one summary email that day, oldest item first. Who gets which
-part follows the super admin's Notifications settings: timesheets and pay rates go to admins with
+part follows the owner's Notifications settings: timesheets and pay rates go to admins with
 timesheet emails on, advances to admins with advance emails on. When nobody is switched on for a
-part, the super admin gets it, so waiting items are never left unreported. Nothing is sent when
+part, the owner gets it, so waiting items are never left unreported. Nothing is sent when
 nothing is waiting. Claimed in reminder_log (once per admin per day), sent through the outbox.
 """
 import logging
@@ -21,6 +21,7 @@ from app.config import get_settings
 from app.db import session_factory
 from app.models import Advance, AdvanceStatus, Role, TimesheetStatus, TimesheetSubmission, User
 from app.repositories.advances import AdvanceRepository
+from app.repositories.companies import CompanyRepository
 from app.repositories.reminders import ReminderRepository
 from app.repositories.timesheets import TimesheetRepository
 from app.repositories.users import UserRepository
@@ -28,6 +29,7 @@ from app.schemas import PendingCounts
 from app.services import email_outbox
 from app.services.notifications import _day, _hours, _link, _money, _name
 from app.services.reminders import local_now
+from app.tenancy import scope_to_company
 from app.timeutil import as_utc
 
 logger = logging.getLogger(__name__)
@@ -105,19 +107,19 @@ def digest_lines(w: Waiting, parts: set[str], now: datetime) -> list[str] | None
 
 
 def _parts_by_admin(admins: list[User]) -> dict[int, set[str]]:
-    """Which parts of the summary each admin gets: their Notifications switches, with the super
-    admin covering any part nobody is switched on for."""
+    """Which parts of the summary each admin gets: their Notifications switches, with the owner
+    covering any part nobody is switched on for."""
     parts: dict[int, set[str]] = {}
     for a in admins:
         mine = {p for p, on in ((TIMESHEETS, a.notify_timesheets), (ADVANCES, a.notify_advances)) if on}
         if mine:
             parts[a.id] = mine
-    super_admin = next((a for a in admins if a.role == Role.SUPER_ADMIN), None)
-    if super_admin is not None:
+    owner = next((a for a in admins if a.role == Role.OWNER), None)
+    if owner is not None:
         covered = set().union(*parts.values()) if parts else set()
         uncovered = {TIMESHEETS, ADVANCES} - covered
         if uncovered:
-            parts[super_admin.id] = parts.get(super_admin.id, set()) | uncovered
+            parts[owner.id] = parts.get(owner.id, set()) | uncovered
     return parts
 
 
@@ -129,20 +131,26 @@ def send_admin_digests(today: date, now: datetime | None = None) -> int:
     now = now or datetime.now(timezone.utc)
     queued = 0
     with session_factory()() as db:
-        admins = [a for a in UserRepository(db).list_admins() if a.is_active]
-        w = waiting(db)
-        claims = ReminderRepository(db)
-        parts_by_admin = _parts_by_admin(admins)
-        for admin in admins:
-            parts = parts_by_admin.get(admin.id)
-            lines = digest_lines(w, parts, now) if parts else None
-            if lines is None or not claims.claim(admin.id, KIND, today):
-                continue
-            total = ((len(w.timesheets) + len(w.rate_requests) if TIMESHEETS in parts else 0)
-                     + (len(w.advances_to_approve) + len(w.advances_to_pay) if ADVANCES in parts else 0))
-            email_outbox.queue_and_send([admin.email], f"Waiting for approval: {total} item{'s' if total != 1 else ''}",
-                                        "\n".join(lines), kind=KIND)
-            queued += 1
+        company_ids = [c.id for c in CompanyRepository(db).list_active()]
+    # One company at a time, in a session scoped to it: each admin's summary only ever lists their
+    # own company's waiting items.
+    for company_id in company_ids:
+        with session_factory()() as db:
+            scope_to_company(db, company_id)
+            admins = [a for a in UserRepository(db).list_admins() if a.is_active]
+            w = waiting(db)
+            claims = ReminderRepository(db)
+            parts_by_admin = _parts_by_admin(admins)
+            for admin in admins:
+                parts = parts_by_admin.get(admin.id)
+                lines = digest_lines(w, parts, now) if parts else None
+                if lines is None or not claims.claim(admin, KIND, today):
+                    continue
+                total = ((len(w.timesheets) + len(w.rate_requests) if TIMESHEETS in parts else 0)
+                         + (len(w.advances_to_approve) + len(w.advances_to_pay) if ADVANCES in parts else 0))
+                email_outbox.queue_and_send([admin.email], f"Waiting for approval: {total} item{'s' if total != 1 else ''}",
+                                            "\n".join(lines), kind=KIND, company_id=company_id)
+                queued += 1
     if queued:
         logger.info("Queued %d admin summary email(s) for %s", queued, today)
     return queued

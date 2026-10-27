@@ -23,7 +23,7 @@ from app.schemas import (
     ReceiptOut, RejectRateRequest, RepaymentIn, ReturnTimesheetRequest, TimesheetReview, UserOut, WeekSummary,
     WeeklyReport,
 )
-from app.security import require_admin, require_super_admin
+from app.security import require_admin, require_owner
 from app.services import activity, admin_digest, advances, audit, inquiries, notifications, overview, profiles, receipt_workflow, reports, timesheets
 from app.services.timesheet_export import export_timesheets
 from app.services import users as user_service
@@ -32,9 +32,15 @@ from app.services.receipts import to_out
 router = APIRouter(prefix="/api/admin", tags=["admin"], dependencies=[Depends(require_admin)])
 
 
-def _with_password(user: User, issued: user_service.IssuedPassword) -> AccountWithPassword:
-    return AccountWithPassword(user=UserOut.model_validate(user), temporary_password=issued.password,
-                               expires_at=issued.expires_at)
+def _with_password(user: User, issued: user_service.IssuedPassword, actor: User, reason: str,
+                   background: BackgroundTasks) -> AccountWithPassword:
+    """A user's password goes back in the response (shown once); an admin's is emailed to them only."""
+    out = UserOut.model_validate(user)
+    if user_service.password_is_emailed(user.role):
+        background.add_task(notifications.temporary_password, user.id, actor.full_name or actor.email,
+                            issued.password, issued.expires_at, reason)
+        return AccountWithPassword(user=out, emailed_to=user.email, expires_at=issued.expires_at)
+    return AccountWithPassword(user=out, temporary_password=issued.password, expires_at=issued.expires_at)
 
 
 # ---------------------------------------------------------------- accounts
@@ -47,27 +53,42 @@ def list_users(db: Session = Depends(get_db)) -> list[User]:
 
 @router.get("/admins", response_model=list[AccountListItem])
 def list_admins(admin: User = Depends(require_admin), db: Session = Depends(get_db)) -> list[AccountListItem]:
-    """Admins and the super admin (super admin first). The super admin's account status is shown
-    to the super admin only."""
+    """Admins and the owner (owner first). The owner's account status is shown
+    to the owner only."""
     return user_service.list_admins(db, admin)
 
 
 @router.post("/users", response_model=AccountWithPassword, status_code=status.HTTP_201_CREATED)
-def create_user(body: AccountCreate, admin: User = Depends(require_admin), db: Session = Depends(get_db)) -> AccountWithPassword:
+def create_user(
+    body: AccountCreate, background: BackgroundTasks, admin: User = Depends(require_admin), db: Session = Depends(get_db)
+) -> AccountWithPassword:
     """The temporary password is system-generated and shown once, in this response only."""
-    return _with_password(*user_service.create_account(db, admin, body, Role.USER))
+    return _with_password(*user_service.create_account(db, admin, body, Role.USER), admin, "created", background)
 
 
 @router.post("/admins", response_model=AccountWithPassword, status_code=status.HTTP_201_CREATED)
-def create_admin(body: AccountCreate, admin: User = Depends(require_admin), db: Session = Depends(get_db)) -> AccountWithPassword:
-    return _with_password(*user_service.create_account(db, admin, body, Role.ADMIN))
+def create_admin(
+    body: AccountCreate, background: BackgroundTasks, admin: User = Depends(require_admin), db: Session = Depends(get_db)
+) -> AccountWithPassword:
+    """The temporary password is emailed to the new admin, never returned. 503 without email.
+    When a regular admin creates one, the owner is emailed too."""
+    user, issued = user_service.create_account(db, admin, body, Role.ADMIN)
+    result = _with_password(user, issued, admin, "created", background)
+    background.add_task(notifications.admin_acted_on_admin, admin.id, user.id, "created")
+    return result
 
 
 @router.patch("/users/{user_id}", response_model=UserOut)
 def update_account(
-    user_id: int, body: AccountUpdate, admin: User = Depends(require_admin), db: Session = Depends(get_db)
+    user_id: int, body: AccountUpdate, background: BackgroundTasks,
+    admin: User = Depends(require_admin), db: Session = Depends(get_db),
 ) -> User:
-    return user_service.update_details(db, admin, user_id, body)
+    """Name and/or email. An admin may rename another admin, but only the owner changes an admin's email."""
+    target, changes = user_service.update_details(db, admin, user_id, body)
+    if changes:
+        background.add_task(notifications.admin_acted_on_admin, admin.id, target.id, "edited",
+                            notifications.describe_changes(changes))
+    return target
 
 
 @router.get("/users/{user_id}/profile", response_model=EmployeeProfileOut)
@@ -100,8 +121,9 @@ def set_active(
 def reset_password(
     user_id: int, background: BackgroundTasks, admin: User = Depends(require_admin), db: Session = Depends(get_db)
 ) -> AccountWithPassword:
-    """New system-generated temporary password, shown once in this response."""
-    result = _with_password(*user_service.reset_password(db, admin, user_id))
+    """New system-generated temporary password: shown once in this response for a user, emailed
+    to them for an admin (503 without email)."""
+    result = _with_password(*user_service.reset_password(db, admin, user_id), admin, "reset", background)
     background.add_task(notifications.admin_acted_on_admin, admin.id, user_id, "password_reset")
     return result
 
@@ -110,19 +132,19 @@ def reset_password(
 def delete_account(
     user_id: int, body: DeleteAccountRequest, admin: User = Depends(require_admin), db: Session = Depends(get_db)
 ) -> None:
-    """Super admin only; the account must already be deactivated and its email typed to confirm."""
+    """Owner only; the account must already be deactivated and its email typed to confirm."""
     user_service.delete_account(db, admin, user_id, body.confirm_email)
 
 
 # ---------------------------------------------------------------- audit trail
 @router.get("/audit", response_model=list[AuditEntryOut])
 def audit_trail(limit: int = 200, admin: User = Depends(require_admin), db: Session = Depends(get_db)) -> list[AuditEntryOut]:
-    """Newest first. Admins see actions on regular users; the super admin sees everything."""
+    """Newest first. Admins see actions on regular users; the owner sees everything."""
     return audit.entries_for(db, admin, limit)
 
 
 @router.get("/audit/new-admins", response_model=list[NewAdminAlert],
-            dependencies=[Depends(require_super_admin)])
+            dependencies=[Depends(require_owner)])
 def new_admin_alerts(db: Session = Depends(get_db)) -> list[NewAdminAlert]:
     return audit.new_admins(db)
 
@@ -311,8 +333,8 @@ def record_repayment(
     return advance
 
 
-# ---------------------------------------------------------------- submission emails (super admin)
-@router.get("/notifications", response_model=NotificationSettings, dependencies=[Depends(require_super_admin)])
+# ---------------------------------------------------------------- submission emails (owner)
+@router.get("/notifications", response_model=NotificationSettings, dependencies=[Depends(require_owner)])
 def notification_settings(db: Session = Depends(get_db)) -> NotificationSettings:
     """Which admins are emailed when employees submit timesheets or expenses."""
     return notifications.settings(db)
@@ -320,19 +342,24 @@ def notification_settings(db: Session = Depends(get_db)) -> NotificationSettings
 
 @router.put("/notifications/{admin_id}", response_model=NotificationSettingOut)
 def update_notification_setting(
-    admin_id: int, body: NotificationUpdate, admin: User = Depends(require_super_admin), db: Session = Depends(get_db)
+    admin_id: int, body: NotificationUpdate, admin: User = Depends(require_owner), db: Session = Depends(get_db)
 ) -> NotificationSettingOut:
     return notifications.update(db, admin, admin_id, body)
 
 
 # ---------------------------------------------------------------- website inquiries
-@router.get("/inquiries", response_model=list[InquiryOut])
+def _website_inquiries_on(admin: User = Depends(require_admin), db: Session = Depends(get_db)) -> None:
+    """Only for a company with the website-inquiries flag (Kalven); 404 for every other company."""
+    inquiries.require_inbox(db, admin.company_id)
+
+
+@router.get("/inquiries", response_model=list[InquiryOut], dependencies=[Depends(_website_inquiries_on)])
 def list_inquiries(db: Session = Depends(get_db)) -> list[Inquiry]:
     """Contact Us and Free Business Assessment submissions, newest first."""
     return inquiries.list_recent(db)
 
 
-@router.patch("/inquiries/{inquiry_id}", response_model=InquiryOut)
+@router.patch("/inquiries/{inquiry_id}", response_model=InquiryOut, dependencies=[Depends(_website_inquiries_on)])
 def set_inquiry_handled(inquiry_id: int, body: InquiryHandledUpdate, db: Session = Depends(get_db)) -> Inquiry:
     return inquiries.set_handled(db, inquiry_id, body.handled)
 
@@ -346,6 +373,6 @@ def pending_counts(db: Session = Depends(get_db)) -> PendingCounts:
 
 @router.get("/activity", response_model=ActivitySummary)
 def activity_summary(days: int = 14, admin: User = Depends(require_admin), db: Session = Depends(get_db)) -> ActivitySummary:
-    """Who used the app and how, over the last `days` days (1-90). The super admin's own events
-    are listed for the super admin only."""
+    """Who used the app and how, over the last `days` days (1-90). The owner's own events
+    are listed for the owner only."""
     return activity.summary(db, days, admin)

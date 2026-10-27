@@ -43,3 +43,8 @@ class UnsupportedMedia(DomainError):
 
 class TooManyRequests(DomainError):
     status_code = 429
+
+
+class ServiceUnavailable(DomainError):
+    """Something the action depends on (e.g. email) isn't set up on this server."""
+    status_code = 503

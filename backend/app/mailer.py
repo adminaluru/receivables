@@ -5,10 +5,8 @@ import ssl
 from email.message import EmailMessage
 from email.utils import formataddr, formatdate, make_msgid
 
+from app.branding import sender_name
 from app.config import get_settings
-
-# Shown as the sender's name in inboxes ("Hourwise <mytimesheets@...>").
-_SENDER_NAME = "Hourwise"
 
 _TIMEOUT_SECONDS = 20
 
@@ -18,12 +16,13 @@ def is_configured() -> bool:
     return bool(s.smtp_host and (s.smtp_from or s.smtp_username))
 
 
-def send(to: list[str], subject: str, body: str, reply_to: str | None = None) -> None:
-    """Send a plain-text email. Raises on failure; callers decide whether that matters."""
+def send(to: list[str], subject: str, body: str, reply_to: str | None = None, from_name: str | None = None) -> None:
+    """Send a plain-text email. Raises on failure; callers decide whether that matters.
+    `from_name`: the sender's name in inboxes ("Acme Inc via Hourwisely"); the product's alone by default."""
     s = get_settings()
     sender = s.smtp_from or s.smtp_username
     msg = EmailMessage()
-    msg["From"] = formataddr((_SENDER_NAME, sender))
+    msg["From"] = formataddr((from_name or sender_name(), sender))
     msg["To"] = ", ".join(to)
     msg["Subject"] = subject
     # Date and Message-ID: mail without them is a common spam signal.

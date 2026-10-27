@@ -24,6 +24,10 @@ def _weekdays(value: str) -> set[int]:
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=ENV_FILE, env_file_encoding="utf-8", extra="ignore")
 
+    # "production" (the default, so a forgotten setting is the safe one) or "development". Tools that
+    # create or wipe data (the seed script) run only in development: see require_development().
+    app_env: str = Field(default="production", pattern="^(production|development)$")
+
     # --- Database (PostgreSQL via the pure-Python pg8000 driver) ---
     # Preferred: separate parts. The URL is built in code, so passwords may contain
     # any characters (@ : / # %) with no encoding.
@@ -35,6 +39,10 @@ class Settings(BaseSettings):
     # Alternative: one full URL. If set, it takes precedence over the POSTGRES_* parts.
     # Special characters in the password must then be URL-encoded (@ -> %40).
     database_url: str = ""
+    # The restricted login the running app uses (no superuser, no BYPASSRLS, owns no tables), on the
+    # same server and database. POSTGRES_* / DATABASE_URL stay the admin login: migrations and scripts.
+    app_db_user: str = ""
+    app_db_password: str = ""
     # LangGraph pause/resume state only (not app data).
     # Pilot/production: FastAPI also serves the built UI (frontend/dist) on the same port.
     serve_frontend: bool = False
@@ -60,8 +68,9 @@ class Settings(BaseSettings):
     jwt_secret: str = "change-me-in-env"
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 60 * 8
-    # The super admin account. At startup, if no super admin exists, this account is promoted
-    # (or created with ADMIN_PASSWORD). After that it is managed only by scripts/recover_super_admin.py.
+    # Development only: at startup, if the default company has no owner, this account is promoted
+    # (or created with ADMIN_PASSWORD). Ignored in production, where owners are created only by
+    # scripts/companies.py and scripts/recover_owner.py (main.bootstrap_default_owner).
     admin_email: str = ""
     admin_password: str = ""
     # System-generated temporary passwords (new accounts, admin resets) stop working after this long.
@@ -141,6 +150,14 @@ class Settings(BaseSettings):
             "POSTGRES_PASSWORD (plus POSTGRES_HOST/POSTGRES_PORT if not localhost:5432)."
         )
 
+    def app_sqlalchemy_url(self) -> URL:
+        """Database URL the running app connects with: the admin URL with APP_DB_USER's login swapped
+        in. Unchanged when APP_DB_USER is unset or on SQLite (which has no logins)."""
+        url = self.sqlalchemy_url()
+        if not self.app_db_user or url.get_backend_name() == "sqlite":
+            return url
+        return url.set(username=self.app_db_user, password=self.app_db_password or None)
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
@@ -163,3 +180,14 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+class NotDevelopment(RuntimeError):
+    """A development-only tool was started while APP_ENV is not "development"."""
+
+
+def require_development() -> None:
+    """Call first in any tool that creates or wipes data (the seed script), so it can never run
+    against a production database by accident."""
+    if get_settings().app_env != "development":
+        raise NotDevelopment("This only runs when APP_ENV=development (backend/.env). Nothing was changed.")

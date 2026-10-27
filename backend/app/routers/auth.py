@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.models import User
-from app.schemas import ChangePasswordRequest, LoginRequest, TokenResponse, UserOut
+from app.schemas import ChangePasswordRequest, LoginRequest, MeOut, TokenResponse
 from app.security import client_ip, get_current_user
 from app.services import users as user_service
 
@@ -25,9 +25,10 @@ def token(
     return user_service.authenticate(db, form.username, form.password, client_ip(request))
 
 
-@router.get("/me", response_model=UserOut)
-def me(user: User = Depends(get_current_user)) -> User:
-    return user
+@router.get("/me", response_model=MeOut)
+def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> MeOut:
+    """The signed-in user and their company (name, and which features it has)."""
+    return user_service.me(db, user)
 
 
 @router.post("/change-password", response_model=TokenResponse)

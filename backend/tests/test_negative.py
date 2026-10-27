@@ -47,9 +47,9 @@ def test_forged_malformed_and_expired_tokens_are_rejected(client: TestClient, ad
 
 def test_role_in_token_is_not_trusted(client: TestClient, admin_headers: dict) -> None:
     uid, _ = make_user(client, admin_headers, "u@x.com")
-    # current token version (2: temporary password issued, then changed once in make_user),
-    # so only the role claim is wrong
-    fake_admin = jwt.encode({"sub": str(uid), "role": "admin", "ver": 2,
+    # current token version (2: temporary password issued, then changed once in make_user) and the
+    # user's real company (1, Kalven), so only the role claim is wrong
+    fake_admin = jwt.encode({"sub": str(uid), "cid": 1, "role": "admin", "ver": 2,
                              "exp": datetime.now(timezone.utc) + timedelta(hours=1)}, SECRET, "HS256")
     assert client.get("/api/admin/users", headers={"Authorization": f"Bearer {fake_admin}"}).status_code == 403
 

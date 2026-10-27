@@ -11,11 +11,14 @@ import type {
   AdvanceSummary,
   ActivitySummary,
   AuditEntry,
+  CompanyBrief,
+  CompanySettingsIn,
   EmployeeProfileOut,
   FeedItem,
   PendingCounts,
   InquiryIn,
   InquiryOut,
+  MeOut,
   MonthlyOverview,
   NewAdminAlert,
   NotificationSettingOut,
@@ -142,7 +145,7 @@ export const api = {
   // auth
   login: (email: string, password: string) =>
     request<TokenResponse>('/api/auth/login', { method: 'POST', body: json({ email, password }) }),
-  me: () => request<UserOut>('/api/auth/me'),
+  me: () => request<MeOut>('/api/auth/me'),
   /** Changing the password signs out every other device; the server returns a new token that
    *  keeps this one signed in, so it replaces the old (now invalid) token here. */
   changePassword: async (current_password: string, new_password: string) => {
@@ -200,7 +203,7 @@ export const api = {
 
   // admin
   listUsers: () => request<UserOut[]>('/api/admin/users'),
-  /** Super admin first. Only the super admin sees the super admin's account status. */
+  /** Owner first. Only the owner sees the owner's account status. */
   listAdmins: () => request<AccountListItem[]>('/api/admin/admins'),
   /** What waits for an admin: for the Approvals and Advances tab counts. */
   adminPending: () => request<PendingCounts>('/api/admin/pending'),
@@ -209,14 +212,14 @@ export const api = {
     request<AccountWithPassword>('/api/admin/users', { method: 'POST', body: json(body) }),
   createAdmin: (body: AccountCreate) =>
     request<AccountWithPassword>('/api/admin/admins', { method: 'POST', body: json(body) }),
-  /** Edit name and/or email (works for users and admins; never the super admin). */
+  /** Edit name and/or email (works for users and admins; never the owner). */
   updateAccount: (id: number, changes: { email?: string; full_name?: string }) =>
     request<UserOut>(`/api/admin/users/${id}`, { method: 'PATCH', body: json(changes) }),
   setUserActive: (id: number, is_active: boolean) =>
     request<UserOut>(`/api/admin/users/${id}/active`, { method: 'PATCH', body: json({ is_active }) }),
   resetUserPassword: (id: number) =>
     request<AccountWithPassword>(`/api/admin/users/${id}/reset-password`, { method: 'POST' }),
-  /** Super admin only; the account must be deactivated and its email typed to confirm. */
+  /** Owner only; the account must be deactivated and its email typed to confirm. */
   deleteAccount: (id: number, confirm_email: string) =>
     request<void>(`/api/admin/users/${id}`, { method: 'DELETE', body: json({ confirm_email }) }),
   auditTrail: (limit = 200) => request<AuditEntry[]>(`/api/admin/audit?limit=${limit}`),
@@ -265,10 +268,21 @@ export const api = {
     request<EmployeeProfileOut>(`/api/admin/users/${id}/profile`, { method: 'PUT', body: json(body) }),
   // public website forms (no sign-in)
   submitInquiry: (body: InquiryIn) => request<{ ok: boolean }>('/api/inquiries', { method: 'POST', body: json(body) }),
-  // super admin: who is emailed when employees submit timesheets or expenses
+  // owner: who is emailed when employees submit timesheets or expenses
   notificationSettings: () => request<NotificationSettings>('/api/admin/notifications'),
   setNotifications: (adminId: number, flags: Pick<NotificationSettingOut, 'notify_timesheets' | 'notify_expenses' | 'notify_advances'>) =>
     request<NotificationSettingOut>(`/api/admin/notifications/${adminId}`, { method: 'PUT', body: json(flags) }),
+  // the signed-in user's company: branding (owner sets it; everyone sees the logo)
+  companySettings: () => request<CompanyBrief>('/api/company/settings'),
+  updateCompanySettings: (body: CompanySettingsIn) =>
+    request<CompanyBrief>('/api/company/settings', { method: 'PUT', body: json(body) }),
+  uploadCompanyLogo: (file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return request<CompanyBrief>('/api/company/logo', { method: 'POST', body: form }, 60_000)
+  },
+  removeCompanyLogo: () => request<CompanyBrief>('/api/company/logo', { method: 'DELETE' }),
+  companyLogo: () => request<Blob>('/api/company/logo'),
   // admin: website inquiries
   inquiries: () => request<InquiryOut[]>('/api/admin/inquiries'),
   setInquiryHandled: (id: number, handled: boolean) =>

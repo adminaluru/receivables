@@ -21,7 +21,7 @@ def outbox(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
     monkeypatch.setenv("APP_BASE_URL", "https://app.example.com/")
     config.get_settings.cache_clear()
     sent: list[dict] = []
-    monkeypatch.setattr(mailer, "send", lambda to, subject, body, reply_to=None: sent.append(
+    monkeypatch.setattr(mailer, "send", lambda to, subject, body, reply_to=None, from_name=None: sent.append(
         {"to": to, "subject": subject, "body": body}))
     yield sent
     config.get_settings.cache_clear()
@@ -167,7 +167,8 @@ def test_super_admin_is_emailed_when_an_admin_resets_or_deactivates_another_admi
     client.patch(f"/api/admin/users/{other}/active", headers=ops, json={"is_active": False})
     client.patch(f"/api/admin/users/{other}/active", headers=ops, json={"is_active": False})  # no change: no email
     client.patch(f"/api/admin/users/{other}/active", headers=ops, json={"is_active": True})
-    assert [m["to"] for m in outbox] == [[ADMIN_EMAIL]] * 3
+    assert [m["to"] for m in outbox] == [["ops2@x.com"]] + [[ADMIN_EMAIL]] * 3  # the reset password went to ops2
+    outbox.pop(0)
     assert [m["subject"] for m in outbox] == [
         "Admin password reset: ops2 Test (by ops Test)",
         "Admin deactivated: ops2 Test (by ops Test)",
@@ -176,6 +177,25 @@ def test_super_admin_is_emailed_when_an_admin_resets_or_deactivates_another_admi
     reset = outbox[0]["body"]
     assert "ops Test (ops@x.com) reset the password of the admin account of ops2 Test (ops2@x.com)" in reset
     assert "https://app.example.com/admin/audit" in reset
+
+
+def test_owner_is_emailed_when_an_admin_creates_or_renames_another_admin(
+        client: TestClient, admin_headers: dict, outbox: list) -> None:
+    _, ops = make_admin(client, admin_headers, "ops@x.com")
+    outbox.clear()
+    r = client.post("/api/admin/admins", headers=ops, json={"email": "lead@x.com", "first_name": "Lead", "last_name": "Admin"})
+    assert r.status_code == 201
+    lead = r.json()["user"]["id"]
+    client.patch(f"/api/admin/users/{lead}", headers=ops, json={"full_name": "Lead Person"})
+    client.patch(f"/api/admin/users/{lead}", headers=ops, json={"full_name": "Lead Person"})  # no change: no email
+    to_owner = [m for m in outbox if m["to"] == [ADMIN_EMAIL]]
+    assert [m["subject"] for m in to_owner] == ["New admin: Lead Admin (by ops Test)",
+                                               "Admin details edited: Lead Person (by ops Test)"]
+    assert "full name: Lead Admin → Lead Person" in to_owner[1]["body"]
+    # the owner's own changes alert nobody
+    outbox.clear()
+    client.patch(f"/api/admin/users/{lead}", headers=admin_headers, json={"full_name": "Lead P"})
+    assert outbox == []
 
 
 def test_no_alert_for_the_super_admins_own_actions_or_for_employees(
@@ -187,4 +207,4 @@ def test_no_alert_for_the_super_admins_own_actions_or_for_employees(
     client.post(f"/api/admin/users/{other}/reset-password", headers=admin_headers)  # the super admin did it
     client.post(f"/api/admin/users/{uid}/reset-password", headers=ops)  # an employee, not an admin
     client.patch(f"/api/admin/users/{uid}/active", headers=ops, json={"is_active": False})
-    assert outbox == []
+    assert [(m["to"], m["subject"]) for m in outbox] == [(["ops2@x.com"], "Your Hourwisely password was reset")]

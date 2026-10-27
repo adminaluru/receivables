@@ -14,8 +14,9 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import get_db
-from app.models import Role, User
+from app.models import Company, CompanyStatus, Role, User
 from app.repositories.users import UserRepository
+from app.tenancy import scope_to_company, unscoped
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/token")
 
@@ -51,6 +52,7 @@ def create_access_token(user: User) -> str:
     now = datetime.now(timezone.utc)
     payload = {
         "sub": str(user.id),
+        "cid": user.company_id,  # checked against the user's own record on every request
         "role": user.role,
         "ver": user.token_version,  # must match the user's current version (see get_current_user)
         "iat": now,
@@ -71,13 +73,20 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
     try:
         payload = jwt.decode(token, s.jwt_secret, algorithms=[s.jwt_algorithm])
         user_id = int(payload["sub"])
+        company_id = int(payload["cid"])  # tokens from before companies existed have none: sign in again
         version = int(payload.get("ver", 0))
     except (jwt.PyJWTError, KeyError, ValueError, TypeError) as exc:
         raise _CREDENTIALS_ERROR from exc
-    user = UserRepository(db).get(user_id)
-    # Disabled accounts and tokens issued before a password change/reset are rejected on every request.
-    if user is None or not user.is_active or version != user.token_version:
+    with unscoped(db):  # the company isn't known until the user is loaded
+        user = UserRepository(db).get(user_id)
+        company = db.get(Company, user.company_id) if user is not None else None
+    # Disabled accounts, suspended companies and tokens issued before a password change/reset are
+    # rejected on every request.
+    if (user is None or not user.is_active or version != user.token_version or user.company_id != company_id
+            or company is None or company.status != CompanyStatus.ACTIVE):
         raise _CREDENTIALS_ERROR
+    # From here on this request sees only the user's company (app/tenancy.py).
+    scope_to_company(db, user.company_id)
     return user
 
 
@@ -94,5 +103,5 @@ def require_role(*roles: str) -> Callable[[User], User]:
 
 
 require_user = require_role(Role.USER)
-require_admin = require_role(*Role.ADMINS)          # admins and the super admin
-require_super_admin = require_role(Role.SUPER_ADMIN)
+require_admin = require_role(*Role.ADMINS)          # admins and the owner
+require_owner = require_role(Role.OWNER)
