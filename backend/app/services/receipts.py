@@ -35,8 +35,8 @@ def save_confirmed(db: Session, receipt: Receipt, data: ReceiptConfirm) -> Recei
 
     repo = ReceiptRepository(db)
     repo.replace_line_items(receipt, [
-        LineItem(position=pos, description=li.description.strip(), amount_cents=li.amount_cents,
-                 category=li.category.value, allocated_cents=alloc)
+        LineItem(company_id=receipt.company_id, position=pos, description=li.description.strip(),
+                 amount_cents=li.amount_cents, category=li.category.value, allocated_cents=alloc)
         for pos, (li, alloc) in enumerate(zip(data.line_items, allocated, strict=True))
     ])
     repo.save(receipt)

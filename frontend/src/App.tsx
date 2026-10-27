@@ -7,6 +7,7 @@ import { AdminActivityPage } from './pages/AdminActivityPage'
 import { AdminAdvancesPage } from './pages/AdminAdvancesPage'
 import { AdminApprovalsPage } from './pages/AdminApprovalsPage'
 import { AdminAuditPage } from './pages/AdminAuditPage'
+import { AdminCompanyPage } from './pages/AdminCompanyPage'
 import { AdminInquiriesPage } from './pages/AdminInquiriesPage'
 import { AdminNotificationsPage } from './pages/AdminNotificationsPage'
 import { AdminReceiptPage } from './pages/AdminReceiptPage'
@@ -121,6 +122,7 @@ export default function App() {
               <Route path="/admin/activity" element={<AdminActivityPage />} />
               <Route path="/admin/audit" element={<AdminAuditPage />} />
               <Route path="/admin/notifications" element={<AdminNotificationsPage />} />
+              <Route path="/admin/company" element={<AdminCompanyPage />} />
             </Route>
 
             <Route path="*" element={<NotFound />} />

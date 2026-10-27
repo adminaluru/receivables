@@ -1,15 +1,46 @@
 """Each test gets a clean database, upload folder and checkpoint store, with the mock LLM.
 
-Set TEST_DATABASE_URL to run against PostgreSQL (tables are dropped/recreated per test —
-use a dedicated test database!). Without it, a throwaway SQLite file is used.
+To run against PostgreSQL, set TEST_POSTGRES_DB (in the environment or backend/.env): the tests use
+the app's POSTGRES_* server and login with that database instead. TEST_DATABASE_URL (a full URL)
+overrides it. Tables are dropped/recreated per test, so the database name must end in "_test" —
+anything else is refused. With neither set, a throwaway SQLite file is used. On PostgreSQL the app
+under test connects as APP_DB_USER (if set), so that login needs access to the test database too.
 """
 import io
 import os
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
+from dotenv import dotenv_values
 from fastapi.testclient import TestClient
+from sqlalchemy.engine import make_url
+
+from app.config import ENV_FILE, Settings
+
+
+def _test_database_url() -> str:
+    """TEST_DATABASE_URL, else the app's PostgreSQL settings with the database set to TEST_POSTGRES_DB,
+    else "" (SQLite). The environment wins over backend/.env, like the app's own settings."""
+    file_values = dotenv_values(ENV_FILE)
+    url = os.environ.get("TEST_DATABASE_URL") or file_values.get("TEST_DATABASE_URL")
+    if url:
+        return url
+    name = os.environ.get("TEST_POSTGRES_DB") or file_values.get("TEST_POSTGRES_DB")
+    if not name:
+        return ""
+    return Settings().sqlalchemy_url().set(database=name).render_as_string(hide_password=False)
+
+
+TEST_DATABASE_URL = _test_database_url()
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Refuse to start against any database not named *_test — the tests drop its tables."""
+    if TEST_DATABASE_URL and not (make_url(TEST_DATABASE_URL).database or "").endswith("_test"):
+        raise pytest.UsageError("The test database's name must end in '_test' (the tests drop its tables)")
+
 
 ADMIN_EMAIL = "admin@example.com"
 ADMIN_PASSWORD = "admin-pass-123"
@@ -20,7 +51,7 @@ FAKE_JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 64
 
 @pytest.fixture()
 def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
-    test_db = os.environ.get("TEST_DATABASE_URL") or f"sqlite:///{(tmp_path / 'test.db').as_posix()}"
+    test_db = TEST_DATABASE_URL or f"sqlite:///{(tmp_path / 'test.db').as_posix()}"
     monkeypatch.setenv("DATABASE_URL", test_db)  # overrides any POSTGRES_* in .env — tests DROP tables
     monkeypatch.setenv("POSTGRES_DB", "")
     monkeypatch.setenv("CHECKPOINT_DB_PATH", str(tmp_path / "ckpt.db"))
@@ -29,6 +60,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
     monkeypatch.setenv("ADMIN_EMAIL", ADMIN_EMAIL)
     monkeypatch.setenv("ADMIN_PASSWORD", ADMIN_PASSWORD)
     monkeypatch.setenv("LLM_PROVIDER", "mock")
+    monkeypatch.setenv("APP_ENV", "development")  # the ADMIN_EMAIL owner bootstrap runs in development only
     monkeypatch.setenv("RECEIPT_QUEUE_MODE", "inline")  # read receipts during the request, deterministically
     # Never send real email from tests, whatever backend/.env says; tests that need it turn it on.
     for name in ("SMTP_HOST", "SMTP_USERNAME", "SMTP_PASSWORD", "SMTP_FROM", "INQUIRY_NOTIFY_TO", "APP_BASE_URL",
@@ -46,9 +78,12 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
     receipt_ai.set_receipt_ai(None)
 
     from app import models  # noqa: F401  (registers tables on Base)
-    db.Base.metadata.drop_all(db.get_engine())
-    with db.get_engine().begin() as conn:  # so Alembic rebuilds from scratch each test
-        conn.exec_driver_sql("DROP TABLE IF EXISTS alembic_version")
+    # Dropping tables needs the admin login; the app under test then connects as APP_DB_USER (when
+    # backend/.env sets it), so on PostgreSQL the suite proves the app needs nothing beyond row access.
+    with db.admin_engine() as engine:
+        db.Base.metadata.drop_all(engine)
+        with engine.begin() as conn:  # so Alembic rebuilds from scratch each test
+            conn.exec_driver_sql("DROP TABLE IF EXISTS alembic_version")
 
     from app.main import app
     with TestClient(app) as c:
@@ -72,16 +107,43 @@ def admin_headers(client: TestClient) -> dict[str, str]:
     return login(client, ADMIN_EMAIL, ADMIN_PASSWORD)
 
 
+@contextmanager
+def capture_mail() -> Iterator[list[dict]]:
+    """Email switched on for the duration; outgoing mail captured instead of sent. Whatever was set
+    before (a test's own outbox fixture, or no email at all) is back afterwards."""
+    from app import config, mailer
+    try:
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setenv("SMTP_HOST", "smtp.example.com")
+            mp.setenv("SMTP_FROM", "hourwise@example.com")
+            config.get_settings.cache_clear()
+            sent: list[dict] = []
+            mp.setattr(mailer, "send", lambda to, subject, body, reply_to=None, from_name=None: sent.append(
+                {"to": to, "subject": subject, "body": body, "from_name": from_name}))
+            yield sent
+    finally:
+        config.get_settings.cache_clear()
+
+
+def emailed_password(sent: list[dict], to: str) -> str:
+    """The temporary password in the email sent to `to` (admins get theirs by email only)."""
+    bodies = [m["body"] for m in sent if m["to"] == [to] and "Temporary password: " in m["body"]]
+    assert len(bodies) == 1, sent
+    return bodies[0].split("Temporary password: ", 1)[1].split()[0]
+
+
 def _create_account(client: TestClient, creator_headers: dict[str, str], email: str, kind: str,
                     password: str) -> tuple[int, dict[str, str]]:
     """Create an account (kind = "users" | "admins"), sign in with the one-time temporary password,
     set `password`; returns (id, auth headers)."""
-    r = client.post(f"/api/admin/{kind}", headers=creator_headers,
-                    json={"email": email, "first_name": email.split("@")[0], "last_name": "Test",
-                          "employee_code": f"E-{email}" if kind == "users" else ""})
+    with capture_mail() as sent:
+        r = client.post(f"/api/admin/{kind}", headers=creator_headers,
+                        json={"email": email, "first_name": email.split("@")[0], "last_name": "Test",
+                              "employee_code": f"E-{email}" if kind == "users" else ""})
     assert r.status_code == 201, r.text
     body = r.json()
-    uid, temp = body["user"]["id"], body["temporary_password"]
+    uid = body["user"]["id"]
+    temp = emailed_password(sent, email) if kind == "admins" else body["temporary_password"]
     h = login(client, email, temp)
     r = client.post("/api/auth/change-password", headers=h, json={"current_password": temp, "new_password": password})
     assert r.status_code == 200, r.text

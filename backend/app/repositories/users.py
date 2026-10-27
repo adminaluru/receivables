@@ -15,16 +15,23 @@ class UserRepository:
     def get_by_email(self, email: str) -> User | None:
         return self.db.scalar(select(User).where(User.email == email))
 
-    def get_super_admin(self) -> User | None:
-        return self.db.scalar(select(User).where(User.role == Role.SUPER_ADMIN))
+    def get_owner(self, company_id: int | None = None) -> User | None:
+        """The owner of the request's company, or of `company_id` (system code that has no scope)."""
+        q = select(User).where(User.role == Role.OWNER)
+        if company_id is not None:
+            q = q.where(User.company_id == company_id)
+        return self.db.scalar(q)
 
     def list_by_role(self, role: str) -> list[User]:
         return list(self.db.scalars(select(User).where(User.role == role).order_by(User.full_name, User.email)))
 
-    def list_admins(self) -> list[User]:
-        """Admins and the super admin, super admin first."""
-        rows = self.db.scalars(select(User).where(User.role.in_(Role.ADMINS)).order_by(User.full_name, User.email))
-        return sorted(rows, key=lambda u: u.role != Role.SUPER_ADMIN)
+    def list_admins(self, company_id: int | None = None) -> list[User]:
+        """Admins and the owner, owner first: of the request's company, or of `company_id`."""
+        q = select(User).where(User.role.in_(Role.ADMINS))
+        if company_id is not None:
+            q = q.where(User.company_id == company_id)
+        rows = self.db.scalars(q.order_by(User.full_name, User.email))
+        return sorted(rows, key=lambda u: u.role != Role.OWNER)
 
     def list_rate_requests(self) -> list[User]:
         return list(self.db.scalars(

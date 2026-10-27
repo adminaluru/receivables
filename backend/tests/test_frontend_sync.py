@@ -85,4 +85,4 @@ def test_role_values_match() -> None:
 
     text = (FRONTEND_API / "types.ts").read_text(encoding="utf-8")
     ts_roles = set(re.findall(r"'(\w+)'", re.search(r"export type Role = ([^\n]+)", text).group(1)))
-    assert ts_roles == {Role.USER, Role.ADMIN, Role.SUPER_ADMIN}
+    assert ts_roles == {Role.USER, Role.ADMIN, Role.OWNER}

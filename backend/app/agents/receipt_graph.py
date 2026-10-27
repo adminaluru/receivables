@@ -13,7 +13,6 @@ Adding a future agent = add a node/edge here, or compile a second graph alongsid
 import logging
 import sqlite3
 from datetime import date, timedelta
-from pathlib import Path
 from typing import Any, TypedDict
 
 from langgraph.checkpoint.sqlite import SqliteSaver
@@ -234,10 +233,11 @@ def _config(thread_id: str) -> dict[str, Any]:
     return {"configurable": {"thread_id": thread_id}}
 
 
-def start_pipeline(receipt_id: int, thread_id: str, image_path: Path, mime_type: str) -> None:
-    """Run until the human-review pause (or failure). Called from a background task."""
+def start_pipeline(receipt_id: int, thread_id: str, image_path: str, mime_type: str) -> None:
+    """Run until the human-review pause (or failure). Called from a background task.
+    `image_path`: the receipt's storage key (app/storage.py)."""
     get_graph().invoke(
-        {"receipt_id": receipt_id, "image_path": str(image_path), "mime_type": mime_type},
+        {"receipt_id": receipt_id, "image_path": image_path, "mime_type": mime_type},
         _config(thread_id),
     )
 

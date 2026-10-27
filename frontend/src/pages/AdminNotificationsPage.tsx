@@ -1,4 +1,4 @@
-// Super admin: choose which admins are emailed when an employee submits a timesheet or expenses,
+// Owner: choose which admins are emailed when an employee submits a timesheet or expenses,
 // or requests an advance.
 // Each switch saves at once; changes are recorded in the audit trail.
 import { useEffect, useState } from 'react'
@@ -22,11 +22,11 @@ export function AdminNotificationsPage() {
   const [saving, setSaving] = useState<string | null>(null)
 
   useEffect(() => {
-    if (user?.role !== 'super_admin') return
+    if (user?.role !== 'owner') return
     api.notificationSettings().then(setSettings).catch((e) => setError(e instanceof Error ? e.message : 'Could not load settings'))
   }, [user?.role])
 
-  if (user && user.role !== 'super_admin') return <Navigate to="/admin" replace />
+  if (user && user.role !== 'owner') return <Navigate to="/admin" replace />
 
   async function toggle(admin: NotificationSettingOut, kind: Kind) {
     const next = { ...admin, [kind]: !admin[kind] }
@@ -83,8 +83,8 @@ export function AdminNotificationsPage() {
                     </TableCell>
                     <TableCell>
                       <Stack direction="row" spacing={1}>
-                        <Chip size="small" label={ROLE_LABEL[a.role]} color={a.role === 'super_admin' ? 'primary' : 'default'}
-                          variant={a.role === 'super_admin' ? 'filled' : 'outlined'} />
+                        <Chip size="small" label={ROLE_LABEL[a.role]} color={a.role === 'owner' ? 'primary' : 'default'}
+                          variant={a.role === 'owner' ? 'filled' : 'outlined'} />
                         {!a.is_active && <Chip size="small" label="Deactivated" variant="outlined" />}
                       </Stack>
                     </TableCell>

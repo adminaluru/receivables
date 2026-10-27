@@ -61,4 +61,5 @@ def notify(lead_id: int) -> None:
         if lead is None:
             return
         subject, text = _email(lead)
-    email_outbox.queue_and_send([recipient], subject, text, kind="lead", reply_to=lead.email)
+    email_outbox.queue_and_send([recipient], subject, text, kind="lead", company_id=None,  # platform email
+                                reply_to=lead.email)

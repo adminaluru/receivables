@@ -10,6 +10,7 @@ import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp'
 import ReplyIcon from '@mui/icons-material/Reply'
 import { api } from '../api/client'
 import type { InquiryEmailStatus, InquiryOut } from '../api/types'
+import { useAuth } from '../auth/AuthContext'
 import { PageHeader } from '../components/PageHeader'
 
 type Filter = 'open' | 'handled' | 'all'
@@ -35,7 +36,16 @@ function replyLink(i: InquiryOut): string {
   return `mailto:${i.email}?subject=${encodeURIComponent(subject)}`
 }
 
+/** Only a company that receives the website's forms has this inbox (the API answers 404 for others). */
 export function AdminInquiriesPage() {
+  const { user } = useAuth()
+  if (!user?.company.website_inquiries_enabled) {
+    return <Alert severity="info">Website inquiries aren't available for your company.</Alert>
+  }
+  return <InquiriesInbox />
+}
+
+function InquiriesInbox() {
   const [rows, setRows] = useState<InquiryOut[] | null>(null)
   const [error, setError] = useState('')
   const [filter, setFilter] = useState<Filter>('open')

@@ -1,4 +1,4 @@
-// Account management for admins and the super admin. Only actions the signed-in role may perform
+// Account management for admins and the owner. Only actions the signed-in role may perform
 // are shown (auth/roles.ts mirrors backend/app/permissions.py); the server enforces every rule.
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
@@ -51,7 +51,7 @@ export function AdminUsersPage() {
   useEffect(() => { void load() }, [load])
 
   if (!me) return null
-  const isSuper = me.role === 'super_admin'
+  const isOwner = me.role === 'owner'
 
   /** Reset password and deactivate / reactivate, for whichever the signed-in admin may do. */
   function accountActions(target: AccountListItem, size: 'small' | 'medium') {
@@ -62,7 +62,7 @@ export function AdminUsersPage() {
         {can(me!, 'reset_password', target) && (
           <Button size={size} onClick={() => ask({
             title: `Reset password for ${name}?`,
-            body: 'A new temporary password is generated and shown to you once. Their current password and sessions stop working; they must choose a new password at sign-in.',
+            body: `A new temporary password is generated and ${target.role === 'user' ? 'shown to you once' : 'emailed to them (admins\' passwords are never shown)'}. Their current password and sessions stop working; they must choose a new password at sign-in.`,
             confirm: 'Generate temporary password', run: () => resetPassword(target), done: '',
           })}>Reset password</Button>
         )}
@@ -94,7 +94,7 @@ export function AdminUsersPage() {
   }
 
   function actionsFor(target: AccountListItem) {
-    if (target.role === 'super_admin') {
+    if (target.role === 'owner') {
       return <Typography variant="caption" color="text.secondary">Managed on the server only</Typography>
     }
     if (target.id === me!.id) return <Typography variant="caption" color="text.secondary">You</Typography>
@@ -121,8 +121,8 @@ export function AdminUsersPage() {
     <Stack spacing={2}>
       <PageHeader
         title="Accounts"
-        subtitle={isSuper
-          ? 'Users and admins. As super admin you can also deactivate or remove admins and delete deactivated accounts.'
+        subtitle={isOwner
+          ? 'Users and admins. As owner you can also deactivate or remove admins and delete deactivated accounts.'
           : 'Create users and admins, edit details, reset passwords, and deactivate users.'}
         actions={<>
           <Button variant="outlined" onClick={() => setCreateKind('admin')}>Create admin</Button>
@@ -143,7 +143,8 @@ export function AdminUsersPage() {
           void load()
         }} />
       <EditAccountDialog account={editing} onClose={() => setEditing(null)}
-        canEditDetails={editing !== null && can(me, 'edit', editing)}
+        canEditName={editing !== null && can(me, 'edit_name', editing)}
+        canEditEmail={editing !== null && can(me, 'edit', editing)}
         actions={editing && editing.role === 'admin' && !can(me, 'edit', editing) ? accountActions(editing, 'medium') : null}
         onSaved={(u) => { setEditing(null); setNotice(`Saved ${u.email}.`); void load() }} />
       <DeleteAccountDialog account={deleting} onClose={() => setDeleting(null)}
@@ -184,13 +185,13 @@ function AccountTable({ title, accounts, empty, actionsFor, showRole = false }: 
                   <TableCell>{u.email}</TableCell>
                   {showRole && (
                     <TableCell>
-                      <Chip size="small" label={ROLE_LABEL[u.role]} color={u.role === 'super_admin' ? 'primary' : 'default'}
-                        variant={u.role === 'super_admin' ? 'filled' : 'outlined'} />
+                      <Chip size="small" label={ROLE_LABEL[u.role]} color={u.role === 'owner' ? 'primary' : 'default'}
+                        variant={u.role === 'owner' ? 'filled' : 'outlined'} />
                     </TableCell>
                   )}
                   <TableCell>
                     <Stack direction="row" spacing={0.5} sx={{ flexWrap: 'wrap', rowGap: 0.5 }}>
-                      {/* null = not shown to you (the super admin's status, for regular admins) */}
+                      {/* null = not shown to you (the owner's status, for regular admins) */}
                       {u.is_active !== null && (
                         <Chip size="small" variant="outlined" label={u.is_active ? 'Active' : 'Deactivated'}
                           color={u.is_active ? 'success' : 'default'} />
@@ -246,7 +247,7 @@ function CreateAccountDialog({ kind, onClose, onCreated }: {
           <Stack spacing={2} sx={{ mt: 1 }}>
             {error && <Alert severity="error">{error}</Alert>}
             {kind === 'admin' && (
-              <Alert severity="info">Admins can manage users and approve timesheets. The super admin is notified of every new admin.</Alert>
+              <Alert severity="info">Admins can manage users and approve timesheets. The owner is notified of every new admin.</Alert>
             )}
             <Stack direction="row" spacing={2}>
               <TextField label="First name" required fullWidth value={firstName} onChange={(e) => setFirstName(e.target.value)}
@@ -272,10 +273,12 @@ function CreateAccountDialog({ kind, onClose, onCreated }: {
   )
 }
 
-/** Shows a system-generated temporary password ONCE. It can't be retrieved after closing. */
+/** Shows a system-generated temporary password ONCE. It can't be retrieved after closing.
+ *  An admin's password is emailed to them instead; then this only says where it went. */
 function TemporaryPasswordDialog({ issued, onClose }: { issued: { title: string; result: AccountWithPassword } | null; onClose: () => void }) {
   const [copied, setCopied] = useState(false)
   const password = issued?.result.temporary_password ?? ''
+  const emailedTo = issued?.result.emailed_to ?? null
 
   async function copy() {
     try {
@@ -291,17 +294,25 @@ function TemporaryPasswordDialog({ issued, onClose }: { issued: { title: string;
       <DialogTitle>{issued?.title}</DialogTitle>
       <DialogContent>
         <Stack spacing={2}>
-          <Alert severity="warning">
-            This temporary password is shown <strong>only now</strong>. Share it securely; it can't be shown again.
-          </Alert>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, p: 1.5, borderRadius: 2, bgcolor: 'grey.100' }}>
-            <Typography sx={{ fontFamily: 'ui-monospace, Consolas, monospace', fontSize: '1.3rem', letterSpacing: '0.05em', flexGrow: 1 }}>
-              {password}
-            </Typography>
-            <Tooltip title={copied ? 'Copied' : 'Copy'}>
-              <IconButton onClick={copy} aria-label="Copy temporary password"><ContentCopyIcon /></IconButton>
-            </Tooltip>
-          </Box>
+          {emailedTo ? (
+            <Alert severity="success">
+              A temporary password was emailed to <strong>{emailedTo}</strong>. Admins' passwords are never shown on screen.
+            </Alert>
+          ) : (
+            <>
+              <Alert severity="warning">
+                This temporary password is shown <strong>only now</strong>. Share it securely; it can't be shown again.
+              </Alert>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, p: 1.5, borderRadius: 2, bgcolor: 'grey.100' }}>
+                <Typography sx={{ fontFamily: 'ui-monospace, Consolas, monospace', fontSize: '1.3rem', letterSpacing: '0.05em', flexGrow: 1 }}>
+                  {password}
+                </Typography>
+                <Tooltip title={copied ? 'Copied' : 'Copy'}>
+                  <IconButton onClick={copy} aria-label="Copy temporary password"><ContentCopyIcon /></IconButton>
+                </Tooltip>
+              </Box>
+            </>
+          )}
           {issued && (
             <Typography variant="body2" color="text.secondary">
               For {issued.result.user.email}. Expires {formatWhen(issued.result.expires_at)}. They must choose their own
@@ -317,10 +328,11 @@ function TemporaryPasswordDialog({ issued, onClose }: { issued: { title: string;
   )
 }
 
-function EditAccountDialog({ account, canEditDetails, actions, onClose, onSaved }: {
+function EditAccountDialog({ account, canEditName, canEditEmail, actions, onClose, onSaved }: {
   account: AccountListItem | null
-  /** False: name and email are shown read-only (a regular admin looking at another admin). */
-  canEditDetails: boolean
+  /** A regular admin may rename another admin but not change their email (owner only). */
+  canEditName: boolean
+  canEditEmail: boolean
   /** Account actions (reset password, deactivate) shown in the dialog. */
   actions: ReactNode
   onClose: () => void
@@ -364,12 +376,13 @@ function EditAccountDialog({ account, canEditDetails, actions, onClose, onSaved 
           <Stack spacing={2} sx={{ mt: 1 }}>
             {error && <Alert severity="error">{error}</Alert>}
             <TextField label="Full name" value={name} onChange={(e) => setName(e.target.value)}
-              disabled={!canEditDetails} />
+              disabled={!canEditName}
+              helperText={canEditName && !canEditEmail ? "The owner is emailed when you change an admin's name." : undefined} />
             <TextField label="Email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)}
-              disabled={!canEditDetails}
-              helperText={canEditDetails
+              disabled={!canEditEmail}
+              helperText={canEditEmail
                 ? 'They sign in with this email. Stored in lowercase.'
-                : "Only the super admin can change an admin's name or email."} />
+                : "Only the owner can change an admin's email."} />
             {actions && (
               <div>
                 <Typography variant="subtitle2" gutterBottom>Account</Typography>
@@ -379,15 +392,15 @@ function EditAccountDialog({ account, canEditDetails, actions, onClose, onSaved 
           </Stack>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => { setLoadedFor(null); onClose() }}>{canEditDetails ? 'Cancel' : 'Close'}</Button>
-          {canEditDetails && <Button type="submit" variant="contained" disabled={busy}>Save</Button>}
+          <Button onClick={() => { setLoadedFor(null); onClose() }}>{canEditName ? 'Cancel' : 'Close'}</Button>
+          {canEditName && <Button type="submit" variant="contained" disabled={busy}>Save</Button>}
         </DialogActions>
       </form>
     </Dialog>
   )
 }
 
-/** Permanent deletion: super admin only, deactivated accounts only, email typed to confirm. */
+/** Permanent deletion: owner only, deactivated accounts only, email typed to confirm. */
 function DeleteAccountDialog({ account, onClose, onDeleted }: { account: AccountListItem | null; onClose: () => void; onDeleted: (email: string) => void }) {
   const [typed, setTyped] = useState('')
   const [error, setError] = useState('')

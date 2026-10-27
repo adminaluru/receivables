@@ -9,7 +9,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import DatabaseError, IntegrityError
 
-from tests.conftest import ADMIN_EMAIL, ADMIN_PASSWORD, FAKE_JPEG, login, make_admin, make_user, upload
+from tests.conftest import (ADMIN_EMAIL, ADMIN_PASSWORD, FAKE_JPEG, capture_mail, emailed_password, login, make_admin,
+                            make_user, upload)
 
 SUPER_ID = 1
 ME = "/api/auth/me"
@@ -29,7 +30,7 @@ def _audit(client: TestClient, headers: dict) -> list[dict]:
 def _super_unchanged(client: TestClient) -> None:
     """The super admin can still sign in with the original password and is still super admin."""
     r = client.post("/api/auth/login", json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD})
-    assert r.status_code == 200 and r.json()["role"] == "super_admin" and r.json()["must_change_password"] is False
+    assert r.status_code == 200 and r.json()["role"] == "owner" and r.json()["must_change_password"] is False
 
 
 # ================================================================== blocked for a regular admin
@@ -51,13 +52,13 @@ def test_nobody_can_grant_super_admin(client: TestClient, admin_headers: dict, r
     target, _ = make_user(client, admin_headers, "u@x.com")
     for headers in (h, admin_headers):  # not even the super admin
         assert client.post("/api/admin/users", headers=headers,
-                           json={"email": "a1@x.com", "role": "super_admin"}).status_code == 422
+                           json={"email": "a1@x.com", "role": "owner"}).status_code == 422
         assert client.post("/api/admin/admins", headers=headers,
-                           json={"email": "a2@x.com", "role": "super_admin"}).status_code == 422
-        assert client.patch(f"/api/admin/users/{target}", headers=headers, json={"role": "super_admin"}).status_code == 422
-        assert client.patch(f"/api/admin/users/{uid}", headers=headers, json={"role": "super_admin"}).status_code == 422
+                           json={"email": "a2@x.com", "role": "owner"}).status_code == 422
+        assert client.patch(f"/api/admin/users/{target}", headers=headers, json={"role": "owner"}).status_code == 422
+        assert client.patch(f"/api/admin/users/{uid}", headers=headers, json={"role": "owner"}).status_code == 422
     roles = [a["role"] for a in client.get("/api/admin/admins", headers=admin_headers).json()]
-    assert roles.count("super_admin") == 1
+    assert roles.count("owner") == 1
 
 
 @pytest.mark.parametrize("variant", [ADMIN_EMAIL, ADMIN_EMAIL.upper(), f"  {ADMIN_EMAIL.title()} "])
@@ -79,9 +80,13 @@ def test_admin_cannot_delete_users_or_manage_admins_beyond_their_rights(client: 
     client.patch(f"/api/admin/users/{user_id}/active", headers=h, json={"is_active": False})
     # delete a user — super admin only, even when deactivated and confirmed
     assert client.request("DELETE", f"/api/admin/users/{user_id}", headers=h, json={"confirm_email": "u@x.com"}).status_code == 403
-    # another admin's name and email, and removing them — super admin only
+    # another admin's email, and removing them — owner only (with a new email, not even the name changes)
     assert client.patch(f"/api/admin/users/{other_admin}", headers=h, json={"email": "mine@x.com"}).status_code == 403
-    assert client.patch(f"/api/admin/users/{other_admin}", headers=h, json={"full_name": "Renamed"}).status_code == 403
+    assert client.patch(f"/api/admin/users/{other_admin}", headers=h,
+                        json={"email": "mine@x.com", "full_name": "Renamed"}).status_code == 403
+    assert login(client, "ops2@x.com", "admin-pass-12")
+    assert next(a for a in client.get("/api/admin/admins", headers=admin_headers).json()
+                if a["id"] == other_admin)["full_name"] == "ops2 Test"
     client.patch(f"/api/admin/users/{other_admin}/active", headers=h, json={"is_active": False})
     assert client.request("DELETE", f"/api/admin/users/{other_admin}", headers=h,
                           json={"confirm_email": "ops2@x.com"}).status_code == 403
@@ -93,7 +98,9 @@ def test_admin_deactivates_and_resets_another_admin(client: TestClient, admin_he
     assert client.patch(f"/api/admin/users/{other_admin}/active", headers=h, json={"is_active": False}).status_code == 200
     assert client.get(ME, headers=other_h).status_code == 401  # signed out at once
     assert client.patch(f"/api/admin/users/{other_admin}/active", headers=h, json={"is_active": True}).status_code == 200
-    temp = client.post(f"/api/admin/users/{other_admin}/reset-password", headers=h).json()["temporary_password"]
+    with capture_mail() as sent:
+        assert client.post(f"/api/admin/users/{other_admin}/reset-password", headers=h).status_code == 200
+    temp = emailed_password(sent, "ops2@x.com")
     assert client.post("/api/auth/login", json={"email": "ops2@x.com", "password": temp}).json()["must_change_password"] is True
     # both are in the super admin's audit trail, not in the acting admin's
     actions = {(e["action"], e["actor_email"]) for e in _audit(client, admin_headers) if e["target_email"] == "ops2@x.com"}
@@ -136,23 +143,26 @@ def test_users_cannot_reach_any_admin_route(client: TestClient, admin_headers: d
 
 
 # ================================================================== the database itself
-def test_database_allows_only_one_super_admin(client: TestClient) -> None:
+def test_database_allows_only_one_owner_per_company(client: TestClient) -> None:
     from app.db import session_factory
     from app.models import User
 
     with session_factory()() as db:
-        db.add(User(email="second@x.com", full_name="", password_hash="!", role="super_admin"))
+        # Kalven (company 1) already has its owner from startup.
+        db.add(User(company_id=1, email="second@x.com", full_name="", password_hash="!", role="owner"))
         with pytest.raises(IntegrityError):
             db.commit()
 
 
 def test_database_refuses_to_edit_or_delete_audit_entries(client: TestClient, admin_headers: dict) -> None:
-    from app.db import get_engine
+    from app.db import session_factory
 
     make_user(client, admin_headers, "u@x.com")
     for sql in ("UPDATE audit_log SET actor_email = 'x'", "DELETE FROM audit_log"):
-        with pytest.raises(DatabaseError), get_engine().begin() as conn:
-            conn.execute(text(sql))
+        # A system session sees every row (row-level security), so only the trigger can refuse.
+        with pytest.raises(DatabaseError), session_factory()() as db:
+            db.execute(text(sql))
+            db.commit()
     assert len(_audit(client, admin_headers)) >= 1
 
 
@@ -178,12 +188,13 @@ def test_create_user_with_one_time_temporary_password(client: TestClient, admin_
 
 def test_admin_creates_admin_and_super_admin_is_alerted(client: TestClient, admin_headers: dict, regular_admin) -> None:
     _, h = regular_admin
-    r = client.post("/api/admin/admins", headers=h, json={"email": "Lead@X.com", "first_name": "Lead", "last_name": "Admin"})
+    with capture_mail():
+        r = client.post("/api/admin/admins", headers=h, json={"email": "Lead@X.com", "first_name": "Lead", "last_name": "Admin"})
     assert r.status_code == 201 and r.json()["user"]["role"] == "admin"
     alerts = client.get("/api/admin/audit/new-admins", headers=admin_headers).json()
     assert [(a["admin_email"], a["created_by_email"]) for a in alerts] == [("lead@x.com", "ops@x.com"), ("ops@x.com", ADMIN_EMAIL)]
     admins = client.get("/api/admin/admins", headers=h).json()
-    assert admins[0]["role"] == "super_admin" and {a["email"] for a in admins} == {ADMIN_EMAIL, "ops@x.com", "lead@x.com"}
+    assert admins[0]["role"] == "owner" and {a["email"] for a in admins} == {ADMIN_EMAIL, "ops@x.com", "lead@x.com"}
 
 
 def test_admin_edits_users_and_other_admins(client: TestClient, admin_headers: dict, regular_admin) -> None:
@@ -193,10 +204,15 @@ def test_admin_edits_users_and_other_admins(client: TestClient, admin_headers: d
     r = client.patch(f"/api/admin/users/{user_id}", headers=h, json={"email": " Renamed@X.COM ", "full_name": "Renamed"})
     assert r.status_code == 200 and r.json()["email"] == "renamed@x.com"
     assert client.post("/api/auth/login", json={"email": "RENAMED@x.com", "password": "real-pass-12"}).status_code == 200
-    assert client.patch(f"/api/admin/users/{other_admin}", headers=h, json={"full_name": "Ops Two"}).status_code == 403
-    assert client.patch(f"/api/admin/users/{other_admin}", headers=admin_headers, json={"full_name": "Ops Two"}).status_code == 200
+    # another admin: an admin may change the name (the owner is emailed); the email is the owner's to change
+    r = client.patch(f"/api/admin/users/{other_admin}", headers=h, json={"full_name": "Ops Two"})
+    assert r.status_code == 200 and r.json()["full_name"] == "Ops Two"
+    r = client.patch(f"/api/admin/users/{other_admin}", headers=h, json={"full_name": "Ops Two", "email": "ops2@x.com"})
+    assert r.status_code == 200  # the same email is not a change
+    r = client.patch(f"/api/admin/users/{other_admin}", headers=admin_headers, json={"email": "Ops.Two@x.com"})
+    assert r.status_code == 200 and r.json()["email"] == "ops.two@x.com"
     # an email already in use is refused
-    assert client.patch(f"/api/admin/users/{user_id}", headers=h, json={"email": "ops2@x.com"}).status_code == 409
+    assert client.patch(f"/api/admin/users/{user_id}", headers=h, json={"email": "ops.two@x.com"}).status_code == 409
     edited = next(e for e in _audit(client, h) if e["action"] == "edited")
     assert edited["changes"] == {"email": {"from": "u@x.com", "to": "renamed@x.com"},
                                  "full_name": {"from": "u Test", "to": "Renamed"}}
@@ -231,7 +247,9 @@ def test_admin_resets_a_user_and_super_admin_resets_an_admin(client: TestClient,
     assert client.post("/api/auth/login", json={"email": "u@x.com", "password": "real-pass-12"}).status_code == 401
     assert client.post("/api/auth/login", json={"email": "u@x.com", "password": temp}).json()["must_change_password"] is True
 
-    admin_temp = client.post(f"/api/admin/users/{admin_id}/reset-password", headers=admin_headers).json()["temporary_password"]
+    with capture_mail() as sent:
+        assert client.post(f"/api/admin/users/{admin_id}/reset-password", headers=admin_headers).status_code == 200
+    admin_temp = emailed_password(sent, "ops@x.com")
     assert client.get(ME, headers=h).status_code == 401
     assert client.post("/api/auth/login", json={"email": "ops@x.com", "password": admin_temp}).status_code == 200
     issued = [e for e in _audit(client, admin_headers) if e["action"] == "temporary_password_issued"]
@@ -303,42 +321,64 @@ def test_everyone_changes_their_own_password(client: TestClient, admin_headers: 
                            json={"current_password": "wrong-pass", "new_password": "next-pass-123"}).status_code == 400
         assert client.post("/api/auth/change-password", headers=headers,
                            json={"current_password": current, "new_password": "next-pass-123"}).status_code == 200
-    assert client.post("/api/auth/login", json={"email": ADMIN_EMAIL, "password": "next-pass-123"}).json()["role"] == "super_admin"
+    assert client.post("/api/auth/login", json={"email": ADMIN_EMAIL, "password": "next-pass-123"}).json()["role"] == "owner"
 
 
 # ================================================================== startup, recovery script, migration
 def test_startup_promotes_configured_account_once(client: TestClient, admin_headers: dict) -> None:
     from app.db import session_factory
-    from app.services.users import ensure_super_admin
+    from app.services.users import ensure_default_owner
 
     with session_factory()() as db:
-        ensure_super_admin(db, ADMIN_EMAIL, ADMIN_PASSWORD)  # already exists: no-op
-        ensure_super_admin(db, "someone.else@x.com", "whatever-123")
-    supers = [a for a in client.get("/api/admin/admins", headers=admin_headers).json() if a["role"] == "super_admin"]
+        ensure_default_owner(db, ADMIN_EMAIL, ADMIN_PASSWORD)  # already exists: no-op
+        ensure_default_owner(db, "someone.else@x.com", "whatever-123")
+    supers = [a for a in client.get("/api/admin/admins", headers=admin_headers).json() if a["role"] == "owner"]
     assert [s["email"] for s in supers] == [ADMIN_EMAIL]
 
 
-def test_recovery_script_resets_and_reassigns(client: TestClient, admin_headers: dict, regular_admin,
-                                              monkeypatch: pytest.MonkeyPatch) -> None:
-    from scripts import recover_super_admin as script
+def test_recovery_script_resets_and_reassigns(client: TestClient, admin_headers: dict, regular_admin) -> None:
+    from scripts import recover_owner as script
 
     admin_id, h = regular_admin
-    monkeypatch.setattr(script.getpass, "getpass", lambda prompt="": "recovered-pass-1")
-    assert script.main(["reset-password"]) == 0
+    assert script.main(["reset-password", "--company", "kalven"]) == 1  # no email: nothing changes
+    assert client.get(ME, headers=admin_headers).status_code == 200
+    with capture_mail() as sent:
+        assert script.main(["reset-password", "--company", "kalven"]) == 0
     assert client.get(ME, headers=admin_headers).status_code == 401  # old super admin sessions ended
-    assert login(client, ADMIN_EMAIL, "recovered-pass-1")
+    temp = emailed_password(sent, ADMIN_EMAIL)
+    recovered = "recovered-pass-1"
+    assert client.post("/api/auth/change-password", headers=login(client, ADMIN_EMAIL, temp),
+                       json={"current_password": temp, "new_password": recovered}).status_code == 200
 
-    assert script.main(["reassign", "--email", "OPS@x.com"]) == 0
-    new_super = login(client, "ops@x.com", "admin-pass-12")
-    assert client.get(ME, headers=new_super).json()["role"] == "super_admin"
-    old = login(client, ADMIN_EMAIL, "recovered-pass-1")
+    assert script.main(["reassign", "--company", "kalven", "--email", "OPS@x.com"]) == 0
+    new_owner = login(client, "ops@x.com", "admin-pass-12")
+    assert client.get(ME, headers=new_owner).json()["role"] == "owner"
+    old = login(client, ADMIN_EMAIL, recovered)
     assert client.get(ME, headers=old).json()["role"] == "admin"
-    entries = _audit(client, new_super)
-    script_entries = [e for e in entries if e["actor_email"] == "system (recover_super_admin.py)"]
+    entries = _audit(client, new_owner)
+    script_entries = [e for e in entries if e["actor_email"] == "system (recover_owner.py)"]
     assert {e["action"] for e in script_entries} == {"recovery_password_reset", "recovery_reassigned"}
     assert all(e["actor_id"] is None for e in script_entries)
     # regular admins never see recovery entries
     assert not any(e["action"].startswith("recovery") for e in _audit(client, old))
+
+
+def test_recovery_script_updates_the_owners_own_name_and_email(client: TestClient, admin_headers: dict,
+                                                              regular_admin) -> None:
+    from scripts import recover_owner as script
+    assert script.main(["update", "--company", "kalven"]) == 1  # nothing given
+    assert script.main(["update", "--company", "kalven", "--name", "  Pat Owner "]) == 0
+    me = client.get(ME, headers=admin_headers)
+    assert me.status_code == 200 and me.json()["full_name"] == "Pat Owner"  # a new name doesn't sign anyone out
+
+    assert script.main(["update", "--company", "kalven", "--email", "OPS@x.com"]) == 1  # taken by the admin
+    assert script.main(["update", "--company", "kalven", "--email", "Pat@X.com"]) == 0
+    assert client.get(ME, headers=admin_headers).status_code == 401  # a new email signs the owner out
+    owner = login(client, "pat@x.com", ADMIN_PASSWORD)  # same account, same password
+    assert client.get(ME, headers=owner).json()["role"] == "owner"
+    edits = [e for e in _audit(client, owner) if e["actor_email"] == "system (recover_owner.py)"]
+    assert [e["changes"] for e in edits] == [{"email": {"from": ADMIN_EMAIL, "to": "pat@x.com"}},
+                                            {"full_name": {"from": "Administrator", "to": "Pat Owner"}}]
 
 
 def test_migration_moves_account_events_from_activity_log(tmp_path: Path) -> None:
@@ -389,7 +429,7 @@ def test_regular_admins_see_who_the_super_admin_is_but_not_their_account_status(
 
     seen_by_admin = client.get("/api/admin/admins", headers=h).json()
     sup = seen_by_admin[0]
-    assert (sup["email"], sup["role"]) == (ADMIN_EMAIL, "super_admin") and sup["full_name"]
+    assert (sup["email"], sup["role"]) == (ADMIN_EMAIL, "owner") and sup["full_name"]
     assert all(sup[f] is None for f in status_fields)
     ops = next(a for a in seen_by_admin if a["email"] == "ops@x.com")
     assert ops["is_active"] is True and ops["created_at"]  # other admins are shown in full

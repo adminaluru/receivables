@@ -40,7 +40,7 @@ def my_profile(db: Session, user: User) -> EmployeeProfileOut:
 
 def update_my_contact(db: Session, user: User, body: ProfilePersonalIn) -> EmployeeProfileOut:
     repo = ProfileRepository(db)
-    profile = repo.get_or_new(user.id)
+    profile = repo.get_or_new(user)
     for field in _PERSONAL:
         setattr(profile, field, _clean(getattr(body, field)))
     repo.save()
@@ -48,9 +48,9 @@ def update_my_contact(db: Session, user: User, body: ProfilePersonalIn) -> Emplo
 
 
 def profile_for_admin(db: Session, viewer: User, user_id: int) -> EmployeeProfileOut:
-    """Any account's profile, except that only the super admin can see the super admin's."""
+    """Any account's profile, except that only the owner can see the owner's."""
     user = _user(db, user_id)
-    if user.role == Role.SUPER_ADMIN and viewer.role != Role.SUPER_ADMIN:
+    if user.role == Role.OWNER and viewer.role != Role.OWNER:
         raise NotFound("User not found")
     return _out(user, ProfileRepository(db).get(user.id))
 
@@ -66,7 +66,7 @@ def update_assignment(db: Session, actor: User, user_id: int, body: ProfileAssig
         raise InvalidInput("Employee ID is required")
     if code and (holder := repo.get_by_employee_code(code)) is not None and holder.user_id != target.id:
         raise Conflict("Another account already has this employee ID")
-    profile = repo.get_or_new(target.id)
+    profile = repo.get_or_new(target)
     changes = audit.diff(**{f: (getattr(profile, f), _clean(getattr(body, f))) for f in _ASSIGNMENT})
     if changes:
         for field in _ASSIGNMENT:

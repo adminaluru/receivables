@@ -51,7 +51,7 @@ def my_advances(db: Session, user: User) -> AdvanceSummary:
 
 def request_advance(db: Session, user: User, body: AdvanceRequestIn) -> AdvanceOut:
     advance = AdvanceRepository(db).add(Advance(
-        user_id=user.id, category=body.category, amount_cents=body.amount_cents, reason=body.reason,
+        company_id=user.company_id, user_id=user.id, category=body.category, amount_cents=body.amount_cents, reason=body.reason,
         needed_by=body.needed_by, status=AdvanceStatus.REQUESTED, admin_comment="", payment_method="",
         payment_reference="",
     ))
@@ -132,7 +132,7 @@ def record_paid_advance(db: Session, admin: User, body: AdvanceRecordIn) -> Adva
     user = get_managed_user(db, body.user_id)
     now = datetime.now(timezone.utc)
     advance = AdvanceRepository(db).add(Advance(
-        user_id=user.id, category=body.category, amount_cents=body.amount_cents, reason=body.reason,
+        company_id=user.company_id, user_id=user.id, category=body.category, amount_cents=body.amount_cents, reason=body.reason,
         status=AdvanceStatus.PAID, recorded_by_id=admin.id, decided_at=now, decided_by_id=admin.id, admin_comment="",
         paid_on=body.paid_on, payment_method=body.payment_method, payment_reference=body.payment_reference,
     ))
@@ -149,7 +149,7 @@ def record_repayment(db: Session, admin: User, advance_id: int, body: RepaymentI
         raise InvalidInput("A repayment can't be dated before the advance was paid")
     repo = AdvanceRepository(db)
     repo.add_repayment(AdvanceRepayment(
-        advance_id=advance.id, amount_cents=body.amount_cents, repaid_on=body.repaid_on, method=body.method,
+        company_id=advance.company_id, advance_id=advance.id, amount_cents=body.amount_cents, repaid_on=body.repaid_on, method=body.method,
         note=body.note, recorded_by_id=admin.id,
     ))
     db.flush()

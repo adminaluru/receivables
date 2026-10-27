@@ -1,0 +1,272 @@
+"""Company isolation, swept over EVERY API route (P1-25).
+
+Northwind's owner, admin and an employee (seed data) aim at Bluepeak's records — by id in the path, in
+the request body and in the query string — and read every list. Nothing of Bluepeak (or Kalven) may come
+back or change, and every count and total must be exactly the acting company's own. On PostgreSQL the
+app runs as the restricted APP_DB_USER login, so the app's company scoping and row-level security are
+both in force (test_row_level_security.py checks RLS on its own, in raw SQL).
+
+The route list comes from the app itself: a new route fails test_every_route_is_classified until it is
+added below (swept by id, read as a list, or marked as touching only the caller's own data).
+"""
+import re
+from dataclasses import dataclass
+from datetime import date, timedelta
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select, text
+
+from tests.conftest import ADMIN_EMAIL, login
+
+ID_PARAM = re.compile(r"\{(\w+_id)\}")
+
+# GET routes without ids: read by every actor, checked for anything not theirs.
+LIST_ROUTES = {
+    "/api/auth/me", "/api/receipts", "/api/reports/weeks", "/api/reports/weekly", "/api/timesheets/weekly",
+    "/api/timesheets/history", "/api/timesheets/returned", "/api/timesheets/rates", "/api/overview/monthly",
+    "/api/profile", "/api/advances", "/api/feed", "/api/admin/users", "/api/admin/admins", "/api/admin/audit",
+    "/api/admin/audit/new-admins", "/api/admin/timesheets", "/api/admin/rate-requests", "/api/admin/advances",
+    "/api/admin/notifications", "/api/admin/inquiries", "/api/admin/pending", "/api/admin/activity",
+    "/api/company/settings", "/api/company/logo",
+}
+# Routes that take another record's id in the BODY or QUERY (swept like path ids).
+BODY_OR_QUERY_ID = {("POST", "/api/admin/advances"), ("GET", "/api/admin/advances")}
+# Routes that act only on the caller's own account or company, with no other record's id anywhere.
+OWN_DATA = {
+    ("POST", "/api/auth/login"), ("POST", "/api/auth/change-password"), ("POST", "/api/receipts"),
+    ("POST", "/api/receipts/submit"), ("PUT", "/api/timesheets/weekly"), ("PUT", "/api/timesheets/rates"),
+    ("DELETE", "/api/timesheets/rates/request"), ("POST", "/api/timesheets/{week_start}/attachments"),
+    ("POST", "/api/timesheets/{week_start}/submit"), ("PUT", "/api/profile/contact"), ("POST", "/api/advances"),
+    # Emails are unique across companies by design (one email = one account), so creating an account
+    # with another company's email answers 409 — that is the only cross-company signal, and it is intended.
+    ("POST", "/api/admin/users"), ("POST", "/api/admin/admins"),
+    ("PUT", "/api/company/settings"), ("POST", "/api/company/logo"), ("DELETE", "/api/company/logo"),
+    ("POST", "/api/inquiries"), ("GET", "/api/health"),
+    ("POST", "/api/leads"),  # landing-page leads: platform-level, no company at all
+}
+
+
+def _routes() -> list[tuple[str, str, dict]]:
+    from app.main import app
+    return [(method.upper(), path, op) for path, ops in app.openapi()["paths"].items() for method, op in ops.items()]
+
+
+def test_every_route_is_classified(client: TestClient) -> None:
+    routes = {(m, p) for m, p, _ in _routes()}
+    classified = {(m, p) for m, p in routes if ID_PARAM.search(p)} | BODY_OR_QUERY_ID | OWN_DATA \
+        | {("GET", p) for p in LIST_ROUTES}
+    assert routes - classified == set(), "classify these routes in test_isolation_sweep.py"
+    assert classified - routes == set(), "these classified routes no longer exist"
+
+
+# ---------------------------------------------------------------- the two seeded companies
+@dataclass
+class World:
+    nw: int
+    bp: int
+    actors: dict[str, dict]       # "owner" | "admin" | "user" -> Northwind auth headers
+    bp_owner: dict
+    ids: dict[str, object]        # Bluepeak's records (and Kalven's inquiry), by path parameter
+    advance_ids: dict[str, int]   # Bluepeak's advances by status
+    markers: list[str]            # text that must never appear in Northwind's responses
+    today: date
+
+
+@pytest.fixture()
+def world(client: TestClient, admin_headers: dict, monkeypatch: pytest.MonkeyPatch) -> World:
+    from app import config
+    from app.db import session_factory
+    from app.models import Advance, Company, Inquiry, Receipt, TimesheetSubmission, User
+    from scripts import seed
+    monkeypatch.setenv("APP_ENV", "development")
+    config.get_settings.cache_clear()
+    assert seed.main([]) == 0
+    assert client.post("/api/inquiries", json={"kind": "contact", "topic": "Sales", "name": "Ada Kalven-Lead",
+                                               "email": "ada@example.com", "subject": "Hi", "message": "Hi"}).status_code == 201
+    with session_factory()() as db:
+        companies = {c.slug: c.id for c in db.scalars(select(Company))}
+        bp = companies["bluepeak"]
+        bp_users = list(db.scalars(select(User).where(User.company_id == bp)))
+        jose = next(u for u in bp_users if u.email == "jose.nunez@bluepeak.example")
+        sofia = next(u for u in bp_users if u.role == "admin")
+        pending = db.scalar(select(TimesheetSubmission).where(TimesheetSubmission.company_id == bp,
+                                                              TimesheetSubmission.status == "submitted"))
+        receipt = db.scalar(select(Receipt).where(Receipt.user_id == jose.id, Receipt.submitted_at.is_not(None)))
+        advances = {a.status: a.id for a in db.scalars(select(Advance).where(Advance.company_id == bp))}
+        ids = {"user_id": jose.id, "admin_id": sofia.id, "receipt_id": receipt.id, "submission_id": pending.id,
+               "attachment_id": pending.attachments[0].id, "week_start": pending.week_start.isoformat(),
+               "inquiry_id": db.scalar(select(Inquiry.id))}
+        markers = ["bluepeak", "Bluepeak", ADMIN_EMAIL, "Kalven", "ada@example.com", "Ada Kalven-Lead",
+                   *(u.full_name for u in bp_users), *(u.email for u in bp_users)]
+    actors = {role: login(client, email, seed.SEED_PASSWORD) for role, email in (
+        ("owner", "olivia.hart@northwind.example"), ("admin", "marcus.reed@northwind.example"),
+        ("user", "priya.sharma@northwind.example"))}
+    yield World(nw=companies["northwind"], bp=bp, actors=actors,
+                bp_owner=login(client, "ethan.cole@bluepeak.example", seed.SEED_PASSWORD),
+                ids=ids, advance_ids=advances, markers=markers, today=date.today())
+    config.get_settings.cache_clear()
+
+
+def _leaks(body: str, markers: list[str]) -> list[str]:
+    return [m for m in markers if m in body]
+
+
+def _company_fingerprint(company_id: int) -> list[tuple]:
+    """Everything of one company that a stray write could change."""
+    from app.db import session_factory
+    tables = {"users": "email, full_name, role, is_active, token_version",
+              "timesheet_submissions": "id, status, admin_comment", "receipts": "id, status, total_cents, merchant",
+              "advances": "id, status, amount_cents", "advance_repayments": "id, amount_cents",
+              "employee_profiles": "user_id, employee_code, job_title", "timesheet_attachments": "id, image_path"}
+    with session_factory()() as db:
+        return [(t, *row) for t, cols in tables.items()
+                for row in db.execute(text(f"SELECT {cols} FROM {t} WHERE company_id = :c ORDER BY 1"),
+                                      {"c": company_id}).all()]
+
+
+# ---------------------------------------------------------------- 4. the restricted login
+def test_the_app_runs_as_the_restricted_login(client: TestClient) -> None:
+    from app.config import get_settings
+    from app.db import session_factory
+    with session_factory()() as db:
+        if db.get_bind().dialect.name != "postgresql":
+            pytest.skip("SQLite has no logins or row-level security; run the suite on PostgreSQL for this check")
+        user, superuser, bypass = db.execute(text(
+            "SELECT current_user, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user")).one()
+    assert get_settings().app_db_user, "set APP_DB_USER so the tests run as the restricted login"
+    assert (user, superuser, bypass) == (get_settings().app_db_user, False, False)
+
+
+# ---------------------------------------------------------------- 1. ids in paths, bodies and queries
+def _bodies(w: World) -> dict[str, dict]:
+    today = w.today.isoformat()
+    return {
+        "AccountUpdate": {"full_name": "Hijacked"},
+        "DeleteAccountRequest": {"confirm_email": "jose.nunez@bluepeak.example"},
+        "ProfileAssignmentIn": {"employee_code": "NW-999", "job_title": "Hijacked"},
+        "ActiveUpdate": {"is_active": False},
+        "ReturnTimesheetRequest": {"comment": "Hijacked"},
+        "RateRequestIn": {"hourly_rate_cents": 3000, "overtime_rate_cents": 4500},
+        "RejectRateRequest": {"comment": "Hijacked"},
+        "AdvanceRejectIn": {"comment": "Hijacked"},
+        "AdvancePaidIn": {"paid_on": today, "payment_method": "Cash"},
+        "RepaymentIn": {"amount_cents": 100, "repaid_on": today, "method": "Cash"},
+        "NotificationUpdate": {"notify_timesheets": True, "notify_expenses": True, "notify_advances": True},
+        "InquiryHandledUpdate": {"handled": True},
+        "ReceiptConfirm": {"merchant": "Hijacked", "receipt_date": today, "total_cents": 100,
+                           "line_items": [{"description": "x", "amount_cents": 100, "category": "Other"}]},
+        "AdvanceRecordIn": {"user_id": w.ids["user_id"], "paid_on": today, "payment_method": "Cash",
+                            "category": "Other", "amount_cents": 100, "reason": "Hijacked"},
+    }
+
+
+def _query(op: dict, w: World) -> dict[str, str]:
+    """Valid values for the route's required query parameters (its ids are tested via the path)."""
+    defaults = {"start": (w.today - timedelta(days=60)).isoformat(), "end": w.today.isoformat(),
+                "week_start": w.ids["week_start"], "day": w.today.isoformat()}
+    return {p["name"]: defaults[p["name"]] for p in op.get("parameters", []) if p["in"] == "query" and p.get("required")}
+
+
+def _advance_for(method: str, path: str, w: World) -> int:
+    if path.endswith("/paid"):
+        return w.advance_ids["approved"]
+    if path.endswith("/repayments"):
+        return w.advance_ids["paid"]
+    return w.advance_ids["requested"]  # approve, reject, and an employee cancelling a request
+
+
+def _call(client: TestClient, method: str, path: str, op: dict, w: World, headers: dict):
+    url = path.replace("{week_start}", str(w.ids["week_start"]))
+    for name in ID_PARAM.findall(path):
+        value = _advance_for(method, path, w) if name == "advance_id" else w.ids[name]
+        url = url.replace("{" + name + "}", str(value))
+    body = None
+    ref = op.get("requestBody", {}).get("content", {}).get("application/json", {}).get("schema", {}).get("$ref")
+    if ref:
+        body = _bodies(w)[ref.split("/")[-1]]
+    params = _query(op, w)
+    if (method, path) == ("GET", "/api/admin/advances"):
+        params["user_id"] = str(w.ids["user_id"])  # another company's employee, in the query string
+    return client.request(method, url, headers=headers, json=body, params=params)
+
+
+@pytest.mark.parametrize("actor", ["owner", "admin", "user"])
+def test_another_companys_ids_are_never_found(client: TestClient, world: World, actor: str) -> None:
+    before = _company_fingerprint(world.bp)
+    swept = [(m, p, op) for m, p, op in _routes() if ID_PARAM.search(p) or (m, p) in BODY_OR_QUERY_ID]
+    problems = []
+    for method, path, op in swept:
+        r = _call(client, method, path, op, world, world.actors[actor])
+        admin_route = path.startswith("/api/admin")
+        # The route's own role check may answer first (403); when the actor's role may use the route,
+        # the record must simply not exist for them (404) — never 200, never another error.
+        expected = {404} if (actor == "owner" and admin_route) or (actor == "user" and not admin_route) else {403, 404}
+        leaked = _leaks(r.text, world.markers)
+        if r.status_code not in expected or leaked:
+            problems.append(f"{method} {path}: {r.status_code} {leaked or r.text[:120]}")
+    assert problems == []
+    assert _company_fingerprint(world.bp) == before  # and nothing of Bluepeak's changed
+
+
+# ---------------------------------------------------------------- reading every list
+@pytest.mark.parametrize("actor", ["owner", "admin", "user"])
+def test_lists_show_nothing_of_another_company(client: TestClient, world: World, actor: str) -> None:
+    ops = {p: op for m, p, op in _routes() if m == "GET"}
+    problems = []
+    for path in sorted(LIST_ROUTES):
+        r = client.get(path, headers=world.actors[actor], params=_query(ops[path], world))
+        if r.status_code >= 500 or (leaked := _leaks(r.text, world.markers)):
+            problems.append(f"GET {path}: {r.status_code} {_leaks(r.text, world.markers)}")
+    assert problems == []
+    assert client.get("/api/company/logo", headers=world.actors[actor]).status_code == 404  # Bluepeak has one; Northwind doesn't
+
+
+# ---------------------------------------------------------------- 2. counts and totals are exactly one's own
+def _expected_pending(company_id: int) -> dict[str, int]:
+    from app.db import session_factory
+    sql = {
+        "timesheets": "SELECT count(*) FROM timesheet_submissions s JOIN users u ON u.id = s.user_id "
+                      "WHERE s.company_id = :c AND s.status = 'submitted' AND u.is_active",
+        "rate_requests": "SELECT count(*) FROM users WHERE company_id = :c AND role = 'user' AND is_active "
+                         "AND requested_hourly_rate_cents IS NOT NULL",
+        "advances_to_approve": "SELECT count(*) FROM advances a JOIN users u ON u.id = a.user_id "
+                               "WHERE a.company_id = :c AND a.status = 'requested' AND u.is_active",
+        "advances_to_pay": "SELECT count(*) FROM advances a JOIN users u ON u.id = a.user_id "
+                           "WHERE a.company_id = :c AND a.status = 'approved' AND u.is_active",
+    }
+    with session_factory()() as db:
+        return {k: db.execute(text(q), {"c": company_id}).scalar() for k, q in sql.items()}
+
+
+def _db_rows(sql: str, **params) -> list:
+    from app.db import session_factory
+    with session_factory()() as db:
+        return db.execute(text(sql), params).all()
+
+
+def test_counts_and_totals_are_exactly_the_companys_own(client: TestClient, world: World) -> None:
+    for company_id, headers in ((world.nw, world.actors["owner"]), (world.nw, world.actors["admin"]),
+                                (world.bp, world.bp_owner)):
+        assert client.get("/api/admin/pending", headers=headers).json() == _expected_pending(company_id)
+        employees = {r[0] for r in _db_rows("SELECT email FROM users WHERE company_id = :c AND role = 'user'", c=company_id)}
+        assert {u["email"] for u in client.get("/api/admin/users", headers=headers).json()} == employees
+        waiting = _db_rows("SELECT id FROM timesheet_submissions WHERE company_id = :c AND status = 'submitted'", c=company_id)
+        assert len(client.get("/api/admin/timesheets", headers=headers,
+                              params={"status_filter": "submitted"}).json()) == len(waiting)
+        db_advances = _db_rows("SELECT amount_cents FROM advances WHERE company_id = :c", c=company_id)
+        api_advances = client.get("/api/admin/advances", headers=headers).json()
+        assert (len(api_advances), sum(a["amount_cents"] for a in api_advances)) == \
+            (len(db_advances), sum(r[0] for r in db_advances))
+        requests = _db_rows("SELECT id FROM users WHERE company_id = :c AND role = 'user' "
+                            "AND requested_hourly_rate_cents IS NOT NULL", c=company_id)
+        assert len(client.get("/api/admin/rate-requests", headers=headers).json()) == len(requests)
+
+    # an employee sees exactly their own receipts and advances
+    priya = _db_rows("SELECT id FROM users WHERE email = 'priya.sharma@northwind.example'")[0][0]
+    receipts = _db_rows("SELECT total_cents FROM receipts WHERE user_id = :u", u=priya)
+    mine = client.get("/api/receipts", headers=world.actors["user"]).json()
+    assert (len(mine), sum(r["total_cents"] for r in mine)) == (len(receipts), sum(r[0] for r in receipts))
+    advances = _db_rows("SELECT amount_cents FROM advances WHERE user_id = :u", u=priya)
+    summary = client.get("/api/advances", headers=world.actors["user"]).json()
+    assert sorted(a["amount_cents"] for a in summary["advances"]) == sorted(r[0] for r in advances)

@@ -24,7 +24,7 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
     monkeypatch.setenv("INQUIRY_NOTIFY_TO", "info@example.com, sales@example.com")
     config.get_settings.cache_clear()
     outbox: list[dict] = []
-    monkeypatch.setattr(mailer, "send", lambda to, subject, body, reply_to=None: outbox.append(
+    monkeypatch.setattr(mailer, "send", lambda to, subject, body, reply_to=None, from_name=None: outbox.append(
         {"to": to, "subject": subject, "body": body, "reply_to": reply_to}))
     yield outbox
     config.get_settings.cache_clear()

@@ -6,6 +6,7 @@ import {
 import AccountBalanceWalletOutlinedIcon from '@mui/icons-material/AccountBalanceWalletOutlined'
 import AccountCircleOutlinedIcon from '@mui/icons-material/AccountCircleOutlined'
 import AssessmentOutlinedIcon from '@mui/icons-material/AssessmentOutlined'
+import BusinessOutlinedIcon from '@mui/icons-material/BusinessOutlined'
 import CloudUploadOutlinedIcon from '@mui/icons-material/CloudUploadOutlined'
 import DashboardOutlinedIcon from '@mui/icons-material/DashboardOutlined'
 import HomeOutlinedIcon from '@mui/icons-material/HomeOutlined'
@@ -24,10 +25,10 @@ import { api } from '../api/client'
 import type { PendingCounts } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
 import { homeFor, isAdminRole } from '../auth/roles'
-import { Brand } from './Brand'
+import { CompanyBrand, CompanyTheme } from './CompanyBrand'
 import { SentBackDialog } from './SentBackDialog'
 
-/** Which side of the app a layout serves. The admin portal is open to admins and the super admin. */
+/** Which side of the app a layout serves. The admin portal is open to admins and the owner. */
 type Portal = 'user' | 'admin'
 /** 'auto': whichever portal fits the signed-in person (used by /home, shared by every role). */
 type LayoutRole = Portal | 'auto'
@@ -38,8 +39,10 @@ interface NavItem {
   icon: ReactElement
   /** Other paths that belong to this section (for the active highlight). */
   match?: string[]
-  /** Shown to the super admin only. */
-  superOnly?: boolean
+  /** Shown to the owner only. */
+  ownerOnly?: boolean
+  /** Shown only when the company receives the website's forms (website_inquiries_enabled). */
+  needsInquiries?: boolean
   /** A count shown on the tab (0 = none): items waiting on whoever is signed in. */
   badge?: (c: Counts) => number
 }
@@ -67,10 +70,11 @@ const NAV: Record<Portal, NavItem[]> = {
       badge: (c) => (c.pending ? c.pending.timesheets + c.pending.rate_requests : 0) },
     { to: '/admin/advances', label: 'Advances', icon: <AccountBalanceWalletOutlinedIcon fontSize="small" />,
       badge: (c) => (c.pending ? c.pending.advances_to_approve + c.pending.advances_to_pay : 0) },
-    { to: '/admin/inquiries', label: 'Inquiries', icon: <MailOutlinedIcon fontSize="small" /> },
+    { to: '/admin/inquiries', label: 'Inquiries', icon: <MailOutlinedIcon fontSize="small" />, needsInquiries: true },
     { to: '/admin/activity', label: 'Activity', icon: <InsightsOutlinedIcon fontSize="small" /> },
     { to: '/admin/audit', label: 'Audit', icon: <HistoryOutlinedIcon fontSize="small" /> },
-    { to: '/admin/notifications', label: 'Notifications', icon: <NotificationsOutlinedIcon fontSize="small" />, superOnly: true },
+    { to: '/admin/notifications', label: 'Notifications', icon: <NotificationsOutlinedIcon fontSize="small" />, ownerOnly: true },
+    { to: '/admin/company', label: 'Company', icon: <BusinessOutlinedIcon fontSize="small" />, ownerOnly: true },
   ],
 }
 
@@ -117,68 +121,71 @@ export function Layout({ role: requested }: { role: LayoutRole }) {
   if (!allowed) return <Navigate to={homeFor(user.role)} replace />
 
   const displayName = user.full_name || user.email
-  const nav = NAV[role].filter((n) => !n.superOnly || user.role === 'super_admin')
+  const nav = NAV[role].filter((n) => (!n.ownerOnly || user.role === 'owner')
+    && (!n.needsInquiries || user.company.website_inquiries_enabled))
   const counts: Counts = { actions: actionCount, pending }
 
   return (
-    <Box sx={{ minHeight: '100vh', bgcolor: 'background.default' }}>
-      <AppBar position="sticky" elevation={0} color="inherit"
-        sx={{ bgcolor: (t) => alpha(t.palette.common.white, 0.94), backdropFilter: 'blur(8px)', borderBottom: 1, borderColor: 'divider' }}>
-        <Container maxWidth="lg" disableGutters>
-          <Toolbar sx={{ gap: 2, minHeight: { xs: 60, sm: 64 } }}>
-            <Box component={RouterLink} to="/home" sx={{ textDecoration: 'none', display: 'flex' }}>
-              <Brand size={30} />
-            </Box>
-            {role === 'admin' && (
-              <Typography variant="caption" sx={{ px: 1.25, py: 0.25, borderRadius: 999, bgcolor: 'brand.ink', color: 'common.white', fontWeight: 700, letterSpacing: '0.04em', whiteSpace: 'nowrap' }}>
-                {user.role === 'super_admin' ? 'SUPER ADMIN' : 'ADMIN'}
-              </Typography>
-            )}
-            <Box sx={{ flexGrow: 1 }} />
-            <Stack direction="row" spacing={0.5} sx={{ display: { xs: 'none', md: 'flex' } }}>
+    <CompanyTheme color={user.company.primary_color}>
+      <Box sx={{ minHeight: '100vh', bgcolor: 'background.default' }}>
+        <AppBar position="sticky" elevation={0} color="inherit"
+          sx={{ bgcolor: (t) => alpha(t.palette.common.white, 0.94), backdropFilter: 'blur(8px)', borderBottom: 1, borderColor: 'divider' }}>
+          <Container maxWidth="lg" disableGutters>
+            <Toolbar sx={{ gap: 2, minHeight: { xs: 60, sm: 64 } }}>
+              <Box component={RouterLink} to="/home" sx={{ textDecoration: 'none', display: 'flex', minWidth: 0 }}>
+                <CompanyBrand company={user.company} />
+              </Box>
+              {role === 'admin' && (
+                <Typography variant="caption" sx={{ px: 1.25, py: 0.25, borderRadius: 999, bgcolor: 'brand.ink', color: 'common.white', fontWeight: 700, letterSpacing: '0.04em', whiteSpace: 'nowrap' }}>
+                  {user.role === 'owner' ? 'OWNER' : 'ADMIN'}
+                </Typography>
+              )}
+              <Box sx={{ flexGrow: 1 }} />
+              <Stack direction="row" spacing={0.5} sx={{ display: { xs: 'none', md: 'flex' } }}>
+                {nav.map((n) => <NavButton key={n.to} item={n} active={isActive(n, location.pathname)} count={n.badge?.(counts) ?? 0} />)}
+              </Stack>
+              <IconButton onClick={(e) => setMenuAnchor(e.currentTarget)} aria-label="Account menu" sx={{ ml: 1 }}>
+                <Avatar sx={{ width: 34, height: 34, fontSize: '0.85rem', fontWeight: 700, bgcolor: 'primary.dark' }}>
+                  {initials(displayName)}
+                </Avatar>
+              </IconButton>
+            </Toolbar>
+            {/* Compact nav row on phones and small tablets */}
+            <Stack direction="row" spacing={0.5} sx={{ display: { xs: 'flex', md: 'none' }, px: 1.5, pb: 1, overflowX: 'auto' }}>
               {nav.map((n) => <NavButton key={n.to} item={n} active={isActive(n, location.pathname)} count={n.badge?.(counts) ?? 0} />)}
             </Stack>
-            <IconButton onClick={(e) => setMenuAnchor(e.currentTarget)} aria-label="Account menu" sx={{ ml: 1 }}>
-              <Avatar sx={{ width: 34, height: 34, fontSize: '0.85rem', fontWeight: 700, bgcolor: 'primary.dark' }}>
-                {initials(displayName)}
-              </Avatar>
-            </IconButton>
-          </Toolbar>
-          {/* Compact nav row on phones and small tablets */}
-          <Stack direction="row" spacing={0.5} sx={{ display: { xs: 'flex', md: 'none' }, px: 1.5, pb: 1, overflowX: 'auto' }}>
-            {nav.map((n) => <NavButton key={n.to} item={n} active={isActive(n, location.pathname)} count={n.badge?.(counts) ?? 0} />)}
-          </Stack>
-        </Container>
-      </AppBar>
+          </Container>
+        </AppBar>
 
-      <Menu anchorEl={menuAnchor} open={menuAnchor !== null} onClose={() => setMenuAnchor(null)}
-        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }}>
-        <Box sx={{ px: 2, py: 1, minWidth: 220 }}>
-          <Typography sx={{ fontWeight: 650 }}>{displayName}</Typography>
-          <Typography variant="body2" color="text.secondary">{user.email}</Typography>
-        </Box>
-        <Divider />
-        {role === 'user' && (
-          <MenuItem component={RouterLink} to="/profile" onClick={() => setMenuAnchor(null)}>
-            <ListItemIcon><AccountCircleOutlinedIcon fontSize="small" /></ListItemIcon>
-            My profile
+        <Menu anchorEl={menuAnchor} open={menuAnchor !== null} onClose={() => setMenuAnchor(null)}
+          anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }}>
+          <Box sx={{ px: 2, py: 1, minWidth: 220 }}>
+            <Typography sx={{ fontWeight: 650 }}>{displayName}</Typography>
+            <Typography variant="body2" color="text.secondary">{user.email}</Typography>
+          </Box>
+          <Divider />
+          {role === 'user' && (
+            <MenuItem component={RouterLink} to="/profile" onClick={() => setMenuAnchor(null)}>
+              <ListItemIcon><AccountCircleOutlinedIcon fontSize="small" /></ListItemIcon>
+              My profile
+            </MenuItem>
+          )}
+          <MenuItem component={RouterLink} to="/change-password" onClick={() => setMenuAnchor(null)}>
+            <ListItemIcon><KeyOutlinedIcon fontSize="small" /></ListItemIcon>
+            Change password
           </MenuItem>
-        )}
-        <MenuItem component={RouterLink} to="/change-password" onClick={() => setMenuAnchor(null)}>
-          <ListItemIcon><KeyOutlinedIcon fontSize="small" /></ListItemIcon>
-          Change password
-        </MenuItem>
-        <MenuItem onClick={() => { setMenuAnchor(null); logout() }}>
-          <ListItemIcon><LogoutIcon fontSize="small" /></ListItemIcon>
-          Sign out
-        </MenuItem>
-      </Menu>
+          <MenuItem onClick={() => { setMenuAnchor(null); logout() }}>
+            <ListItemIcon><LogoutIcon fontSize="small" /></ListItemIcon>
+            Sign out
+          </MenuItem>
+        </Menu>
 
-      <Container maxWidth="lg" sx={{ py: { xs: 2.5, sm: 4 } }}>
-        <Outlet />
-      </Container>
-      {role === 'user' && <SentBackDialog />}
-    </Box>
+        <Container maxWidth="lg" sx={{ py: { xs: 2.5, sm: 4 } }}>
+          <Outlet />
+        </Container>
+        {role === 'user' && <SentBackDialog />}
+      </Box>
+    </CompanyTheme>
   )
 }
 
