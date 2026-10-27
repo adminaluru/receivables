@@ -10,9 +10,13 @@
         the company and its temporary password is emailed to them. The previous owner becomes a
         regular admin. An email that belongs to another company is refused (one email = one account).
 
+    python -m scripts.recover_owner update --company kalven [--name "Jo Smith"] [--email jo@example.com]
+        Change the current owner's own name and/or sign-in email (the same person, the same account).
+        An email already used by any account is refused. A new email signs the owner out everywhere.
+
 An owner's password is never typed or shown by someone else, so whenever one is issued, email
 (SMTP_* in .env) must be set up — otherwise nothing changes. Both commands sign the affected
-accounts out everywhere and write an audit entry in the company's trail. The platform admin's own
+accounts out everywhere; every command writes an audit entry in the company's trail. The platform admin's own
 password is set with scripts/platform_admin.py (which uses prompt_password below).
 """
 import argparse
@@ -137,6 +141,44 @@ def reassign(slug: str, email: str, name: str = "") -> int:
     return 0
 
 
+def update(slug: str, name: str | None = None, email: str | None = None) -> int:
+    if name is None and email is None:
+        print("Give --name and/or --email.")
+        return 1
+    with session_factory()() as db:
+        company = _company(db, slug)
+        if company is None:
+            return 1
+        repo = UserRepository(db)
+        owner = repo.get_owner(company.id)
+        if owner is None:
+            print(f"{company.name} has no owner. Use `reassign` to make someone the owner.")
+            return 1
+        new_name = name.strip() if name is not None else owner.full_name
+        new_email = normalise_email(email) if email is not None else owner.email
+        if not new_name:
+            print("The name can't be empty.")
+            return 1
+        if "@" not in new_email:
+            print("Enter a valid email address.")
+            return 1
+        if new_email != owner.email and repo.get_by_email(new_email) is not None:
+            print(f"{new_email} already has an account (one email = one account, across all companies).")
+            return 1
+        changes = audit.diff(full_name=(owner.full_name, new_name), email=(owner.email, new_email))
+        if not changes:
+            print("Nothing to change.")
+            return 0
+        if "email" in changes:
+            owner.token_version += 1  # signs in with the new email from now on
+        owner.full_name, owner.email = new_name, new_email
+        audit.record(db, audit.SYSTEM_RECOVERY_SCRIPT, AuditAction.EDITED, owner, changes)
+        repo.save()
+    print(f"Done. {company.name}'s owner is now {new_name} <{new_email}>."
+          + (" They have been signed out and sign in with the new email." if "email" in changes else ""))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Company owner recovery (server only).")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -146,9 +188,15 @@ def main(argv: list[str] | None = None) -> int:
     reassign_cmd.add_argument("--company", required=True, help="the company's slug, e.g. kalven")
     reassign_cmd.add_argument("--email", required=True)
     reassign_cmd.add_argument("--name", default="", help="the new owner's full name, if their account is created")
+    update_cmd = sub.add_parser("update", help="change the current owner's name and/or email")
+    update_cmd.add_argument("--company", required=True, help="the company's slug, e.g. kalven")
+    update_cmd.add_argument("--name")
+    update_cmd.add_argument("--email")
     args = parser.parse_args(argv)
     if args.command == "reset-password":
         return reset_password(args.company)
+    if args.command == "update":
+        return update(args.company, args.name, args.email)
     return reassign(args.company, args.email, args.name)
 
 

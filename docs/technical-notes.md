@@ -98,7 +98,8 @@ is emailed (no opt-out).
   per company. **Development only** (`APP_ENV=development`): at startup the `ADMIN_EMAIL` account becomes
   the default company's (Kalven's) owner if it has none. In production that never happens: owners are
   created only with `scripts.companies` or `scripts.recover_owner reassign`. Recovery is a server-only script: `python -m scripts.recover_owner reset-password --company kalven`
-  or `… reassign --company kalven --email someone@example.com` (transfers ownership). Both email the
+  or `… reassign --company kalven --email someone@example.com` (transfers ownership), or
+  `… update --company kalven --name "Full Name" --email new@example.com` (the same owner's own name/email). Both email the
   owner a temporary password when one is issued (never typed or shown), so they need SMTP set up.
 - **Platform admins** run the platform and belong to no company. They are managed only with
   `python -m scripts.platform_admin create|reset-password|list`; there is no web sign-in for them yet.

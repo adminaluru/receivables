@@ -363,6 +363,24 @@ def test_recovery_script_resets_and_reassigns(client: TestClient, admin_headers:
     assert not any(e["action"].startswith("recovery") for e in _audit(client, old))
 
 
+def test_recovery_script_updates_the_owners_own_name_and_email(client: TestClient, admin_headers: dict,
+                                                              regular_admin) -> None:
+    from scripts import recover_owner as script
+    assert script.main(["update", "--company", "kalven"]) == 1  # nothing given
+    assert script.main(["update", "--company", "kalven", "--name", "  Pat Owner "]) == 0
+    me = client.get(ME, headers=admin_headers)
+    assert me.status_code == 200 and me.json()["full_name"] == "Pat Owner"  # a new name doesn't sign anyone out
+
+    assert script.main(["update", "--company", "kalven", "--email", "OPS@x.com"]) == 1  # taken by the admin
+    assert script.main(["update", "--company", "kalven", "--email", "Pat@X.com"]) == 0
+    assert client.get(ME, headers=admin_headers).status_code == 401  # a new email signs the owner out
+    owner = login(client, "pat@x.com", ADMIN_PASSWORD)  # same account, same password
+    assert client.get(ME, headers=owner).json()["role"] == "owner"
+    edits = [e for e in _audit(client, owner) if e["actor_email"] == "system (recover_owner.py)"]
+    assert [e["changes"] for e in edits] == [{"email": {"from": ADMIN_EMAIL, "to": "pat@x.com"}},
+                                            {"full_name": {"from": "Administrator", "to": "Pat Owner"}}]
+
+
 def test_migration_moves_account_events_from_activity_log(tmp_path: Path) -> None:
     from alembic import command
     from app.migrations import _config
