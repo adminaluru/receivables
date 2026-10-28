@@ -72,9 +72,16 @@ const NAV: Record<Portal, NavItem[]> = {
       badge: (c) => (c.pending ? c.pending.advances_to_approve + c.pending.advances_to_pay : 0) },
     { to: '/admin/inquiries', label: 'Inquiries', icon: <MailOutlinedIcon fontSize="small" />, needsInquiries: true },
     { to: '/admin/activity', label: 'Activity', icon: <InsightsOutlinedIcon fontSize="small" /> },
+    { to: '/admin/company', label: 'Company', icon: <BusinessOutlinedIcon fontSize="small" />, ownerOnly: true },
+  ],
+}
+
+/** Admin pages reached from the account menu rather than the tab bar. */
+const MENU: Record<Portal, NavItem[]> = {
+  user: [],
+  admin: [
     { to: '/admin/audit', label: 'Audit', icon: <HistoryOutlinedIcon fontSize="small" /> },
     { to: '/admin/notifications', label: 'Notifications', icon: <NotificationsOutlinedIcon fontSize="small" />, ownerOnly: true },
-    { to: '/admin/company', label: 'Company', icon: <BusinessOutlinedIcon fontSize="small" />, ownerOnly: true },
   ],
 }
 
@@ -121,8 +128,10 @@ export function Layout({ role: requested }: { role: LayoutRole }) {
   if (!allowed) return <Navigate to={homeFor(user.role)} replace />
 
   const displayName = user.full_name || user.email
-  const nav = NAV[role].filter((n) => (!n.ownerOnly || user.role === 'owner')
-    && (!n.needsInquiries || user.company.website_inquiries_enabled))
+  const visible = (n: NavItem) => (!n.ownerOnly || user.role === 'owner')
+    && (!n.needsInquiries || user.company.website_inquiries_enabled)
+  const nav = NAV[role].filter(visible)
+  const menu = MENU[role].filter(visible)
   const counts: Counts = { actions: actionCount, pending }
 
   return (
@@ -130,9 +139,10 @@ export function Layout({ role: requested }: { role: LayoutRole }) {
       <Box sx={{ minHeight: '100vh', bgcolor: 'background.default' }}>
         <AppBar position="sticky" elevation={0} color="inherit"
           sx={{ bgcolor: (t) => alpha(t.palette.common.white, 0.94), backdropFilter: 'blur(8px)', borderBottom: 1, borderColor: 'divider' }}>
-          <Container maxWidth="lg" disableGutters>
+          <Container maxWidth="xl" disableGutters>
             <Toolbar sx={{ gap: 2, minHeight: { xs: 60, sm: 64 } }}>
-              <Box component={RouterLink} to="/home" sx={{ textDecoration: 'none', display: 'flex', minWidth: 0 }}>
+              {/* Never squeezed: the tabs move to their own row below when there isn't room (see below). */}
+              <Box component={RouterLink} to="/home" sx={{ textDecoration: 'none', display: 'flex', flexShrink: 0 }}>
                 <CompanyBrand company={user.company} />
               </Box>
               {role === 'admin' && (
@@ -141,7 +151,7 @@ export function Layout({ role: requested }: { role: LayoutRole }) {
                 </Typography>
               )}
               <Box sx={{ flexGrow: 1 }} />
-              <Stack direction="row" spacing={0.5} sx={{ display: { xs: 'none', md: 'flex' } }}>
+              <Stack direction="row" spacing={0.5} sx={{ display: { xs: 'none', xl: 'flex' } }}>
                 {nav.map((n) => <NavButton key={n.to} item={n} active={isActive(n, location.pathname)} count={n.badge?.(counts) ?? 0} />)}
               </Stack>
               <IconButton onClick={(e) => setMenuAnchor(e.currentTarget)} aria-label="Account menu" sx={{ ml: 1 }}>
@@ -150,8 +160,9 @@ export function Layout({ role: requested }: { role: LayoutRole }) {
                 </Avatar>
               </IconButton>
             </Toolbar>
-            {/* Compact nav row on phones and small tablets */}
-            <Stack direction="row" spacing={0.5} sx={{ display: { xs: 'flex', md: 'none' }, px: 1.5, pb: 1, overflowX: 'auto' }}>
+            {/* The tabs in their own row, scrolling if needed, below extra-wide screens: beside the company's
+                logo, "Powered by" and up to 9 tabs they wouldn't fit on one line. */}
+            <Stack direction="row" spacing={0.5} sx={{ display: { xs: 'flex', xl: 'none' }, px: 1.5, pb: 1, overflowX: 'auto' }}>
               {nav.map((n) => <NavButton key={n.to} item={n} active={isActive(n, location.pathname)} count={n.badge?.(counts) ?? 0} />)}
             </Stack>
           </Container>
@@ -174,6 +185,13 @@ export function Layout({ role: requested }: { role: LayoutRole }) {
             <ListItemIcon><KeyOutlinedIcon fontSize="small" /></ListItemIcon>
             Change password
           </MenuItem>
+          {menu.map((m) => (
+            <MenuItem key={m.to} component={RouterLink} to={m.to} onClick={() => setMenuAnchor(null)}
+              selected={isActive(m, location.pathname)}>
+              <ListItemIcon>{m.icon}</ListItemIcon>
+              {m.label}
+            </MenuItem>
+          ))}
           <MenuItem onClick={() => { setMenuAnchor(null); logout() }}>
             <ListItemIcon><LogoutIcon fontSize="small" /></ListItemIcon>
             Sign out

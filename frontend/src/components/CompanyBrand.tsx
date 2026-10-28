@@ -40,7 +40,7 @@ export function useCompanyLogo(company: CompanyBrief | null): string | null {
 export function CompanyBrand({ company }: { company: CompanyBrief }) {
   const logo = useCompanyLogo(company)
   return (
-    <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', minWidth: 0 }}>
+    <Stack spacing={0.25} sx={{ alignItems: 'flex-start', minWidth: 0 }}>
       {logo
         ? <Box component="img" src={logo} alt={company.display_name} sx={{ height: 32, maxWidth: 160, objectFit: 'contain' }} />
         : <Typography noWrap sx={{ fontWeight: 750, fontSize: '1.1rem', letterSpacing: '-0.01em', color: 'text.primary' }}>
@@ -53,8 +53,8 @@ export function CompanyBrand({ company }: { company: CompanyBrief }) {
 
 export function PoweredBy() {
   return (
-    <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center', flexShrink: 0, display: { xs: 'none', sm: 'flex' } }}>
-      <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}>Powered by</Typography>
+    <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center', flexShrink: 0 }}>
+      <Typography variant="caption" sx={{ whiteSpace: 'nowrap', color: 'text.secondary' }}>Powered by</Typography>
       <Box component="img" src={PRODUCT_MARK} alt="" sx={{ width: 16, height: 16 }} />
       <Typography variant="caption" sx={{ fontWeight: 700, color: 'text.secondary' }}>{APP_NAME}</Typography>
     </Stack>
