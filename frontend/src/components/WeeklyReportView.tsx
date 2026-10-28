@@ -58,7 +58,7 @@ export function WeeklyReportView({ load, reviewLink, children, reloadKey = 0, in
             Spent this week
           </Typography>
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={{ xs: 0.5, sm: 3 }} sx={{ alignItems: { sm: 'baseline' } }}>
-            <Typography variant="h3" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+            <Typography variant="h3" sx={{ fontFamily: (t) => t.typography.mono.fontFamily, fontWeight: 500, fontVariantNumeric: 'tabular-nums' }}>
               {formatCents(report.total_cents)}
             </Typography>
             <Typography color="text.secondary">

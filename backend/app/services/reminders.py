@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy.orm import Session
 
 from app import mailer
+from app.branding import PRODUCT_NAME
 from app.config import get_settings
 from app.db import session_factory
 from app.models import Role, TimesheetStatus, User
@@ -70,7 +71,7 @@ def reminder_lines(db: Session, user: User, today: date) -> list[str]:
         lines += ["", "Everything you've logged so far is submitted. Make sure the rest of the week is "
                       "logged and submitted too."]
     link = _link("/timesheets")
-    lines += ["", f"Open your timesheet: {link}" if link else "Open it in Hourwise under Timesheets."]
+    lines += ["", f"Open your timesheet: {link}" if link else f"Open it in {PRODUCT_NAME} under Timesheets."]
     return lines
 
 

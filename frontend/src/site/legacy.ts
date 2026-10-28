@@ -1,9 +1,9 @@
 // Old kalventech.com addresses (comp-profile.html, ...) and the page each one now lives at, so
 // bookmarks and search results keep working after the move. Small on purpose: it is loaded
-// with the app, unlike the page content in pages.ts.
+// with the app, unlike the page content in pages.ts. Targets are Kalven site paths (see paths.ts).
 
 export const LEGACY_ROUTES: Record<string, string> = {
-  'index.html': '/welcome',
+  'index.html': '/',
   'clients-roster.html': '/customers',
   'clients-testimonials.html': '/customers/testimonials',
   'partners.html': '/partners',

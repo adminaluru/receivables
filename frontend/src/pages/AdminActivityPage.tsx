@@ -9,36 +9,9 @@ import { api } from '../api/client'
 import type { ActivitySummary } from '../api/types'
 import { ColumnChart } from '../components/Charts'
 import { PageHeader } from '../components/PageHeader'
+import { activityLabel as label } from '../utils/activity'
 import { formatDay } from '../utils/format'
 
-const EVENT_LABELS: Record<string, string> = {
-  login_success: 'Signed in',
-  login_failed: 'Sign-in failed',
-  login_locked: 'Sign-in blocked (too many tries)',
-  sessions_revoked: 'Signed out on other devices',
-  receipt_uploaded: 'Receipt uploaded',
-  receipt_confirmed: 'Receipt confirmed',
-  receipts_submitted: 'Expenses submitted',
-  timesheet_saved: 'Timesheet saved',
-  timesheet_submitted: 'Timesheet submitted',
-  timesheet_approved: 'Timesheet approved',
-  timesheet_returned: 'Timesheet sent back',
-  timesheet_return_acknowledged: 'Sent-back timesheet acknowledged',
-  timesheets_exported: 'Timesheets downloaded',
-  advance_requested: 'Advance requested',
-  advance_cancelled: 'Advance request cancelled',
-  advance_recorded: 'Advance recorded',
-  advance_approved: 'Advance approved',
-  advance_rejected: 'Advance rejected',
-  advance_paid: 'Advance paid out',
-  advance_repayment_recorded: 'Advance repayment recorded',
-  rates_requested: 'Pay rates requested',
-  rates_approved: 'Pay rates approved',
-  rates_rejected: 'Pay rates rejected',
-  user_created: 'User created',
-  password_reset: 'Password reset',
-}
-const label = (event: string) => EVENT_LABELS[event] ?? event.replace(/_/g, ' ')
 const count = (n: number) => String(n)
 
 export function AdminActivityPage() {
@@ -137,7 +110,7 @@ function Stat({ label: text, value }: { label: string; value: number }) {
   return (
     <div>
       <Typography variant="overline" color="text.secondary">{text}</Typography>
-      <Typography variant="h4" sx={{ fontVariantNumeric: 'tabular-nums' }}>{value}</Typography>
+      <Typography variant="h4" sx={{ fontFamily: (t) => t.typography.mono.fontFamily, fontWeight: 500, fontVariantNumeric: 'tabular-nums' }}>{value}</Typography>
     </div>
   )
 }

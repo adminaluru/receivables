@@ -88,7 +88,7 @@ export function AdvanceTable({ advances, showEmployee = false, actions, empty }:
                   <TableCell><AdvanceStatusChip status={a.status} /></TableCell>
                 </TableRow>
                 <TableRow>
-                  <TableCell colSpan={cols} sx={{ py: 0, bgcolor: isOpen ? 'rgba(47, 91, 211, 0.03)' : undefined }}>
+                  <TableCell colSpan={cols} sx={{ py: 0, bgcolor: isOpen ? 'brand.mist' : undefined }}>
                     <Collapse in={isOpen} unmountOnExit>
                       <Stack spacing={2} sx={{ py: 2.5, px: { sm: 1 } }}>
                         <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', md: 'repeat(4, 1fr)' } }}>

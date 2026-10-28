@@ -12,12 +12,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.agents.receipt_graph import close_graph, get_graph
+from app.branding import PRODUCT_NAME
 from app.config import get_settings
 from app.db import admin_engine, session_factory
 from app.errors import DomainError
 from app.frontend import mount_frontend
 from app.migrations import migrate
-from app.routers import admin, advances, auth, company, feed, inquiries, overview, profile, receipts, reports, timesheets
+from app.routers import admin, advances, auth, company, feed, inquiries, leads, overview, profile, receipts, reports, timesheets
 from app.services import mail_worker, receipt_queue, users
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -72,7 +73,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         close_graph()  # only once no receipt is mid-read (closing it under the worker would fail that receipt)
 
 
-app = FastAPI(title="Hourwise", version="0.2.0", lifespan=lifespan)
+app = FastAPI(title=PRODUCT_NAME, version="0.2.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=get_settings().cors_origin_list,
@@ -99,6 +100,7 @@ app.include_router(feed.router)
 app.include_router(admin.router)
 app.include_router(company.router)
 app.include_router(inquiries.router)
+app.include_router(leads.router)
 
 
 @app.get("/api/health")

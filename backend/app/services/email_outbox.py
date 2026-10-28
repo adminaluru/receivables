@@ -37,16 +37,17 @@ def _now() -> datetime:
 
 
 def queue(to: list[str], subject: str, body: str, kind: str, *, company_id: int | None,
-          contains_secret: bool = False) -> int | None:
+          contains_secret: bool = False, reply_to: str = "") -> int | None:
     """Save the email for sending. None (and nothing saved) when SMTP isn't configured.
     `company_id`: the company the email is about (None only for platform emails).
-    `contains_secret`: the body holds a temporary password; it is wiped once sent or given up."""
+    `contains_secret`: the body holds a temporary password; it is wiped once sent or given up.
+    `reply_to`: where replies should go (e.g. the visitor who filled in a form)."""
     if not to or not mailer.is_configured():
         return None
     with session_factory()() as db:
         email = EmailOutboxRepository(db).add(OutgoingEmail(
             company_id=company_id, kind=kind, to_addresses=", ".join(to), subject=subject, body=body,
-            contains_secret=contains_secret, status=OutboxStatus.PENDING, next_attempt_at=_now(),
+            reply_to=reply_to, contains_secret=contains_secret, status=OutboxStatus.PENDING, next_attempt_at=_now(),
         ))
         return email.id
 
@@ -73,7 +74,7 @@ def deliver(email_id: int) -> bool:
         assert email is not None
         try:
             mailer.send([a.strip() for a in email.to_addresses.split(",") if a.strip()], email.subject, email.body,
-                        from_name=_from_name(db, email.company_id))
+                        reply_to=email.reply_to or None, from_name=_from_name(db, email.company_id))
         except Exception as exc:  # any SMTP or network problem: keep it queued
             email.attempts += 1
             email.last_error = f"{type(exc).__name__}: {exc}"[:2000]
@@ -97,11 +98,12 @@ def deliver(email_id: int) -> bool:
 
 
 def queue_and_send(to: list[str], subject: str, body: str, kind: str, *, company_id: int | None,
-                   contains_secret: bool = False) -> bool:
+                   contains_secret: bool = False, reply_to: str = "") -> bool:
     """Queue the email and try to send it right away; the mail worker retries it if that fails.
     True if it went out now."""
     try:
-        email_id = queue(to, subject, body, kind, company_id=company_id, contains_secret=contains_secret)
+        email_id = queue(to, subject, body, kind, company_id=company_id, contains_secret=contains_secret,
+                         reply_to=reply_to)
         return email_id is not None and deliver(email_id)
     except Exception:  # e.g. the database itself is unreachable: log it, never break the caller
         logger.exception("Could not queue email: %s", subject)

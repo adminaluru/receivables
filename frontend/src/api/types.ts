@@ -558,3 +558,14 @@ export interface PendingCounts {
   advances_to_approve: number
   advances_to_pay: number
 }
+
+/** Book a demo or Ask us anything, from the product landing page. `website` is the honeypot. */
+export interface LeadIn {
+  kind: 'demo' | 'question'
+  name: string
+  email: string
+  company: string
+  consultants_placed: number | null
+  question: string
+  website: string
+}

@@ -499,4 +499,37 @@ class OutgoingEmail(CompanyOwned, Base):
     next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Where replies go (e.g. the visitor who sent a lead). Empty = replies go to the sender.
+    reply_to: Mapped[str] = mapped_column(String(255), default="", server_default="")
 
+
+class LeadKind:
+    DEMO = "demo"          # Book a demo
+    QUESTION = "question"  # Ask us anything
+
+
+class Lead(Base):
+    """A Book a demo or Ask us anything submission from the product's landing page. Platform-level:
+    it belongs to no company (and is never Kalven's), so it has no company_id. The app's database
+    login may only INSERT here (migration 0017), so inserts must not read anything back."""
+    __tablename__ = "leads"
+    __table_args__ = {"implicit_returning": False}  # no INSERT ... RETURNING: that would need SELECT
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(20), index=True)
+    name: Mapped[str] = mapped_column(String(200), default="")
+    email: Mapped[str] = mapped_column(String(255))
+    company: Mapped[str] = mapped_column(String(200), default="")
+    consultants_placed: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    question: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
+
+
+class LeadRateLimit(Base):
+    """One landing-page form submission, for the per-network hourly limit: a keyed hash of the IP
+    (never the IP itself) and when. Rows older than 24 hours are deleted as new ones arrive."""
+    __tablename__ = "lead_rate_limits"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    ip_hash: Mapped[str] = mapped_column(String(64), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)

@@ -114,6 +114,12 @@ is emailed (no opt-out).
   The colour must keep white text readable (contrast at least 3:1) and applies inside the signed-in
   app only. Emails go out as "<sender name> via Hourwisely" (the company name when no sender name is set).
   The product's own logo files are in `brand/`; the ones the app uses are copied to `frontend/public/brand/`.
+- **Landing-page leads** (Book a demo, Ask us anything) belong to no company. The app's restricted
+  login may only **insert** them (migration 0017): reading, changing or deleting leads needs the admin
+  login. The per-network limit (`LEAD_MAX_PER_IP_PER_HOUR`) keeps an HMAC of the visitor's IP in
+  `lead_rate_limits`, never the IP itself, and deletes it after 24 hours; the key is `IP_HASH_SECRET`
+  (empty = derived from `JWT_SECRET`; set your own in production). Behind Cloudflare the limit is only
+  per-visitor once `TRUST_CF_CONNECTING_IP` is set correctly (P4-06).
 - **Uploaded files** live under their company in `UPLOAD_DIR`:
   `companies/<id>/users/<user id>/receipts/…`, `…/timesheets/<week>/…` and `companies/<id>/logo-….png`.
   The database stores the path relative to `UPLOAD_DIR` (never an absolute path), so the folder can move.

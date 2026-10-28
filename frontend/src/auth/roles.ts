@@ -4,8 +4,8 @@ import type { Role, UserOut } from '../api/types'
 
 export const isAdminRole = (role: Role): boolean => role === 'admin' || role === 'owner'
 
-/** Where an account lands after signing in: admins on Users, employees on their profile. */
-export const homeFor = (role: Role): string => (isAdminRole(role) ? '/admin' : '/overview')
+/** Where an account lands after signing in: the shared home page, for every role. */
+export const homeFor = (_role: Role): string => '/home'
 
 /** 'edit' = the sign-in email (and the employee profile); 'edit_name' = the name only. */
 export type AccountAction = 'edit' | 'edit_name' | 'set_active' | 'reset_password' | 'delete'

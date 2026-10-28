@@ -32,14 +32,14 @@ function weekLabel(w: OverviewWeek, o: MonthlyOverview): string {
   return a.getTime() === b.getTime() ? `${month} ${a.getDate()}` : `${month} ${a.getDate()}–${b.getDate()}`
 }
 
-/** Headline number — proportional figures at display size (no tabular-nums). */
+/** Headline number, in the mono font used for every figure. */
 function StatTile({ label, value, detail, accent }: { label: string; value: string; detail?: ReactNode; accent: string }) {
   return (
     <Card sx={{ position: 'relative', overflow: 'hidden' }}>
       <Box sx={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 4, bgcolor: accent }} />
       <CardContent>
         <Typography variant="overline" color="text.secondary">{label}</Typography>
-        <Typography sx={{ fontSize: '1.9rem', fontWeight: 700, letterSpacing: '-0.02em', lineHeight: 1.2 }}>{value}</Typography>
+        <Typography sx={{ fontFamily: (t) => t.typography.mono.fontFamily, fontWeight: 500, fontSize: '1.8rem', lineHeight: 1.2 }}>{value}</Typography>
         {detail && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>{detail}</Typography>}
       </CardContent>
     </Card>

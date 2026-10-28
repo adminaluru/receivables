@@ -8,6 +8,7 @@ from email.utils import formataddr, formatdate, make_msgid
 from app.branding import sender_name
 from app.config import get_settings
 
+
 _TIMEOUT_SECONDS = 20
 
 

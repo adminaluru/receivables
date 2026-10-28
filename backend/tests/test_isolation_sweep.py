@@ -43,6 +43,7 @@ OWN_DATA = {
     ("POST", "/api/admin/users"), ("POST", "/api/admin/admins"),
     ("PUT", "/api/company/settings"), ("POST", "/api/company/logo"), ("DELETE", "/api/company/logo"),
     ("POST", "/api/inquiries"), ("GET", "/api/health"),
+    ("POST", "/api/leads"),  # landing-page leads: platform-level, no company at all
 }
 
 

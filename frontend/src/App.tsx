@@ -16,8 +16,8 @@ import { AdminUserReportPage } from './pages/AdminUserReportPage'
 import { AdminUsersPage } from './pages/AdminUsersPage'
 import { ChangePasswordPage } from './pages/ChangePasswordPage'
 import { DashboardPage } from './pages/DashboardPage'
-import { LandingPage } from './pages/LandingPage'
-import { LoginPage } from './pages/LoginPage'
+import { HomePage } from './pages/HomePage'
+import { SignInPage } from './pages/SignInPage'
 import { NotificationsPage } from './pages/NotificationsPage'
 import { OverviewPage } from './pages/OverviewPage'
 import { ProfilePage } from './pages/ProfilePage'
@@ -25,7 +25,12 @@ import { ReceiptsPage } from './pages/ReceiptsPage'
 import { ReviewPage } from './pages/ReviewPage'
 import { TimesheetPage } from './pages/TimesheetPage'
 import { UploadPage } from './pages/UploadPage'
+import { LandingPage } from './landing/LandingPage'
+import { PrivacyNoticePage } from './landing/PrivacyNoticePage'
+import { KalvenHomePage } from './site/KalvenHomePage'
 import { LEGACY_ROUTES } from './site/legacy'
+import { kalvenTheme } from './site/kalvenTheme'
+import { kalvenPath } from './site/paths'
 import { SiteLayout } from './site/SiteLayout'
 import { theme } from './theme'
 
@@ -34,7 +39,8 @@ const SitePage = lazy(() => import('./site/SitePage'))
 const ContactPage = lazy(() => import('./site/InquiryPages').then((m) => ({ default: m.ContactPage })))
 const AssessmentPage = lazy(() => import('./site/InquiryPages').then((m) => ({ default: m.AssessmentPage })))
 
-/** Every page of the public site except the home page and the two forms. */
+/** Every page of Kalven's public site except its home page and the two forms (site paths: served
+ *  under /kalven, see site/paths.ts). */
 const SITE_PATHS = [
   '/customers', '/customers/testimonials', '/partners',
   '/products/technology', '/products/supply-chain', '/products/operations',
@@ -47,11 +53,20 @@ const SITE_PATHS = [
   '/case-studies/automobile', '/white-papers', '/white-papers/supplier-carrier-management', '/news-events', '/privacy',
 ]
 
+/** Kalven pages used to live at the top level (/company/profile, /welcome, ...). Their old
+ *  addresses redirect to /kalven/..., keeping any ?query and #anchor. */
+const MOVED_SITE_PATHS = ['/contact', '/free-business-assessment', ...SITE_PATHS]
+
+function Redirect({ to }: { to: string }) {
+  const { search, hash, state } = useLocation()
+  return <Navigate to={`${to}${search}${hash}`} replace state={state} />
+}
+
 /** Unknown address: an old kalventech.com page (comp-profile.html, ...) goes to its new home. */
 function NotFound() {
   const { pathname } = useLocation()
   const legacy = LEGACY_ROUTES[pathname.replace(/^\/+/, '').toLowerCase()]
-  return <Navigate to={legacy ?? '/'} replace />
+  return <Navigate to={legacy ? kalvenPath(legacy) : '/'} replace />
 }
 
 export default function App() {
@@ -61,18 +76,30 @@ export default function App() {
       <AuthProvider>
         <BrowserRouter>
           <Routes>
-            <Route element={<SiteLayout />}>
-              <Route path="/welcome" element={<LandingPage />} />
-              <Route path="/contact" element={<ContactPage />} />
-              <Route path="/free-business-assessment" element={<AssessmentPage />} />
-              {SITE_PATHS.map((path) => <Route key={path} path={path} element={<SitePage />} />)}
+            {/* The product's public home page; signed-in visitors see it too, with "Open app". */}
+            <Route path="/" element={<LandingPage />} />
+            <Route path="/privacy-notice" element={<PrivacyNoticePage />} />
+
+            {/* Kalven's public site, under /kalven, keeps its own unchanged look. */}
+            <Route element={<ThemeProvider theme={kalvenTheme}><SiteLayout /></ThemeProvider>}>
+              <Route path={kalvenPath('/')} element={<KalvenHomePage />} />
+              <Route path={kalvenPath('/contact')} element={<ContactPage />} />
+              <Route path={kalvenPath('/free-business-assessment')} element={<AssessmentPage />} />
+              {SITE_PATHS.map((path) => <Route key={path} path={kalvenPath(path)} element={<SitePage />} />)}
             </Route>
-            <Route path="/login" element={<LoginPage />} />
+            <Route path="/welcome" element={<Redirect to={kalvenPath('/')} />} />
+            {MOVED_SITE_PATHS.map((path) => <Route key={path} path={path} element={<Redirect to={kalvenPath(path)} />} />)}
+
+            <Route path="/signin" element={<SignInPage />} />
+            <Route path="/login" element={<Redirect to="/signin" />} />
             <Route path="/change-password" element={<ChangePasswordPage />} />
 
+            {/* Home after sign-in, for every role; the navigation follows who is signed in. */}
+            <Route element={<Layout role="auto" />}>
+              <Route path="/home" element={<HomePage />} />
+            </Route>
+
             <Route element={<Layout role="user" />}>
-              {/* Employees always start on their overview, including when they open the app already signed in. */}
-              <Route path="/" element={<Navigate to="/overview" replace />} />
               <Route path="/profile" element={<ProfilePage />} />
               <Route path="/overview" element={<OverviewPage />} />
               <Route path="/report" element={<DashboardPage />} />
