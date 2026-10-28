@@ -510,8 +510,10 @@ class LeadKind:
 
 class Lead(Base):
     """A Book a demo or Ask us anything submission from the product's landing page. Platform-level:
-    it belongs to no company (and is never Kalven's), so it has no company_id."""
+    it belongs to no company (and is never Kalven's), so it has no company_id. The app's database
+    login may only INSERT here (migration 0017), so inserts must not read anything back."""
     __tablename__ = "leads"
+    __table_args__ = {"implicit_returning": False}  # no INSERT ... RETURNING: that would need SELECT
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     kind: Mapped[str] = mapped_column(String(20), index=True)
@@ -520,5 +522,14 @@ class Lead(Base):
     company: Mapped[str] = mapped_column(String(200), default="")
     consultants_placed: Mapped[int | None] = mapped_column(Integer, nullable=True)
     question: Mapped[str] = mapped_column(Text, default="")
-    ip: Mapped[str] = mapped_column(String(64), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
+
+
+class LeadRateLimit(Base):
+    """One landing-page form submission, for the per-network hourly limit: a keyed hash of the IP
+    (never the IP itself) and when. Rows older than 24 hours are deleted as new ones arrive."""
+    __tablename__ = "lead_rate_limits"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    ip_hash: Mapped[str] = mapped_column(String(64), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)

@@ -13,7 +13,7 @@ router = APIRouter(prefix="/api/leads", tags=["website"])
 
 @router.post("", response_model=LeadAccepted, status_code=status.HTTP_201_CREATED)
 def submit(body: LeadIn, request: Request, background: BackgroundTasks, db: Session = Depends(get_db)) -> LeadAccepted:
-    saved = leads.submit(db, body, client_ip(request))
-    if saved is not None:
-        background.add_task(leads.notify, saved.id)  # after the response: the visitor never waits on email
+    alert = leads.submit(db, body, client_ip(request))
+    if alert is not None:
+        background.add_task(leads.notify, alert)  # after the response: the visitor never waits on email
     return LeadAccepted()

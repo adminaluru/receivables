@@ -27,10 +27,21 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
 
 
 def _leads() -> list:
-    from app.db import session_factory
+    """Read as the ADMIN login: the app's own login may only insert leads."""
+    from sqlalchemy.orm import Session
+
+    from app.db import admin_engine
     from app.models import Lead
-    with session_factory()() as db:
+    with admin_engine() as engine, Session(engine) as db:
         return list(db.query(Lead).order_by(Lead.id))
+
+
+def _rate_rows() -> list[tuple[str, object]]:
+    from sqlalchemy import text
+
+    from app.db import admin_engine
+    with admin_engine() as engine, engine.connect() as conn:
+        return [tuple(r) for r in conn.execute(text("SELECT ip_hash, created_at FROM lead_rate_limits ORDER BY id"))]
 
 
 def test_demo_request_is_saved_and_emailed_with_reply_to_the_visitor(client: TestClient, sent: list[dict]) -> None:
@@ -91,3 +102,45 @@ def test_without_a_platform_contact_leads_are_saved_but_not_emailed(client: Test
 def test_leads_never_reach_the_kalven_inquiry_inbox(client: TestClient, admin_headers: dict, sent: list[dict]) -> None:
     client.post(SUBMIT, json=DEMO)
     assert client.get("/api/admin/inquiries", headers=admin_headers).json() == []
+
+
+# ------------------------------------------------------------------ privacy: hashed IPs, insert-only leads
+def test_the_rate_limit_keeps_a_keyed_hash_never_the_ip(client: TestClient, sent: list[dict]) -> None:
+    from sqlalchemy import inspect
+
+    from app.db import admin_engine
+    from app.services.leads import ip_hash
+    assert client.post(SUBMIT, json=QUESTION).status_code == 201
+    [(stored, _when)] = _rate_rows()
+    assert stored == ip_hash("testclient") and "testclient" not in stored and len(stored) == 64
+    with admin_engine() as engine:
+        assert "ip" not in {c["name"] for c in inspect(engine).get_columns("leads")}  # no raw IP on the lead
+
+
+def test_ip_hashes_older_than_a_day_are_deleted(client: TestClient, sent: list[dict]) -> None:
+    from datetime import datetime, timedelta, timezone
+
+    from sqlalchemy import text
+
+    from app.db import admin_engine
+    old = datetime.now(timezone.utc) - timedelta(hours=25)
+    with admin_engine() as engine, engine.begin() as conn:
+        conn.execute(text("INSERT INTO lead_rate_limits (ip_hash, created_at) VALUES ('old', :t)"), {"t": old})
+    assert client.post(SUBMIT, json=QUESTION).status_code == 201
+    assert [h for h, _ in _rate_rows()] != [] and "old" not in [h for h, _ in _rate_rows()]
+
+
+def test_the_app_login_can_insert_leads_but_never_read_change_or_delete_them(client: TestClient,
+                                                                            sent: list[dict]) -> None:
+    from sqlalchemy import text
+    from sqlalchemy.exc import DatabaseError
+
+    from app.db import session_factory
+    assert client.post(SUBMIT, json=DEMO).status_code == 201  # insert works, as the app's login
+    with session_factory()() as db:
+        if db.get_bind().dialect.name != "postgresql":
+            pytest.skip("SQLite has no logins or grants; run the suite on PostgreSQL for this check")
+    for sql in ("SELECT * FROM leads", "UPDATE leads SET name = 'x'", "DELETE FROM leads"):
+        with session_factory()() as db, pytest.raises(DatabaseError, match="permission denied"):
+            db.execute(text(sql))
+    assert len(_leads()) == 1

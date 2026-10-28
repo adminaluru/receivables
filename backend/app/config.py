@@ -95,6 +95,9 @@ class Settings(BaseSettings):
     platform_contact_email: str = ""
     # Spam brake: lead submissions accepted from one IP address per hour.
     lead_max_per_ip_per_hour: int = Field(default=5, ge=1, le=100)
+    # Key for the hashed IPs kept by the landing-page forms' rate limit (services/leads.ip_hash).
+    # Empty: a key derived from JWT_SECRET. Set your own in production.
+    ip_hash_secret: str = ""
 
     # Address people use to open the app (e.g. https://receivables.example.com), for links in
     # emails. Blank = emails are sent without links.
