@@ -4,13 +4,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ChangeEvent } from 'react'
 import {
-  Alert, Button, Card, CardContent, Dialog, DialogActions, DialogContent, DialogTitle, Divider, Skeleton, Stack, Table,
-  TableBody, TableCell, TableContainer, TableFooter, TableHead, TableRow, TextField, Typography,
+  Alert, Button, Card, CardContent, Dialog, DialogActions, DialogContent, DialogTitle, Divider, MenuItem, Skeleton, Stack,
+  Table, TableBody, TableCell, TableContainer, TableFooter, TableHead, TableRow, TextField, Typography,
 } from '@mui/material'
 import AttachFileIcon from '@mui/icons-material/AttachFile'
 import { useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
-import type { RateStatus, TimesheetHistoryRow, TimesheetSubmission, TimesheetWeek } from '../api/types'
+import type { EntryType, RateStatus, TimesheetHistoryRow, TimesheetSubmission, TimesheetWeek } from '../api/types'
 import { HoursStat, MoneyStat, TimesheetStatusChip } from '../components/common'
 import { PageHeader } from '../components/PageHeader'
 import { ScreenshotGallery } from '../components/ScreenshotGallery'
@@ -18,11 +18,14 @@ import { TimesheetHistoryTable } from '../components/TimesheetHistoryTable'
 import { TimesheetSubmissionsTable } from '../components/TimesheetSubmissionsTable'
 import { WeekNavigator } from '../components/WeekNavigator'
 import {
-  formatDay, formatMinutes, formatPay, hoursInputToMinutes, inputToCents, minutesToInput, toIsoDay, weekFromLink,
+  ENTRY_TYPE_LABEL, formatDay, formatMinutes, formatPay, hoursInputToMinutes, inputToCents, minutesToInput, toIsoDay,
+  weekFromLink,
 } from '../utils/format'
 
 interface Row {
   hours: string
+  /** One type per day: a mixed day (e.g. 4h work + 4h time off) takes its main type, explained in the note. */
+  type: EntryType
   note: string
 }
 
@@ -32,11 +35,12 @@ const ACCEPT = 'image/jpeg,image/png,image/webp,application/pdf,.pdf,.docx,.doc,
 
 // A day logged as 0 hours shows "0"; only a day never entered is blank.
 const rowsFrom = (w: TimesheetWeek): Row[] => w.days.map((d) => ({
-  hours: d.logged && d.minutes === 0 ? '0' : minutesToInput(d.minutes), note: d.note,
+  hours: d.logged && d.minutes === 0 ? '0' : minutesToInput(d.minutes), type: d.entry_type, note: d.note,
 }))
 
-/** Whether the row counts as logged: any hours typed (0 included) or a note. Blank rows are not sent. */
-const isEntered = (r: Row): boolean => r.hours.trim() !== '' || r.note.trim() !== ''
+/** Whether the row counts as logged: any hours typed (0 included), a note, or a type other than work.
+ *  Blank rows are not sent. */
+const isEntered = (r: Row): boolean => r.hours.trim() !== '' || r.note.trim() !== '' || r.type !== 'work'
 
 export function TimesheetPage() {
   const [params] = useSearchParams()
@@ -82,7 +86,7 @@ export function TimesheetPage() {
   const minutes = rows.map((r) => hoursInputToMinutes(r.hours))
   const editable = (i: number) => !week.days[i].locked
   const invalid = minutes.some((m, i) => editable(i) && m === null)
-  const dirty = rows.some((r, i) => editable(i) && (minutes[i] !== week.days[i].minutes
+  const dirty = rows.some((r, i) => editable(i) && (minutes[i] !== week.days[i].minutes || r.type !== week.days[i].entry_type
     || r.note.trim() !== week.days[i].note || isEntered(r) !== week.days[i].logged))
   const enteredTotal = minutes.reduce<number>((sum, m) => sum + (m ?? 0), 0)
   const submissionStatus = new Map(week.submissions.map((s) => [s.id, s.status]))
@@ -144,9 +148,9 @@ export function TimesheetPage() {
       week_start: week.week_start,
       // Blank days are left out (cleared); a day typed as 0 is kept as a logged 0-hour day.
       days: week.days
-        .map((d, i) => ({ work_date: d.work_date, minutes: minutes[i] ?? 0, note: rows[i].note.trim(), i }))
+        .map((d, i) => ({ work_date: d.work_date, minutes: minutes[i] ?? 0, entry_type: rows[i].type, note: rows[i].note.trim(), i }))
         .filter(({ i }) => !week.days[i].locked && isEntered(rows[i]))
-        .map(({ work_date, minutes: m, note }) => ({ work_date, minutes: m, note })),
+        .map(({ i: _i, ...day }) => day),
     }), 'Timesheet saved.')
   }
 
@@ -229,6 +233,7 @@ export function TimesheetPage() {
                 <TableRow>
                   <TableCell>Day</TableCell>
                   <TableCell sx={{ width: 110 }}>Hours</TableCell>
+                  <TableCell sx={{ width: 130 }}>Type</TableCell>
                   <TableCell>Note</TableCell>
                   <TableCell align="right" sx={{ width: 90 }}>Regular</TableCell>
                   <TableCell align="right" sx={{ width: 90 }}>OT</TableCell>
@@ -256,6 +261,21 @@ export function TimesheetPage() {
                       </TableCell>
                       <TableCell sx={{ px: 0.5 }}>
                         <TextField
+                          select
+                          size="small"
+                          fullWidth
+                          value={rows[i].type}
+                          disabled={!editable(i)}
+                          slotProps={{ htmlInput: { 'aria-label': `Type of day on ${d.work_date}` } }}
+                          onChange={(e) => setRow(i, { type: e.target.value as EntryType })}
+                        >
+                          {(Object.keys(ENTRY_TYPE_LABEL) as EntryType[]).map((t) => (
+                            <MenuItem key={t} value={t}>{ENTRY_TYPE_LABEL[t]}</MenuItem>
+                          ))}
+                        </TextField>
+                      </TableCell>
+                      <TableCell sx={{ px: 0.5 }}>
+                        <TextField
                           size="small"
                           fullWidth
                           value={rows[i].note}
@@ -279,6 +299,7 @@ export function TimesheetPage() {
                 <TableRow>
                   <TableCell>Total</TableCell>
                   <TableCell>{formatMinutes(enteredTotal)}</TableCell>
+                  <TableCell />
                   <TableCell />
                   <TableCell align="right" sx={{ color: splitColor }}>{formatMinutes(week.regular_minutes)}</TableCell>
                   <TableCell align="right" sx={{ color: splitColor }}>{formatMinutes(week.overtime_minutes)}</TableCell>

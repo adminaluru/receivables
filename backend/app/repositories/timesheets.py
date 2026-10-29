@@ -45,6 +45,17 @@ class TimesheetRepository:
         self.db.add_all(entries)
         self.db.commit()
 
+    def approved_between(self, user_ids: list[int], first: date, last: date) -> list[TimeEntry]:
+        """Days of approved submissions for these users within first..last, in date order."""
+        if not user_ids:
+            return []
+        return list(self.db.scalars(
+            select(TimeEntry).join(TimesheetSubmission, TimeEntry.submission_id == TimesheetSubmission.id)
+            .where(TimeEntry.user_id.in_(user_ids), TimeEntry.work_date >= first, TimeEntry.work_date <= last,
+                   TimesheetSubmission.status == TimesheetStatus.APPROVED)
+            .order_by(TimeEntry.work_date, TimeEntry.id)
+        ))
+
     def release_entries(self, submission_id: int) -> None:
         """Unlink a sent-back submission's days so they become editable again (not committed)."""
         self.db.execute(update(TimeEntry).where(TimeEntry.submission_id == submission_id).values(submission_id=None))

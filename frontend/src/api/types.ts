@@ -54,6 +54,8 @@ export interface CompanyBrief {
   /** "#rrggbb", or "" for the product's own colour. */
   primary_color: string
   email_sender_name: string
+  /** IANA name, e.g. "America/Chicago". Every policy date uses it. */
+  time_zone: string
 }
 
 /** What the owner sets on the Company page (the logo has its own upload). */
@@ -61,6 +63,7 @@ export interface CompanySettingsIn {
   display_name: string
   primary_color: string
   email_sender_name: string
+  time_zone: string
 }
 
 /** GET /api/auth/me: the signed-in user and their company. */
@@ -97,8 +100,9 @@ export interface AuditEntry {
   actor_email: string
   action: string
   target_id: number | null
+  /** For policy changes (target_role 'policy'): the scope's label, e.g. "Client: Contoso". */
   target_email: string
-  target_role: Role
+  target_role: Role | 'policy'
   changes: Record<string, unknown>
 }
 
@@ -212,9 +216,13 @@ export interface MonthlyOverview {
 }
 
 // Timesheets. Time is always integer minutes.
+/** A day's type. It affects billing only; pay counts every hour the same. One type per day. */
+export type EntryType = 'work' | 'holiday' | 'time_off'
+
 export interface TimeEntryIn {
   work_date: string
   minutes: number
+  entry_type: EntryType
   note: string
 }
 
@@ -226,6 +234,7 @@ export interface TimesheetWeekIn {
 export interface TimesheetDay {
   work_date: string
   minutes: number
+  entry_type: EntryType
   regular_minutes: number
   overtime_minutes: number
   note: string
@@ -309,6 +318,9 @@ export interface TimesheetSubmission {
   total_minutes: number
   regular_minutes: number
   overtime_minutes: number
+  /** Of total_minutes, the holiday and time-off hours (the rest is work). */
+  holiday_minutes: number
+  time_off_minutes: number
   hourly_rate_cents: number | null
   overtime_rate_cents: number | null
   regular_pay_cents: number | null
@@ -568,4 +580,185 @@ export interface LeadIn {
   consultants_placed: number | null
   question: string
   website: string
+}
+
+// ---------------------------------------------------------------- clients and assignments (Phase 2)
+export type PartyType = 'client' | 'prime_vendor' | 'sub_vendor' | 'end_client_reference'
+
+export interface PartyIn {
+  name: string
+  type: PartyType
+  legal_name: string
+  address: string
+  /** The party this one works through (vendor chains). */
+  parent_party_id: number | null
+}
+
+export interface Party extends PartyIn {
+  id: number
+  created_at: string
+}
+
+export interface AssignmentIn {
+  user_id: number
+  party_id: number
+  start_date: string
+  /** null = ongoing. */
+  end_date: string | null
+}
+
+export interface Assignment extends AssignmentIn {
+  id: number
+  user_name: string
+  user_email: string
+  party_name: string
+}
+
+// ---------------------------------------------------------------- policies (Phase 2)
+export type PolicyScope = 'company' | 'party' | 'assignment'
+export type PolicySource = 'default' | PolicyScope
+
+/** One field of the policy registry (backend app/policy/fields.py). */
+export interface PolicyField {
+  name: string
+  group: string
+  group_label: string
+  label: string
+  kind: 'int' | 'bool' | 'choice' | 'date' | 'decimal' | 'money' | 'text' | 'text_list' | 'choice_list' | 'int_list'
+    | 'autonomy' | 'number_format' | 'currency'
+  default: unknown
+  levels: PolicyScope[]
+  choices: string[]
+  nullable: boolean
+  minimum: string | null
+  maximum: string | null
+  help: string
+}
+
+export interface PolicyValue {
+  name: string
+  value: unknown
+  /** Where the value comes from. */
+  source: PolicySource
+}
+
+export interface PolicyVersion {
+  id: number
+  version: number
+  effective_from: string
+  /** Only the fields set at this level. */
+  values: Record<string, unknown>
+  reason: string
+  created_by_email: string
+  created_at: string
+  status: 'in_force' | 'scheduled' | 'past' | 'replaced'
+  replaced_by_version: number | null
+}
+
+export interface PolicyDetail {
+  scope: PolicyScope
+  scope_id: number | null
+  label: string
+  today: string
+  as_of: string
+  values: PolicyValue[]
+  version_ids: Record<string, number | null>
+  /** Newest first. */
+  versions: PolicyVersion[]
+  can_edit: boolean
+}
+
+export interface PolicyScopeSummary {
+  scope: PolicyScope
+  scope_id: number | null
+  label: string
+  summary: string
+  version: number | null
+  scheduled_from: string | null
+}
+
+export interface PolicyPartySummary extends PolicyScopeSummary {
+  assignments: PolicyScopeSummary[]
+}
+
+export interface PolicyScopes {
+  company: PolicyScopeSummary
+  parties: PolicyPartySummary[]
+}
+
+/** A change = the version in force on effective_from + `changes`, minus the `reset` fields. */
+export interface PolicyChangeIn {
+  effective_from: string
+  changes: Record<string, unknown>
+  reset: string[]
+}
+
+export interface PolicyVersionIn extends PolicyChangeIn {
+  reason: string
+  /** From the preview: the save is refused (409) if any level feeding it changed since. */
+  preview_token: number | null
+}
+
+export interface PolicyChangeLine {
+  name: string
+  label: string
+  before: unknown
+  after: unknown
+  before_source: PolicySource
+  after_source: PolicySource
+}
+
+export interface PolicyItemChange {
+  field: 'deadline' | 'voids' | 'due' | 'aging' | 'regular' | 'overtime' | 'holiday' | 'time_off'
+  label: string
+  kind: 'date' | 'due' | 'days' | 'minutes' | 'bool'
+  before: string | number | boolean | null
+  after: string | number | boolean | null
+}
+
+export interface PolicyOpenItem {
+  assignment_id: number
+  person: string
+  client: string
+  period_start: string
+  period_end: string
+  approximate: boolean
+  changes: PolicyItemChange[]
+}
+
+export interface PolicyPeriodChange {
+  assignment_id: number
+  person: string
+  client: string
+  approximate: boolean
+  before: string[]
+  after: string[]
+}
+
+export interface BillableHours {
+  regular_minutes: number
+  overtime_minutes: number
+  holiday_minutes: number
+  time_off_minutes: number
+}
+
+/** The dry run: nothing is saved. */
+export interface PolicyPreview {
+  scope: PolicyScope
+  scope_id: number | null
+  label: string
+  effective_from: string
+  evaluated_on: string
+  due_date_label: string
+  preview_token: number
+  replaces: number[]
+  changes: PolicyChangeLine[]
+  open_items: number
+  affected_items: number
+  approximate_items: number
+  items: PolicyOpenItem[]
+  period_changes: PolicyPeriodChange[]
+  hours_before: BillableHours
+  hours_after: BillableHours
+  notes: string[]
 }

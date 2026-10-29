@@ -166,7 +166,7 @@ def _advance_item(a: Advance) -> FeedItem:
         kind="advance", key=f"advance-{a.id}", title=f"Advance · {a.category}",
         detail=f"{_money(a.amount_cents)}" + (f" · {a.reason}" if a.reason else ""),
         status=a.status, status_label=label, next_action=nxt, action=action, comment=a.admin_comment,
-        link="/overview", happened_at=_latest(a.requested_at, a.decided_at, a.paid_on, *(r.created_at for r in a.repayments)),
+        link="/advances", happened_at=_latest(a.requested_at, a.decided_at, a.paid_on, *(r.created_at for r in a.repayments)),
     )
 
 

@@ -1,3 +1,5 @@
+import type { EntryType } from '../api/types'
+
 // Money and date helpers. Dates from the API are plain 'YYYY-MM-DD' strings with no time
 // zone; parse them as local calendar dates so they never shift a day in any country.
 
@@ -37,6 +39,18 @@ export function inputToCents(value: string): number | null {
 const MAX_DAY_MINUTES = 24 * 60
 
 /** 510 -> '8.5h', 0 -> '0h'. */
+/** A day's type as people read it (work / holiday / time off). */
+export const ENTRY_TYPE_LABEL: Record<EntryType, string> = { work: 'Work', holiday: 'Holiday', time_off: 'Time off' }
+
+/** "+ 8h holiday · 4h time off" for a submission's non-work hours, or '' when it is all work. */
+export function nonWorkSummary(s: { holiday_minutes: number, time_off_minutes: number }): string {
+  const parts = [
+    s.holiday_minutes ? `${formatMinutes(s.holiday_minutes)} holiday` : '',
+    s.time_off_minutes ? `${formatMinutes(s.time_off_minutes)} time off` : '',
+  ].filter(Boolean)
+  return parts.length ? `+ ${parts.join(' · ')}` : ''
+}
+
 export const formatMinutes = (minutes: number): string => `${Number((minutes / 60).toFixed(2))}h`
 
 /** 510 -> '8.5', 0 -> '' (an empty box reads better than 0 in the weekly grid). */

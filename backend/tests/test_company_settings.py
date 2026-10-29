@@ -109,3 +109,16 @@ def test_emails_go_out_as_the_companys_sender_name(client: TestClient, admin_hea
         client.post("/api/admin/admins", headers=admin_headers,
                     json={"email": "lead2@x.com", "first_name": "Lead", "last_name": "Two"})
     assert [m["from_name"] for m in sent] == ["Kalven Tech via Hourwisely"]
+
+
+def test_time_zone_defaults_to_central_and_the_owner_changes_it(client: TestClient, admin_headers: dict,
+                                                                  acme: dict) -> None:
+    assert client.get(SETTINGS, headers=admin_headers).json()["time_zone"] == "America/Chicago"
+    r = client.put(SETTINGS, headers=admin_headers, json={**VALID, "time_zone": "America/New_York"})
+    assert r.status_code == 200 and r.json()["time_zone"] == "America/New_York"
+    # leaving it out keeps it (older clients don't send it)
+    assert client.put(SETTINGS, headers=admin_headers, json=VALID).json()["time_zone"] == "America/New_York"
+    for bad in ("Mars/Olympus", "", "../etc/passwd", "EST5EDT; DROP"):
+        assert client.put(SETTINGS, headers=admin_headers, json={**VALID, "time_zone": bad}).status_code == 400, bad
+    assert client.get("/api/auth/me", headers=admin_headers).json()["company"]["time_zone"] == "America/New_York"
+    assert client.get(SETTINGS, headers=acme["owner"]).json()["time_zone"] == "America/Chicago"  # its own, untouched

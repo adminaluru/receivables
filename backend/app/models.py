@@ -1,7 +1,10 @@
 """ORM models. All money is stored as integer cents — never floats."""
 from datetime import date, datetime, timezone
 
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
+from sqlalchemy import (
+    JSON, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text,
+)
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -21,6 +24,9 @@ class Role:
 
 
 _ONLY_OWNER_ROWS = text("role = 'owner'")
+
+
+DEFAULT_TIME_ZONE = "America/Chicago"
 
 
 class CompanyStatus:
@@ -45,6 +51,8 @@ class Company(Base):
     # Receives the public website's Contact Us / Free Business Assessment forms. At most one
     # company (enforced by the database); only Kalven for now.
     website_inquiries_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    # IANA time zone; every policy date (billing periods, deadlines, due dates) is in it.
+    time_zone: Mapped[str] = mapped_column(String(64), default=DEFAULT_TIME_ZONE, server_default=DEFAULT_TIME_ZONE)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
 
@@ -167,6 +175,13 @@ class LineItem(CompanyOwned, Base):
     receipt: Mapped[Receipt] = relationship(back_populates="line_items")
 
 
+class EntryType:
+    WORK = "work"
+    HOLIDAY = "holiday"
+    TIME_OFF = "time_off"
+    ALL = (WORK, HOLIDAY, TIME_OFF)
+
+
 class TimeEntry(CompanyOwned, Base):
     """Hours worked on one day — one row per user per day. Time is integer minutes, never floats.
     Regular/overtime are NOT stored: they depend on the whole week and are computed on read."""
@@ -178,6 +193,9 @@ class TimeEntry(CompanyOwned, Base):
     work_date: Mapped[date] = mapped_column(Date)
     week_start: Mapped[date] = mapped_column(Date, index=True)  # Sunday of the work date's week
     minutes: Mapped[int] = mapped_column(Integer)
+    # EntryType. Affects billing only (holidays and time off never count toward billing overtime);
+    # pay counts every minute as before (D-18). One type per day for now (tracker P2-14).
+    entry_type: Mapped[str] = mapped_column(String(20), default=EntryType.WORK, server_default=EntryType.WORK)
     note: Mapped[str] = mapped_column(String(500), default="")
     # The submission this day was sent in. NULL = not submitted yet (editable).
     # Cleared again if the admin sends that submission back.
@@ -216,6 +234,9 @@ class TimesheetSubmission(CompanyOwned, Base):
     total_minutes: Mapped[int] = mapped_column(Integer, default=0)
     regular_minutes: Mapped[int] = mapped_column(Integer, default=0)
     overtime_minutes: Mapped[int] = mapped_column(Integer, default=0)
+    # Of total_minutes, the holiday and time-off hours (the rest is work).
+    holiday_minutes: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    time_off_minutes: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     # Pay rates in force when submitted (cents per hour) and the resulting pay. NULL = rates not set.
     hourly_rate_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
     overtime_rate_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -278,6 +299,11 @@ class AuditAction:
     PROMOTED_TO_OWNER = "promoted_to_owner"                  # startup, when the default company had no owner
     RECOVERY_PASSWORD_RESET = "recovery_password_reset"      # scripts/recover_owner.py
     RECOVERY_REASSIGNED = "recovery_reassigned"              # scripts/recover_owner.py
+    POLICY_VERSION_CREATED = "policy_version_created"        # target_role "policy" (AUDIT_POLICY_TARGET)
+
+
+# audit_log.target_role of policy changes: the target is a policy scope (labelled in target_email), not an account.
+AUDIT_POLICY_TARGET = "policy"
 
 
 class AuditEntry(CompanyOwned, Base):
@@ -533,3 +559,87 @@ class LeadRateLimit(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     ip_hash: Mapped[str] = mapped_column(String(64), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
+
+
+# ---------------------------------------------------------------- parties and assignments (Phase 2)
+class PartyType:
+    CLIENT = "client"
+    PRIME_VENDOR = "prime_vendor"
+    SUB_VENDOR = "sub_vendor"
+    END_CLIENT_REFERENCE = "end_client_reference"  # the end client named on paperwork, never billed directly
+    ALL = (CLIENT, PRIME_VENDOR, SUB_VENDOR, END_CLIENT_REFERENCE)
+
+
+class Party(CompanyOwned, Base):
+    """A company the firm bills or works through. parent_party_id links a vendor chain (e.g. an end
+    client reached via a prime vendor); the chain logic comes in Phase 3."""
+    __tablename__ = "parties"
+    __table_args__ = (
+        UniqueConstraint("company_id", "name", name="uq_party_company_name"),
+        CheckConstraint("type IN ('client', 'prime_vendor', 'sub_vendor', 'end_client_reference')",
+                        name="ck_party_type"),
+        CheckConstraint("parent_party_id IS NULL OR parent_party_id <> id", name="ck_party_not_own_parent"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    type: Mapped[str] = mapped_column(String(30))
+    legal_name: Mapped[str] = mapped_column(String(200), default="")
+    address: Mapped[str] = mapped_column(Text, default="")
+    # No ON DELETE rule: checked at the end of each statement, so a whole chain can go in one DELETE.
+    parent_party_id: Mapped[int | None] = mapped_column(ForeignKey("parties.id"), nullable=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
+
+
+class Assignment(CompanyOwned, Base):
+    """An employee placed with a party from start_date to end_date (None = ongoing). One person may
+    have overlapping assignments. Rates, POs and the link to time entries come in Phase 3."""
+    __tablename__ = "assignments"
+    __table_args__ = (CheckConstraint("end_date IS NULL OR end_date >= start_date", name="ck_assignment_dates"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    party_id: Mapped[int] = mapped_column(ForeignKey("parties.id", ondelete="RESTRICT"), index=True)
+    start_date: Mapped[date] = mapped_column(Date)
+    end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
+
+
+class PolicyScope:
+    COMPANY = "company"
+    PARTY = "party"
+    ASSIGNMENT = "assignment"
+    ALL = (COMPANY, PARTY, ASSIGNMENT)  # also the resolution order: the most specific wins
+
+
+class PolicyVersion(CompanyOwned, Base):
+    """One dated version of a scope's billing rules (app/policy). Immutable: the database refuses
+    UPDATE and DELETE (migration 0019); a newer version replaces it instead. `values` is sparse:
+    only the fields set at this scope (app/policy/fields.py); the rest is inherited. The author is
+    copied in as plain values, so versions outlive accounts."""
+    __tablename__ = "policy_versions"
+    __table_args__ = (
+        UniqueConstraint("company_id", "scope_key", "version", name="uq_policy_scope_version"),
+        CheckConstraint(
+            "(scope = 'company' AND party_id IS NULL AND assignment_id IS NULL) OR "
+            "(scope = 'party' AND party_id IS NOT NULL AND assignment_id IS NULL) OR "
+            "(scope = 'assignment' AND assignment_id IS NOT NULL AND party_id IS NULL)",
+            name="ck_policy_scope_shape"),
+        CheckConstraint("version >= 1", name="ck_policy_version_positive"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    scope: Mapped[str] = mapped_column(String(20))
+    scope_key: Mapped[str] = mapped_column(String(40))  # "company", "party:12", "assignment:7"
+    party_id: Mapped[int | None] = mapped_column(ForeignKey("parties.id", ondelete="RESTRICT"), nullable=True, index=True)
+    assignment_id: Mapped[int | None] = mapped_column(
+        ForeignKey("assignments.id", ondelete="RESTRICT"), nullable=True, index=True)
+    version: Mapped[int] = mapped_column(Integer)
+    values: Mapped[dict] = mapped_column(JSON().with_variant(JSONB(), "postgresql"))
+    effective_from: Mapped[date] = mapped_column(Date)
+    reason: Mapped[str] = mapped_column(Text)
+    created_by_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_by_email: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)

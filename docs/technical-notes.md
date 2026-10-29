@@ -22,6 +22,7 @@ backend/
     receipts.py         receipt state changes (shared by workflow AND agent nodes)
     reports.py          weekly report assembly
   repositories/   the ONLY place SQLAlchemy queries run
+  policy/         billing rules: field registry, resolution, periods, engine, dry run (pure; no HTTP)
   agents/         LangGraph pipeline: extract → validate → categorize → [pause for review] → save
   llm/            provider-agnostic model factory + prompts (+ offline mock)
   models.py, db.py      ORM tables + one shared engine  → PostgreSQL (pg8000 driver)
@@ -75,6 +76,29 @@ completes and never blocks or fails a submission.
 **Activity log** (admin → Activity): who signed in and what they did, per day — stored in the
 app's own database, counts only (no passwords or receipt content). Account management actions are
 not here; they are in the audit trail.
+
+**Clients, assignments and policies** (Phase 2; brief in [phase2-policy-brief.md](phase2-policy-brief.md)):
+- **Parties** (Billing → Clients and assignments) are clients and vendors; `parent_party_id` links a
+  vendor chain (followed from Phase 3). **Assignments** link an employee to a party with start/end
+  dates; one person may have overlapping assignments. Both are company tables with row-level security
+  (migration 0018). Time entries are linked to assignments in Phase 3.
+- **Day type:** each timesheet day is `work`, `holiday` or `time_off` (one type per day for now). It
+  affects billing only: pay counts every minute as before (D-18). Approvers see totals by type.
+- **Company time zone** (`companies.time_zone`, Admin → Company): every policy date uses it.
+- **Policies** (Admin → Policies): the fields, their types, defaults and allowed levels are in
+  `app/policy/fields.py`. Resolution (`app/policy/resolve.py`) goes platform default → company →
+  client → assignment; the most specific level that sets a field wins, and every result names the
+  source and version id of each level. Each level is one versioned set (`policy_versions`, migration
+  0019): versions are immutable (database triggers), start on `effective_from` (today or later; only a
+  level's first version may start in the past), and a later version replaces any not yet started.
+  The engine (`app/policy/engine.py`, `periods.py`) works in minutes and cents and rounds half-up once
+  per line. Only the owner edits the company level; admins edit clients and assignments; regular users
+  can't read policies. Every change is audited.
+- **Dry run:** before saving, the preview shows which dates change on open items (an assignment's
+  billing period that ended in the last `OPEN_ITEM_DAYS` = 120 days with approved hours). A save
+  refuses (409) if any level that fed the preview got a new version since.
+- **Times from the database:** PostgreSQL returns times in the session's time zone, SQLite returns
+  them naive. Always pass them through `app.timeutil.as_utc()` before taking a date.
 
 **Roles and account management** (rules in `backend/app/permissions.py`, enforced on every route):
 
@@ -306,3 +330,9 @@ python -m scripts.eval_providers --images C:\path\to\receipts --labels C:\path\t
 - The month overview's pay figure splits overtime by day, so for a week that crosses a month
   boundary the pay shown per month can differ slightly from the weekly figure (weekly is exact).
 - LangGraph review checkpoints use a small SQLite file (`backend/data/checkpoints.db`).
+
+## Known Phase 2 limits (planned for Phase 3)
+- One day type per day: a mixed day (work + time off) is recorded as its main type with a note (P2-14).
+- Vendor chains are stored but not followed: a prime vendor's policy is not inherited by its clients.
+- Dry-run results for overlapping assignments are approximate until time entries link to assignments.
+- Reminder emails use the global `REMINDER_TIMEZONE`, not each company's time zone (P2-13).

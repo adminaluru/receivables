@@ -110,7 +110,7 @@ export function ReviewPage() {
     setError('')
     try {
       await api.confirmReceipt(receiptId, payload)
-      navigate('/overview', { replace: true })
+      navigate('/home', { replace: true })
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save')
     } finally {

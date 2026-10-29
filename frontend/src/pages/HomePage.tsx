@@ -1,16 +1,23 @@
-// Home after sign-in (/home), for every role. Real data only: what is waiting for this person,
-// this week's totals, and recent activity they're allowed to see. Panels for features that don't
-// exist yet are left out rather than shown with made-up numbers.
+// Home after sign-in (/home), for every role. Real data only. Consultants get the "This week" home
+// (UI spec 4.1) with this month's overview under it; admins and the owner see what is waiting for them
+// and recent activity (4.2, until the agent inbox). Panels for features that don't exist yet are left
+// out rather than shown with made-up numbers.
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Alert, Box, Button, Card, CardContent, Chip, Skeleton, Stack, Typography } from '@mui/material'
+import { Alert, Box, Button, Card, CardContent, LinearProgress, Skeleton, Stack, Typography } from '@mui/material'
 import { Link as RouterLink } from 'react-router-dom'
 import { api } from '../api/client'
-import type { ActivityEvent, FeedItem, PendingCounts, TimesheetWeek, UserOut, WeeklyReport } from '../api/types'
+import type {
+  ActivityEvent, AdvanceSummary, FeedItem, PendingCounts, ReceiptOut, TimesheetDay, TimesheetStatus, TimesheetWeek, UserOut,
+} from '../api/types'
 import { useAuth } from '../auth/AuthContext'
 import { isAdminRole } from '../auth/roles'
+import { StatusChip, SubmittedChip, TimesheetStatusChip } from '../components/common'
+import { MonthlyOverviewView } from '../components/MonthlyOverviewView'
 import { activityLabel } from '../utils/activity'
-import { formatCents, formatMinutes, formatPay, formatWhen, toIsoDay } from '../utils/format'
+import {
+  addDays, ENTRY_TYPE_LABEL, formatCents, formatDay, formatWhen, parseDay, toIsoDay, weekdayShort,
+} from '../utils/format'
 
 const RECENT = 6
 
@@ -56,77 +63,172 @@ function Loading() {
   return <Stack spacing={1}><Skeleton height={28} /><Skeleton height={28} /><Skeleton height={28} /></Stack>
 }
 
-// ---------------------------------------------------------------- employees
-function EmployeeHome() {
+// ---------------------------------------------------------------- employees (UI spec 4.1, "This week")
+const hours = (minutes: number) => (minutes / 60).toFixed(1)
+const loadMonth = (day: string) => api.myMonthlyOverview(day)
+
+/** "Oct 25–31", or "Oct 25 – Nov 1" across months. */
+function weekRange(start: string, end: string): string {
+  const a = parseDay(start)
+  const b = parseDay(end)
+  return a.getMonth() === b.getMonth() ? `${formatDay(start)}–${b.getDate()}` : `${formatDay(start)} – ${formatDay(end)}`
+}
+
+/** Where the week stands: sent back wins, then days not submitted, then the latest submission. */
+function weekStatus(week: TimesheetWeek): TimesheetStatus | null {
+  if (week.submissions.some((s) => s.status === 'returned')) return 'returned'
+  if (week.pending_minutes > 0) return 'draft'
+  return week.submissions.at(-1)?.status ?? null
+}
+
+const COUNT_WORDS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine']
+
+/** The one line under the greeting. */
+function statusLine(waiting: number): string {
+  if (waiting === 0) return 'Nothing needs you right now. Everything is on track.'
+  const n = COUNT_WORDS[waiting] ?? String(waiting)
+  return `${n} thing${waiting === 1 ? ' needs' : 's need'} a moment from you. Everything else is on track.`
+}
+
+function DayTile({ day, today }: { day: TimesheetDay, today: boolean }) {
+  const other = day.logged && day.entry_type !== 'work'
+  const value = !day.logged ? '–' : other ? ENTRY_TYPE_LABEL[day.entry_type] : hours(day.minutes)
+  return (
+    <Box sx={{ p: 1.5, borderRadius: 1, textAlign: 'center', bgcolor: day.logged ? 'brand.success.bg' : 'background.default',
+      outline: today ? '2px solid' : 'none', outlineColor: 'primary.main' }}>
+      <Typography variant="body2" color="text.secondary">{weekdayShort(day.work_date)}</Typography>
+      <Typography variant="mono" sx={{ display: 'block', fontSize: other ? '0.8rem' : '1.1rem' }}>{value}</Typography>
+    </Box>
+  )
+}
+
+function ThisWeek({ week, client }: { week: TimesheetWeek, client: string }) {
+  const [today] = useState(() => toIsoDay(new Date()))
+  const target = week.weekly_regular_minutes
+  const status = weekStatus(week)
+  // Monday to Friday, plus a weekend day only when something was logged on it.
+  const days = week.days.filter((d) => {
+    const wd = parseDay(d.work_date).getDay()
+    return (wd >= 1 && wd <= 5) || d.logged
+  })
+  return (
+    <Card component="section" aria-label="This week">
+      <CardContent sx={{ p: { xs: 2, sm: 3 } }}>
+        <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center', gap: 1, mb: 1.5 }}>
+          <Typography variant="h6" component="h2">This week · {weekRange(week.week_start, week.week_end)}</Typography>
+          {status && <TimesheetStatusChip status={status} />}
+        </Stack>
+        <Typography color="text.secondary">
+          <Typography component="span" variant="mono" sx={{ fontSize: '2.25rem', color: 'text.primary', mr: 1 }}>
+            {hours(week.total_minutes)}
+          </Typography>
+          of {hours(target)} hours logged{client ? ` · ${client}` : ''}
+        </Typography>
+        <LinearProgress variant="determinate" value={target ? Math.min(100, (week.total_minutes / target) * 100) : 0}
+          aria-label="Hours logged of the week’s target" sx={{ height: 8, borderRadius: 999, my: 2 }} />
+        <Box sx={{ display: 'grid', gap: 1, gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))`, mb: 2.5 }}>
+          {days.map((d) => <DayTile key={d.work_date} day={d} today={d.work_date === today} />)}
+        </Box>
+        <Stack direction="row" spacing={1.5} sx={{ flexWrap: 'wrap', rowGap: 1 }}>
+          <Button component={RouterLink} to="/timesheets" variant="contained" color="secondary">Log today’s hours</Button>
+          <Button component={RouterLink} to="/upload" variant="outlined">Snap a receipt</Button>
+        </Stack>
+      </CardContent>
+    </Card>
+  )
+}
+
+function EmployeeHome({ onWaiting }: { onWaiting: (n: number) => void }) {
   const [feed, setFeed] = useState<FeedItem[] | null>(null)
   const [week, setWeek] = useState<TimesheetWeek | null>(null)
-  const [report, setReport] = useState<WeeklyReport | null>(null)
+  const [lastWeek, setLastWeek] = useState<TimesheetWeek | null>(null)
+  const [receipts, setReceipts] = useState<ReceiptOut[] | null>(null)
+  const [client, setClient] = useState('')
+  const [advances, setAdvances] = useState<AdvanceSummary | null>(null)
   const [error, setError] = useState('')
 
   useEffect(() => {
     const today = toIsoDay(new Date())
-    Promise.all([api.myFeed(), api.myTimesheet(today), api.myWeeklyReport(today)])
-      .then(([f, w, r]) => { setFeed(f); setWeek(w); setReport(r) })
+    Promise.all([api.myFeed(), api.myTimesheet(today), api.myTimesheet(addDays(today, -7)), api.listReceipts()])
+      .then(([f, w, l, r]) => {
+        setFeed(f); setWeek(w); setLastWeek(l); setReceipts(r)
+        onWaiting(f.filter((i) => i.next_action === 'you').length)
+      })
       .catch((e) => setError(e instanceof Error ? e.message : 'Could not load your home page'))
-  }, [])
+    // Extras: the page works without them.
+    api.myProfile().then((p) => setClient(p.client_name)).catch(() => {})
+    api.myAdvances().then(setAdvances).catch(() => {})
+  }, [onWaiting])
 
   if (error) return <Alert severity="error">{error}</Alert>
   const waiting = feed?.filter((i) => i.next_action === 'you') ?? []
+  const latest = [...(receipts ?? [])].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 4)
+  const lastStatus = lastWeek ? weekStatus(lastWeek) : null
 
   return (
-    <Box sx={{ display: 'grid', gap: 3, gridTemplateColumns: { xs: '1fr', md: '3fr 2fr' }, alignItems: 'start' }}>
-      <Panel title="Waiting for you" action={<Button component={RouterLink} to="/notifications" size="small">See all</Button>}>
-        {!feed ? <Loading /> : waiting.length === 0 ? (
-          <Typography color="text.secondary">You're all caught up. Nothing needs your action.</Typography>
-        ) : (
-          <Stack component="ul" spacing={1.5} sx={{ listStyle: 'none', m: 0, p: 0 }}>
-            {waiting.slice(0, RECENT).map((item) => (
-              <Stack component="li" key={item.key} direction={{ xs: 'column', sm: 'row' }} spacing={1.5}
-                sx={{ p: 2, borderRadius: 3, bgcolor: 'brand.warning.bg', alignItems: { sm: 'center' } }}>
-                <Box sx={{ flexGrow: 1, minWidth: 0 }}>
-                  <Typography sx={{ fontWeight: 700 }}>{item.title}</Typography>
-                  <Typography variant="body2" sx={{ color: 'brand.warning.text' }}>{item.action}</Typography>
-                </Box>
-                <Button component={RouterLink} to={item.link} variant="contained" size="small" sx={{ flexShrink: 0, alignSelf: { xs: 'flex-start', sm: 'center' } }}>
-                  Take action
-                </Button>
+    <Stack spacing={3}>
+      <Box sx={{ display: 'grid', gap: 3, gridTemplateColumns: { xs: '1fr', md: '3fr 2fr' }, alignItems: 'start' }}>
+        <Stack spacing={3}>
+          {week ? <ThisWeek week={week} client={client} /> : <Card><CardContent><Loading /></CardContent></Card>}
+          {waiting.length > 0 && (
+            <Panel title="Waiting for you" action={<Button component={RouterLink} to="/notifications" size="small">See all</Button>}>
+              <Stack component="ul" spacing={1.5} sx={{ listStyle: 'none', m: 0, p: 0 }}>
+                {waiting.slice(0, RECENT).map((item) => (
+                  <Stack component="li" key={item.key} direction={{ xs: 'column', sm: 'row' }} spacing={1.5}
+                    sx={{ p: 2, borderRadius: 1, bgcolor: 'brand.warning.bg', alignItems: { sm: 'center' } }}>
+                    <Box sx={{ flexGrow: 1, minWidth: 0 }}>
+                      <Typography sx={{ fontWeight: 700 }}>{item.title}</Typography>
+                      <Typography variant="body2" sx={{ color: 'brand.warning.text' }}>{item.action}</Typography>
+                    </Box>
+                    <Button component={RouterLink} to={item.link} variant="contained" size="small"
+                      sx={{ flexShrink: 0, alignSelf: { xs: 'flex-start', sm: 'center' } }}>
+                      Take action
+                    </Button>
+                  </Stack>
+                ))}
               </Stack>
-            ))}
-          </Stack>
-        )}
-      </Panel>
-
-      <Panel title="This week">
-        {!week || !report ? <Loading /> : (
-          <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: '1fr 1fr' }}>
-            <Figure label="Hours logged" value={formatMinutes(week.total_minutes)} to="/timesheets" />
-            <Figure label="Pay this week" value={formatPay(week.total_pay_cents)} to="/timesheets" />
-            <Figure label={`Confirmed receipts (${report.receipt_count})`} value={formatCents(report.total_cents)} to="/receipts" />
-            <Figure label="Receipts to review" value={String(report.pending_review_count)} to="/receipts" />
-          </Box>
-        )}
-      </Panel>
-
-      <Box sx={{ gridColumn: { md: '1 / -1' } }}>
-        <Panel title="Recent activity">
-          {!feed ? <Loading /> : feed.length === 0 ? (
-            <Typography color="text.secondary">Nothing yet. Log your hours or upload a receipt to get started.</Typography>
-          ) : (
-            <Stack component="ul" divider={<Box sx={{ borderTop: 1, borderColor: 'divider' }} />} sx={{ listStyle: 'none', m: 0, p: 0 }}>
-              {feed.slice(0, RECENT).map((item) => (
-                <Stack component="li" key={item.key} direction="row" spacing={1.5} sx={{ py: 1.25, alignItems: 'center', flexWrap: 'wrap', rowGap: 0.5 }}>
-                  <Typography sx={{ fontWeight: 600, flexGrow: 1, minWidth: 0 }}>{item.title}</Typography>
-                  <Chip size="small" variant="outlined" label={item.status_label} />
-                  {item.happened_at && (
-                    <Typography variant="mono" sx={{ fontSize: '0.8rem', color: 'text.secondary' }}>{formatWhen(item.happened_at)}</Typography>
-                  )}
-                </Stack>
-              ))}
-            </Stack>
+            </Panel>
           )}
-        </Panel>
+        </Stack>
+
+        <Stack spacing={3}>
+          <Panel title="My expenses" action={<Button component={RouterLink} to="/receipts" size="small">See all</Button>}>
+            {!receipts ? <Loading /> : latest.length === 0 ? (
+              <Typography color="text.secondary">No receipts yet. Snap one and Hourwisely reads it for you.</Typography>
+            ) : (
+              <Stack component="ul" divider={<Box sx={{ borderTop: 1, borderColor: 'divider' }} />} sx={{ listStyle: 'none', m: 0, p: 0 }}>
+                {latest.map((r) => {
+                  const total = r.status === 'confirmed' ? r.total_cents : r.draft?.total_cents ?? 0
+                  return (
+                    <Stack component="li" key={r.id} direction="row" spacing={1.5} sx={{ py: 1.25, alignItems: 'center' }}>
+                      <Typography component={RouterLink} to={`/receipts/${r.id}`}
+                        sx={{ flexGrow: 1, minWidth: 0, color: 'text.primary', textDecoration: 'none', '&:hover': { textDecoration: 'underline' } }}>
+                        {r.merchant || r.draft?.merchant || r.original_filename || 'Receipt'}{total ? ` · ${formatCents(total)}` : ''}
+                      </Typography>
+                      {r.submitted_at ? <SubmittedChip /> : <StatusChip status={r.status} />}
+                    </Stack>
+                  )
+                })}
+              </Stack>
+            )}
+          </Panel>
+          <Panel title="Last week">
+            {!lastWeek ? <Loading /> : (
+              <Stack spacing={1} sx={{ alignItems: 'flex-start' }}>
+                <Typography color="text.secondary">
+                  {weekRange(lastWeek.week_start, lastWeek.week_end)} · {hours(lastWeek.total_minutes)} h
+                </Typography>
+                {lastStatus ? <TimesheetStatusChip status={lastStatus} />
+                  : <Typography variant="body2" color="text.secondary">Nothing logged.</Typography>}
+              </Stack>
+            )}
+          </Panel>
+        </Stack>
       </Box>
-    </Box>
+
+      {/* What Overview showed: the month's hours next to expenses, and the advance paid. */}
+      <MonthlyOverviewView load={loadMonth} advances={advances} />
+    </Stack>
   )
 }
 
@@ -185,16 +287,19 @@ function AdminHome() {
 export function HomePage() {
   const { user } = useAuth()
   const [now] = useState(() => new Date())  // the moment the page opened, for the greeting and date
+  const [waiting, setWaiting] = useState<number | null>(null)
   if (!user) return null
+  const admin = isAdminRole(user.role)
   return (
     <Stack spacing={3}>
       <div>
-        <Typography variant="h4" component="h1">{greeting(now)}, {firstName(user)}</Typography>
-        <Typography variant="mono" sx={{ display: 'block', mt: 0.75, color: 'text.secondary' }}>
-          {now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}
+        <Typography variant="body2" color="text.secondary">
+          {now.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}
         </Typography>
+        <Typography variant="h4" component="h1">{greeting(now)}, {firstName(user)}.</Typography>
+        {!admin && waiting !== null && <Typography color="text.secondary" sx={{ mt: 0.5 }}>{statusLine(waiting)}</Typography>}
       </div>
-      {isAdminRole(user.role) ? <AdminHome /> : <EmployeeHome />}
+      {admin ? <AdminHome /> : <EmployeeHome onWaiting={setWaiting} />}
     </Stack>
   )
 }

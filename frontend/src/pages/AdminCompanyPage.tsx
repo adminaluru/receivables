@@ -1,9 +1,9 @@
-// The owner's Company page: display name, logo, primary colour and email sender name.
+// The owner's Company page: display name, logo, primary colour, email sender name and time zone.
 // Everyone in the company sees the result in the app bar and in the app's colour; emails go out as
-// "<sender name> via Hourwisely".
+// "<sender name> via Hourwisely". Every policy date (billing periods, deadlines, due dates) uses the time zone.
 import { useEffect, useRef, useState } from 'react'
 import type { ChangeEvent, FormEvent } from 'react'
-import { Alert, Box, Button, Card, CardContent, LinearProgress, Stack, TextField, Typography } from '@mui/material'
+import { Alert, Autocomplete, Box, Button, Card, CardContent, LinearProgress, Stack, TextField, Typography } from '@mui/material'
 import { api } from '../api/client'
 import type { CompanyBrief } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
@@ -12,6 +12,9 @@ import { PageHeader } from '../components/PageHeader'
 
 const HEX = /^#[0-9a-fA-F]{6}$/
 const MIN_CONTRAST = 3 // same rule as the server: white button text must stay readable
+
+/** The browser's IANA time zones (the server checks the choice against its own list). */
+const TIME_ZONES: string[] = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : []
 
 /** WCAG contrast ratio between a "#rrggbb" colour and white. */
 function contrastWithWhite(hex: string): number {
@@ -28,6 +31,7 @@ export function AdminCompanyPage() {
   const [displayName, setDisplayName] = useState('')
   const [color, setColor] = useState('')
   const [sender, setSender] = useState('')
+  const [timeZone, setTimeZone] = useState('')
   const [error, setError] = useState('')
   const [saved, setSaved] = useState('')
   const [busy, setBusy] = useState(false)
@@ -39,6 +43,7 @@ export function AdminCompanyPage() {
     setDisplayName(c.display_name)
     setColor(c.primary_color)
     setSender(c.email_sender_name)
+    setTimeZone(c.time_zone)
   }
 
   useEffect(() => {
@@ -62,8 +67,9 @@ export function AdminCompanyPage() {
 
   function save(e: FormEvent) {
     e.preventDefault()
-    void run(() => api.updateCompanySettings({ display_name: displayName, primary_color: color, email_sender_name: sender }),
-      'Saved.')
+    void run(() => api.updateCompanySettings({
+      display_name: displayName, primary_color: color, email_sender_name: sender, time_zone: timeZone,
+    }), 'Saved.')
   }
 
   function upload(file: File | undefined) {
@@ -77,7 +83,8 @@ export function AdminCompanyPage() {
 
   return (
     <Stack spacing={3}>
-      <PageHeader title="Company" subtitle="Your company's name, logo and colour in the app, and the sender name on its emails." />
+      <PageHeader title="Company"
+        subtitle="Your company’s name, logo and colour in the app, the sender name on its emails, and its time zone." />
       {error && <Alert severity="error">{error}</Alert>}
       {saved && <Alert severity="success">{saved}</Alert>}
       {company === null && !error && <LinearProgress />}
@@ -119,7 +126,7 @@ export function AdminCompanyPage() {
           <Card component="form" onSubmit={save}>
             <CardContent>
               <Stack spacing={2.5}>
-                <Typography variant="h6">Name, colour and email</Typography>
+                <Typography variant="h6">Name, colour, email and time zone</Typography>
                 <TextField label="Company name shown in the app" value={displayName} required
                   onChange={(e) => setDisplayName(e.target.value)} slotProps={{ htmlInput: { maxLength: 200 } }} />
                 <Stack direction="row" spacing={1.5} sx={{ alignItems: 'flex-start' }}>
@@ -141,9 +148,18 @@ export function AdminCompanyPage() {
                 )}
                 <TextField label="Email sender name" value={sender} placeholder={displayName}
                   onChange={(e) => setSender(e.target.value)} slotProps={{ htmlInput: { maxLength: 100 } }}
-                  helperText={`Emails show as from "${senderShown}". Leave empty to use the company name.`} />
+                  helperText={`Emails show as from “${senderShown}”. Leave empty to use the company name.`} />
+                <Autocomplete
+                  options={TIME_ZONES.includes(timeZone) || !timeZone ? TIME_ZONES : [timeZone, ...TIME_ZONES]}
+                  value={timeZone || null} disableClearable={Boolean(timeZone)}
+                  onChange={(_e, value) => setTimeZone(value ?? '')}
+                  renderInput={(params) => (
+                    <TextField {...params} label="Time zone" required
+                      helperText="Billing periods, deadlines and due dates use this time zone." />
+                  )} />
                 <Box>
-                  <Button type="submit" variant="contained" disabled={busy || !colorValid || tooLight || !displayName.trim()}>
+                  <Button type="submit" variant="contained"
+                    disabled={busy || !colorValid || tooLight || !displayName.trim() || !timeZone}>
                     Save
                   </Button>
                 </Box>

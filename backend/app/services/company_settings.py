@@ -4,9 +4,12 @@ The logo is re-encoded as a PNG before it is stored (images.prepare_logo), so wh
 is only ever pixels. The primary colour must keep white button text readable (contrast at least
 3:1, the WCAG minimum for large text and UI components). The sender name shows in inboxes as
 "<sender name> via <product>" (branding.sender_name, used by services/email_outbox.py).
+The time zone is an IANA name; every policy date (billing periods, deadlines, due dates) uses it.
 """
 import hashlib
 import re
+from functools import cache
+from zoneinfo import available_timezones
 
 from sqlalchemy.orm import Session
 
@@ -25,6 +28,7 @@ def brief(company: Company) -> CompanyBrief:
         name=company.name, display_name=company.display_name or company.name,
         website_inquiries_enabled=company.website_inquiries_enabled, has_logo=bool(company.logo_path),
         primary_color=company.primary_color, email_sender_name=company.email_sender_name,
+        time_zone=company.time_zone,
     )
 
 
@@ -49,6 +53,15 @@ def contrast_with_white(color: str) -> float:
     return 1.05 / (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05)
 
 
+@cache
+def _time_zones() -> frozenset[str]:
+    return frozenset(available_timezones())
+
+
+def valid_time_zone(name: str) -> bool:
+    return name in _time_zones()
+
+
 def get(db: Session, company_id: int) -> CompanyBrief:
     return brief(_company(db, company_id))
 
@@ -62,8 +75,13 @@ def update(db: Session, company_id: int, body: CompanySettingsIn) -> CompanyBrie
         raise InvalidInput("Use a colour like #1f7a5c")
     if color and contrast_with_white(color) < MIN_CONTRAST_WITH_WHITE:
         raise InvalidInput("That colour is too light: white text on it would be hard to read. Pick a darker one")
+    time_zone = body.time_zone.strip() if body.time_zone is not None else None
+    if time_zone is not None and not valid_time_zone(time_zone):
+        raise InvalidInput("Pick a time zone from the list, e.g. America/Chicago")
     company = _company(db, company_id)
     company.display_name, company.primary_color = display_name, color
+    if time_zone is not None:
+        company.time_zone = time_zone
     company.email_sender_name = body.email_sender_name.strip()
     CompanyRepository(db).save()
     return brief(company)

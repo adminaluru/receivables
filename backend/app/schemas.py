@@ -6,7 +6,7 @@ models read and write receipts in dollars; conversion happens once, in the pipel
 import re
 from datetime import date, datetime
 from enum import Enum
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, model_validator
 
@@ -147,6 +147,7 @@ class CompanyBrief(BaseModel):
     has_logo: bool
     primary_color: str  # "#rrggbb", or "" for the product's own colour
     email_sender_name: str
+    time_zone: str  # IANA name, e.g. "America/Chicago"
 
 
 class CompanySettingsIn(BaseModel):
@@ -154,6 +155,7 @@ class CompanySettingsIn(BaseModel):
     display_name: str = Field(min_length=1, max_length=200)
     primary_color: str = Field(default="", max_length=7)
     email_sender_name: str = Field(default="", max_length=100)
+    time_zone: str | None = Field(default=None, max_length=64)  # None = keep the current one
 
 
 class MeOut(UserOut):
@@ -281,9 +283,13 @@ class WeekSummary(BaseModel):
 
 
 # ---------------------------------------------------------------- timesheets (time = integer minutes)
+EntryTypeName = Literal["work", "holiday", "time_off"]  # models.EntryType
+
+
 class TimeEntryIn(BaseModel):
     work_date: date
     minutes: int = Field(ge=0, le=24 * 60)
+    entry_type: EntryTypeName = "work"
     note: str = Field(default="", max_length=500)
 
 
@@ -298,6 +304,7 @@ class TimesheetWeekIn(BaseModel):
 class TimesheetDay(BaseModel):
     work_date: date
     minutes: int
+    entry_type: EntryTypeName
     regular_minutes: int
     overtime_minutes: int
     note: str
@@ -360,6 +367,8 @@ class TimesheetSubmissionOut(BaseModel):
     total_minutes: int
     regular_minutes: int
     overtime_minutes: int
+    holiday_minutes: int               # of total_minutes; the rest is work
+    time_off_minutes: int
     hourly_rate_cents: int | None
     overtime_rate_cents: int | None
     regular_pay_cents: int | None
@@ -815,3 +824,204 @@ class LeadIn(BaseModel):
 
 class LeadAccepted(BaseModel):
     ok: bool = True
+
+
+# ---------------------------------------------------------------- parties and assignments (Phase 2)
+PartyTypeName = Literal["client", "prime_vendor", "sub_vendor", "end_client_reference"]  # models.PartyType
+
+
+class PartyIn(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    type: PartyTypeName
+    legal_name: str = Field(default="", max_length=200)
+    address: str = Field(default="", max_length=2000)
+    parent_party_id: int | None = None  # the party this one works through (vendor chains)
+
+
+class PartyOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    name: str
+    type: str
+    legal_name: str
+    address: str
+    parent_party_id: int | None
+    created_at: datetime
+
+
+class AssignmentIn(BaseModel):
+    user_id: int
+    party_id: int
+    start_date: date
+    end_date: date | None = None  # None = ongoing
+
+    @model_validator(mode="after")
+    def _dates_in_order(self) -> "AssignmentIn":
+        if self.end_date is not None and self.end_date < self.start_date:
+            raise ValueError("The end date can't be before the start date")
+        return self
+
+
+class AssignmentOut(BaseModel):
+    id: int
+    user_id: int
+    user_name: str
+    user_email: str
+    party_id: int
+    party_name: str
+    start_date: date
+    end_date: date | None
+
+
+# ---------------------------------------------------------------- policies (Phase 2; app/policy)
+PolicyScopeName = Literal["company", "party", "assignment"]
+PolicySource = Literal["default", "company", "party", "assignment"]
+
+
+class PolicyFieldOut(BaseModel):
+    """One field of the registry (app/policy/fields.py), for the Policies screen."""
+    name: str
+    group: str
+    group_label: str
+    label: str
+    kind: str
+    default: Any
+    levels: list[PolicyScopeName]
+    choices: list[str]
+    nullable: bool
+    minimum: str | None
+    maximum: str | None
+    help: str
+
+
+class PolicyValueOut(BaseModel):
+    name: str
+    value: Any
+    source: PolicySource  # where the value comes from (UI spec 4.10)
+
+
+class PolicyVersionOut(BaseModel):
+    id: int
+    version: int
+    effective_from: date
+    values: dict[str, Any]  # only the fields set at this level
+    reason: str
+    created_by_email: str
+    created_at: datetime
+    status: Literal["in_force", "scheduled", "past", "replaced"]  # as of today, in the company's time zone
+    replaced_by_version: int | None
+
+
+class PolicyDetailOut(BaseModel):
+    scope: PolicyScopeName
+    scope_id: int | None
+    label: str
+    today: date
+    as_of: date
+    values: list[PolicyValueOut]                 # every field, in registry order
+    version_ids: dict[str, int | None]           # level → version used on as_of
+    versions: list[PolicyVersionOut]             # this level's history, newest first
+    can_edit: bool
+
+
+class PolicyChangeIn(BaseModel):
+    """A change to one level = the version in force on effective_from (at this level) with
+    `changes` applied and the `reset` fields removed (inherited again). Never a full replacement."""
+    effective_from: date
+    changes: dict[str, Any] = Field(default_factory=dict)
+    reset: list[str] = Field(default_factory=list, max_length=50)
+
+
+class PolicyVersionIn(PolicyChangeIn):
+    reason: str = Field(min_length=1, max_length=500)
+    # From the dry run: the newest version id across every level that fed the preview (the company,
+    # the client, the assignments reached; 0 = none). If any of them got a version since, the save is
+    # refused (409), so nobody confirms a preview that no longer holds.
+    preview_token: int | None = None
+
+
+class PolicyScopeSummary(BaseModel):
+    scope: PolicyScopeName
+    scope_id: int | None
+    label: str
+    summary: str                      # one line of the key rules
+    version: int | None               # the version in force today (None: none yet)
+    scheduled_from: date | None       # the next scheduled version's start, if any
+
+
+class PolicyPartySummary(PolicyScopeSummary):
+    assignments: list[PolicyScopeSummary]
+
+
+class PolicyScopesOut(BaseModel):
+    company: PolicyScopeSummary
+    parties: list[PolicyPartySummary]
+
+
+class PolicyChangeLine(BaseModel):
+    """One field the change affects at this level, as of the evaluation date."""
+    name: str
+    label: str
+    before: Any
+    after: Any
+    before_source: PolicySource
+    after_source: PolicySource
+
+
+class PolicyItemChange(BaseModel):
+    """One fact of an open item that changes. kind: "date" (YYYY-MM-DD or None), "due" (a date, or
+    "Net N from receipt"), "days" (an aging threshold or None), "minutes", "bool"."""
+    field: Literal["deadline", "voids", "due", "aging", "regular", "overtime", "holiday", "time_off"]
+    label: str
+    kind: Literal["date", "due", "days", "minutes", "bool"]
+    before: Any
+    after: Any
+
+
+class PolicyOpenItemOut(BaseModel):
+    assignment_id: int
+    person: str
+    client: str
+    period_start: date  # the period, within the assignment's dates
+    period_end: date
+    approximate: bool   # the person has an overlapping assignment: hours approximate until Phase 3
+    changes: list[PolicyItemChange]
+
+
+class PolicyPeriodChangeOut(BaseModel):
+    """The billing periods themselves change (frequency or anchor date): old and new open periods."""
+    assignment_id: int
+    person: str
+    client: str
+    approximate: bool
+    before: list[str]  # "2026-10-01..2026-10-31"
+    after: list[str]
+
+
+class BillableHoursOut(BaseModel):
+    regular_minutes: int = 0
+    overtime_minutes: int = 0
+    holiday_minutes: int = 0
+    time_off_minutes: int = 0
+
+
+class PolicyPreviewOut(BaseModel):
+    """The dry run: nothing is saved. Open items = an assignment's billing periods that ended in
+    the last OPEN_ITEM_DAYS days with approved hours."""
+    scope: PolicyScopeName
+    scope_id: int | None
+    label: str
+    effective_from: date
+    evaluated_on: date                 # the later of today and effective_from
+    due_date_label: str                # "Due date if invoiced on Dec 1, 2026"
+    preview_token: int                 # send back with the save
+    replaces: list[int]                # version numbers this one replaces
+    changes: list[PolicyChangeLine]
+    open_items: int                    # open items the change reaches (after the change)
+    affected_items: int                # of those, how many change
+    approximate_items: int             # left out of the hour totals
+    items: list[PolicyOpenItemOut]     # the affected items, largest date change first, at most 200
+    period_changes: list[PolicyPeriodChangeOut]
+    hours_before: BillableHoursOut     # billable hours of open items, overlaps left out
+    hours_after: BillableHoursOut
+    notes: list[str]

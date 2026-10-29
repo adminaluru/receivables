@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 
 from app import storage
 from app.errors import InvalidInput
-from app.models import TimeEntry, TimesheetStatus, TimesheetSubmission, User
+from app.models import EntryType, TimeEntry, TimesheetStatus, TimesheetSubmission, User
 from app.money import week_start_sunday
 from app.repositories.timesheets import TimesheetRepository
 from app.services.users import get_managed_user
@@ -33,6 +33,7 @@ _STATUS_LABEL = {
     TimesheetStatus.APPROVED: "Approved",
     TimesheetStatus.RETURNED: "Sent back",
 }
+_TYPE_LABEL = {EntryType.WORK: "Work", EntryType.HOLIDAY: "Holiday", EntryType.TIME_OFF: "Time off"}
 _FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
 
 
@@ -85,10 +86,11 @@ def _daily_rows(entries: list[TimeEntry], by_id: dict[int, TimesheetSubmission])
         sub = by_id.get(e.submission_id) if e.submission_id else None
         rows.append([
             e.work_date.isoformat(), e.work_date.strftime("%A"), week_start_sunday(e.work_date).isoformat(),
-            _hours(e.minutes), e.note, _STATUS_LABEL.get(sub.status, "") if sub else "Not submitted",
+            _hours(e.minutes), _TYPE_LABEL.get(e.entry_type, e.entry_type), e.note,
+            _STATUS_LABEL.get(sub.status, "") if sub else "Not submitted",
             sub.id if sub else "",
         ])
-    rows.append(["Total", "", "", _hours(sum(e.minutes for e in entries)), "", "", ""])
+    rows.append(["Total", "", "", _hours(sum(e.minutes for e in entries)), "", "", "", ""])
     return rows
 
 
@@ -124,7 +126,7 @@ def export_timesheets(db: Session, user_id: int, first: date, last: date) -> Exp
     missing: list[str] = []
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("daily-hours.csv", _csv(
-            ["Date", "Day", "Week starting (Sunday)", "Hours", "Note", "Status", "Submission ID"],
+            ["Date", "Day", "Week starting (Sunday)", "Hours", "Type", "Note", "Status", "Submission ID"],
             _daily_rows(entries, by_id)))
         zf.writestr("submissions.csv", _csv(
             ["Submission ID", "Week starting (Sunday)", "First day", "Last day", "Days worked", "Total hours",

@@ -23,7 +23,7 @@ from app.config import get_settings
 from app.errors import Conflict, InvalidInput, NotFound
 from app.hours import split_totals, split_week
 from app.images import check_attachment_upload
-from app.models import TimeEntry, TimesheetAttachment, TimesheetStatus, TimesheetSubmission, User
+from app.models import EntryType, TimeEntry, TimesheetAttachment, TimesheetStatus, TimesheetSubmission, User
 from app.money import pay_cents, week_end_saturday, week_start_sunday
 from app.repositories.timesheets import TimesheetRepository
 from app.repositories.users import UserRepository
@@ -99,6 +99,7 @@ def _submission_out(s: TimesheetSubmission) -> TimesheetSubmissionOut:
         id=s.id, user_id=s.user_id, week_start=s.week_start, week_end=week_end_saturday(s.week_start),
         first_day=s.first_day, last_day=s.last_day, days_worked=s.days_worked or 0, status=s.status,
         total_minutes=s.total_minutes, regular_minutes=s.regular_minutes, overtime_minutes=s.overtime_minutes,
+        holiday_minutes=s.holiday_minutes or 0, time_off_minutes=s.time_off_minutes or 0,
         hourly_rate_cents=s.hourly_rate_cents, overtime_rate_cents=s.overtime_rate_cents,
         regular_pay_cents=s.regular_pay_cents, overtime_pay_cents=s.overtime_pay_cents,
         total_pay_cents=_sum_or_none(s.regular_pay_cents, s.overtime_pay_cents),
@@ -120,7 +121,8 @@ def _build_week(week_start: date, entries: list[TimeEntry], submissions: list[Ti
         entry = by_day.get(d)
         submission_id = entry.submission_id if entry else None
         day_rows.append(TimesheetDay(
-            work_date=d, minutes=m, regular_minutes=s.regular_minutes, overtime_minutes=s.overtime_minutes,
+            work_date=d, minutes=m, entry_type=entry.entry_type if entry else EntryType.WORK,
+            regular_minutes=s.regular_minutes, overtime_minutes=s.overtime_minutes,
             note=entry.note if entry else "", submission_id=submission_id, locked=submission_id is not None,
             logged=entry is not None,
         ))
@@ -261,7 +263,7 @@ def save_week(db: Session, user_id: int, body: TimesheetWeekIn) -> TimesheetWeek
         seen.add(day.work_date)
         current = existing.get(day.work_date)
         if current is not None and current.submission_id is not None:
-            if day.minutes != current.minutes or day.note.strip() != current.note:
+            if (day.minutes, day.entry_type, day.note.strip()) != (current.minutes, current.entry_type, current.note):
                 raise Conflict(f"{day.work_date} has already been submitted and can't be changed")
             continue
         editable.append(day)
@@ -269,7 +271,8 @@ def save_week(db: Session, user_id: int, body: TimesheetWeekIn) -> TimesheetWeek
     # A day sent with 0 minutes is kept: the user logged it as not worked, and it is submitted
     # and locked like any other day. Only days left out of the body are blank.
     repo.replace_unsubmitted(user_id, ws, [
-        TimeEntry(user_id=user_id, work_date=d.work_date, week_start=ws, minutes=d.minutes, note=d.note.strip())
+        TimeEntry(user_id=user_id, work_date=d.work_date, week_start=ws, minutes=d.minutes, entry_type=d.entry_type,
+                  note=d.note.strip())
         for d in editable
     ])
     return _load_week(db, user_id, ws)
@@ -466,6 +469,9 @@ def submit_week(db: Session, user_id: int, week_start: date) -> TimesheetWeek:
     draft.first_day, draft.last_day = days[0].work_date, days[-1].work_date
     draft.days_worked = sum(1 for d in days if d.minutes > 0)  # logged 0-hour days are not "worked"
     draft.total_minutes, draft.regular_minutes, draft.overtime_minutes = regular + overtime, regular, overtime
+    # The type changes billing only: pay above counts every minute, whatever its type (D-18).
+    draft.holiday_minutes = sum(e.minutes for e in pending_entries if e.entry_type == EntryType.HOLIDAY)
+    draft.time_off_minutes = sum(e.minutes for e in pending_entries if e.entry_type == EntryType.TIME_OFF)
     draft.hourly_rate_cents = rates.hourly_rate_cents
     draft.overtime_rate_cents = rates.overtime_rate_cents
     draft.regular_pay_cents = _pay(regular, rates.hourly_rate_cents)

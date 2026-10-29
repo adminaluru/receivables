@@ -25,7 +25,7 @@ postgres_only = pytest.mark.skipif(not TEST_DATABASE_URL.startswith("postgresql"
 
 # Tables Kalven's sample data below must have rows in, so "no other company's rows" is never vacuous.
 _FILLED = ("users", "time_entries", "timesheet_submissions", "timesheet_attachments", "receipts",
-           "line_items", "advances", "audit_log", "inquiries")
+           "line_items", "advances", "audit_log", "inquiries", "parties", "assignments", "policy_versions")
 
 
 def _company_tables() -> list[str]:
@@ -55,7 +55,8 @@ def _kalven_company_id() -> int:
 
 def _kalven_data(client: TestClient, admin_headers: dict) -> dict:
     """One of everything in Kalven: a worker with a submitted timesheet (with a screenshot), a
-    receipt submitted for the week, an advance request and a website inquiry."""
+    receipt submitted for the week, an advance request, a website inquiry, a client the worker is
+    assigned to, and that client's policy."""
     uid, jane = make_worker(client, admin_headers, "jane@x.com")
     _save(client, jane, [0, 8, 8])
     attachment_id = _attach(client, jane).json()["pending_attachments"][0]["id"]
@@ -67,6 +68,13 @@ def _kalven_data(client: TestClient, admin_headers: dict) -> dict:
                                         "subject": "Hello", "message": "Hi"})
     inquiry_id = client.get("/api/admin/inquiries", headers=admin_headers).json()[0]["id"]
     owner_id = client.get("/api/auth/me", headers=admin_headers).json()["id"]
+    party_id = client.post("/api/admin/parties", headers=admin_headers,
+                           json={"name": "Contoso", "type": "client"}).json()["id"]
+    client.post("/api/admin/assignments", headers=admin_headers,
+                json={"user_id": uid, "party_id": party_id, "start_date": SUNDAY.isoformat()})
+    r = client.post(f"/api/admin/policies/parties/{party_id}/versions", headers=admin_headers,
+                    json={"effective_from": SUNDAY.isoformat(), "reason": "Onboarding", "changes": {"payment_terms_days": 45}})
+    assert r.status_code == 201, r.text
     return {"uid": uid, "jane": jane, "attachment": attachment_id, "submission": submission_id,
             "receipt": receipt_id, "advance": advance_id, "inquiry": inquiry_id, "owner": owner_id}
 

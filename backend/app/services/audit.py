@@ -7,7 +7,7 @@ import json
 
 from sqlalchemy.orm import Session
 
-from app.models import AuditEntry, User
+from app.models import AUDIT_POLICY_TARGET, AuditEntry, User
 from app.permissions import visible_audit_roles
 from app.repositories.audit import AuditRepository
 from app.schemas import AuditEntryOut, NewAdminAlert
@@ -46,6 +46,17 @@ def _out(e: AuditEntry) -> AuditEntryOut:
     return AuditEntryOut(id=e.id, created_at=as_utc(e.created_at), actor_id=e.actor_id, actor_email=e.actor_email,
                          action=e.action, target_id=e.target_id, target_email=e.target_email,
                          target_role=e.target_role, changes=changes)
+
+
+def record_policy(db: Session, actor: User, action: str, label: str, version_id: int, changes: dict) -> None:
+    """Stage a policy change (the caller commits). The target is a policy scope, not an account:
+    target_role is AUDIT_POLICY_TARGET, target_email holds the scope's label (e.g. "Client: Contoso")
+    and target_id the new version's id."""
+    AuditRepository(db).add(AuditEntry(
+        company_id=actor.company_id, actor_id=actor.id, actor_email=actor.email, action=action,
+        target_id=version_id, target_email=label[:255], target_role=AUDIT_POLICY_TARGET,
+        changes=json.dumps(changes, default=str),
+    ))
 
 
 def entries_for(db: Session, viewer: User, limit: int = 200) -> list[AuditEntryOut]:

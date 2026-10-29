@@ -13,10 +13,16 @@ What each company gets (about 8 weeks of history, ending today):
     * timesheets approved, waiting, sent back with a comment, and a draft — with SAMPLE attachments
     * receipts confirmed and submitted, one needing review, one that failed reading — SAMPLE images
     * an advance in every state: requested, approved, rejected, paid (part repaid), settled
+    * clients (one reached through a prime vendor) and assignments: one per employee, one employee
+      on two clients at once, and an ended assignment for the deactivated employee
+    * policies at every level (_CLIENT_POLICIES): a 30-day window that voids, no window with Net 45
+      from receipt, overtime not billable, portal approval; a scheduled future version; an
+      assignment that overrides its client's overtime multiplier
+    * a holiday and a day of time off in approved weeks (pay unchanged: day types affect billing only)
     * edge cases: an overtime week, a 0-hour week, a deactivated employee, an employee who still
       has to choose a password, an accented name, and the same receipt photo in both companies
 
-Timesheets, receipts and advances go through the app's own services, so totals, overtime and pay are
+Timesheets, receipts, advances and policies go through the app's own services, so totals, overtime and pay are
 exactly what the app would compute. The data is deterministic: the same day gives the same data.
 `--reset` deletes the two companies as the admin login, in one transaction; the audit log's
 append-only guard is lifted inside that transaction only, for these two companies' rows only.
@@ -38,14 +44,15 @@ from sqlalchemy.orm import Session
 from app import images, storage
 from app.config import NotDevelopment, get_settings, require_development
 from app.db import admin_engine, session_factory, use_admin_login
-from app.models import (AuditAction, Company, CompanyStatus, Receipt, ReceiptStatus, Role, TimesheetStatus, User)
+from app.models import (Assignment, AuditAction, Company, CompanyStatus, EntryType, Party, PartyType, PolicyScope, Receipt,
+                        ReceiptStatus, Role, TimesheetStatus, User)
 from app.money import week_start_sunday
 from app.repositories.advances import AdvanceRepository
 from app.repositories.timesheets import TimesheetRepository
-from app.schemas import (AdvancePaidIn, AdvanceRequestIn, Category, DraftLineItem, ProfileAssignmentIn, RateRequestIn,
-                         ReceiptConfirm, ReceiptDraft, RepaymentIn, TimeEntryIn, TimesheetWeekIn)
+from app.schemas import (AdvancePaidIn, AdvanceRequestIn, Category, DraftLineItem, PolicyVersionIn, ProfileAssignmentIn,
+                         RateRequestIn, ReceiptConfirm, ReceiptDraft, RepaymentIn, TimeEntryIn, TimesheetWeekIn)
 from app.security import hash_password
-from app.services import advances, audit, profiles, receipt_workflow, timesheets
+from app.services import advances, audit, policies, profiles, receipt_workflow, timesheets
 from app.services import receipts as receipt_service
 from app.tenancy import scope_to_company
 
@@ -84,6 +91,26 @@ STEADY, WAITING, SENT_BACK, RATES_PENDING, DEACTIVATED, NEW_HIRE = range(6)
 
 _CLIENTS = (("Contoso Health", "Patient portal"), ("Fabrikam Logistics", "Warehouse rollout"),
             ("Litware Bank", "Payments migration"), ("Tailspin Air", "Crew scheduling"))
+# The last client is reached through this prime vendor (a vendor chain).
+_PRIME_VENDOR = "Summit Talent Partners"
+# Each company's own rules (set by the owner), then each client's (set by the admin), by client name.
+# The prime vendor has none: vendor chains are not followed until Phase 3.
+_COMPANY_POLICIES = {
+    "northwind": {"payment_terms_days": 30, "terms_counted_from": "invoice_date", "receipt_required_above": 2500},
+    "bluepeak": {"payment_terms_days": 45, "invoice_number_format": "BP-{YYYY}-{seq:4}"},
+}
+_CLIENT_POLICIES = {
+    "Contoso Health": {"invoice_frequency": "weekly", "submission_window_days": 30, "missed_window_effect": "void",
+                       "approval_channel": "signed_timesheet", "require_timesheet_attachment": True},
+    "Fabrikam Logistics": {"invoice_frequency": "monthly", "payment_terms_days": 45,
+                           "terms_counted_from": "receipt_date", "approval_channel": "email"},
+    "Litware Bank": {"invoice_frequency": "semi_monthly", "overtime_billable": False, "approval_channel": "email",
+                     "authorised_approvers": ["Alex Morgan", "finance-approvals@litware.example"]},
+    "Tailspin Air": {"invoice_frequency": "biweekly", "approval_channel": "portal", "submission_channel": "portal",
+                     "portal_name": "Beeline"},
+}
+# Fabrikam's terms change from the 1st of next month: a scheduled version in its history.
+_FUTURE_CLIENT, _FUTURE_CHANGE = "Fabrikam Logistics", {"payment_terms_days": 60}
 _TITLES = ("Business Analyst", "Software Engineer", "QA Engineer", "Project Coordinator", "Data Analyst",
            "Support Specialist")
 _MERCHANTS = (
@@ -97,10 +124,10 @@ _MERCHANTS = (
 # The same photo is uploaded in both companies: their stored files must stay separate.
 _SHARED_RECEIPT = ("Metro Transit", (("Monthly transit pass", 12700, Category.TRANSPORTATION),))
 
-# Deleted children first; every table here has company_id (the company-owned tables of migration 0013).
-_COMPANY_TABLES = ("advance_repayments", "advances", "line_items", "receipts", "timesheet_attachments",
-                   "time_entries", "timesheet_submissions", "employee_profiles", "reminder_log", "activity_events",
-                   "email_outbox", "inquiries", "audit_log", "users")
+# Deleted children first; every table here has company_id (the company-owned tables of migrations 0013, 0018, 0019).
+_COMPANY_TABLES = ("policy_versions", "assignments", "parties", "advance_repayments", "advances", "line_items",
+                   "receipts", "timesheet_attachments", "time_entries", "timesheet_submissions", "employee_profiles",
+                   "reminder_log", "activity_events", "email_outbox", "inquiries", "audit_log", "users")
 
 
 # ---------------------------------------------------------------- small helpers
@@ -147,26 +174,35 @@ def _week_days(rng: random.Random, week_start: date, *, until: date | None = Non
 
 
 # ---------------------------------------------------------------- reset
+# Append-only tables (migrations 0004, 0019): (table, PostgreSQL row trigger, SQLite delete trigger).
+_GUARDED = (("audit_log", "audit_log_no_change", "audit_log_no_delete", "audit_log is append-only"),
+            ("policy_versions", "policy_versions_no_change", "policy_versions_no_delete", "policy_versions is append-only"))
+
+
 def delete_seed_companies() -> list[int]:
-    """Remove the seed companies, their rows and their files. Never touches any other company."""
+    """Remove the seed companies, their rows and their files. Never touches any other company.
+    DEVELOPMENT ONLY: it lifts the append-only guards, so it refuses (NotDevelopment) anywhere else."""
+    require_development()
     with admin_engine() as engine, engine.begin() as conn:
         ids = list(conn.execute(text("SELECT id FROM companies WHERE slug IN :slugs")
                                 .bindparams(bindparam("slugs", expanding=True)), {"slugs": list(SEED_SLUGS)}).scalars())
         if not ids:
             return []
         pg = conn.dialect.name == "postgresql"
-        # The audit log refuses deletes (migration 0004). Lifted inside this transaction only: if
-        # anything below fails, the rollback puts the guard back too.
-        conn.execute(text("ALTER TABLE audit_log DISABLE TRIGGER audit_log_no_change" if pg
-                          else "DROP TRIGGER IF EXISTS audit_log_no_delete"))
+        # The audit log and policy versions refuse deletes (migrations 0004, 0019). Lifted inside this
+        # transaction only: if anything below fails, the rollback puts the guards back too.
+        for table, pg_trigger, sqlite_trigger, _ in _GUARDED:
+            conn.execute(text(f"ALTER TABLE {table} DISABLE TRIGGER {pg_trigger}" if pg
+                              else f"DROP TRIGGER IF EXISTS {sqlite_trigger}"))
         for table in _COMPANY_TABLES:
             conn.execute(text(f"DELETE FROM {table} WHERE company_id IN :ids")
                          .bindparams(bindparam("ids", expanding=True)), {"ids": ids})
         conn.execute(text("DELETE FROM companies WHERE id IN :ids").bindparams(bindparam("ids", expanding=True)),
                      {"ids": ids})
-        conn.execute(text("ALTER TABLE audit_log ENABLE TRIGGER audit_log_no_change" if pg else
-                          "CREATE TRIGGER audit_log_no_delete BEFORE DELETE ON audit_log "
-                          "BEGIN SELECT RAISE(ABORT, 'audit_log is append-only'); END"))
+        for table, pg_trigger, sqlite_trigger, message in _GUARDED:
+            conn.execute(text(f"ALTER TABLE {table} ENABLE TRIGGER {pg_trigger}" if pg else
+                              f"CREATE TRIGGER {sqlite_trigger} BEFORE DELETE ON {table} "
+                              f"BEGIN SELECT RAISE(ABORT, '{message}'); END"))
     for company_id in ids:  # after the commit: rows never point at deleted files
         shutil.rmtree(get_settings().upload_dir / "companies" / str(company_id), ignore_errors=True)
     return ids
@@ -204,6 +240,8 @@ class _Seeder:
             self._rates(i, user)
             self._timesheets(i, user)
             self._receipts(i, user)
+        self._clients()
+        self._policies()
         self._advances()
         self._finish_edge_cases()
         db.commit()
@@ -252,6 +290,11 @@ class _Seeder:
         for n, week in enumerate(weeks):
             last = n == len(weeks) - 1
             days = _week_days(self.rng, week, overtime=(i == WAITING and n in (3, 6)), zero=(i == STEADY and n == 4))
+            # Changed after the random draw, so every other day comes out as before.
+            if i == STEADY and n == 5:
+                days[0] = days[0].model_copy(update={"entry_type": EntryType.HOLIDAY, "note": "Public holiday"})
+            if i == SENT_BACK and n == 2:
+                days[4] = days[4].model_copy(update={"entry_type": EntryType.TIME_OFF, "note": "Personal day"})
             outcome = ("submitted" if last and i == WAITING else "returned" if last and i == SENT_BACK else "approved")
             self._submit(user, week, days, outcome)
         if i == STEADY:  # this week so far: logged, not submitted yet
@@ -353,6 +396,55 @@ class _Seeder:
         rejected = request(staff[RATES_PENDING], "Other", 15000, "Home office chair", weeks[-2])
         advances.reject(db, admin, rejected, "Please submit this as an expense receipt instead.")
 
+    def _clients(self) -> None:
+        vendor = Party(company_id=self.company.id, name=_PRIME_VENDOR, type=PartyType.PRIME_VENDOR,
+                       legal_name=f"{_PRIME_VENDOR} LLC", address="200 Market St, Dallas, TX 75201")
+        self.db.add(vendor)
+        self.db.flush()
+        parties = []
+        for n, (name, _project) in enumerate(_CLIENTS):
+            last = n == len(_CLIENTS) - 1
+            party = Party(company_id=self.company.id, name=name, type=PartyType.CLIENT, legal_name=f"{name} Inc.",
+                          address=f"{100 + 10 * n} Main St, Austin, TX 7870{n}",
+                          parent_party_id=vendor.id if last else None)
+            self.db.add(party)
+            parties.append(party)
+        self.db.flush()
+        start = self.weeks[0] - timedelta(days=60)  # as on the employee profiles
+        for i, user in enumerate(self.employees):
+            if i == NEW_HIRE:
+                continue  # not placed yet
+            ended = start + timedelta(weeks=8) if i == DEACTIVATED else None
+            self.db.add(Assignment(company_id=self.company.id, user_id=user.id, party_id=parties[i % len(parties)].id,
+                                   start_date=start, end_date=ended))
+            if i == STEADY:  # on a second client at the same time
+                self.second_assignment = Assignment(company_id=self.company.id, user_id=user.id,
+                                                    party_id=parties[-1].id, start_date=self.weeks[2], end_date=None)
+                self.db.add(self.second_assignment)
+        self.db.flush()
+        self.parties = parties
+
+    def _policies(self) -> None:
+        """First versions start with the assignments (a scope's first version may be backdated), so
+        the whole history falls under them; the future version must start after today."""
+        start = self.weeks[0] - timedelta(days=60)
+
+        def save(actor: User, scope: str, scope_id: int | None, changes: dict, on: date, reason: str) -> None:
+            policies.create_version(self.db, actor, scope, scope_id,
+                                    PolicyVersionIn(effective_from=on, changes=changes, reason=reason))
+
+        save(self.owner, PolicyScope.COMPANY, None, _COMPANY_POLICIES[self.spec.slug], start, "Company standard terms")
+        by_name = {p.name: p for p in self.parties}
+        for name, changes in _CLIENT_POLICIES.items():
+            if changes.get("invoice_frequency") == "biweekly":
+                changes = {**changes, "period_anchor_date": self.weeks[0].isoformat()}
+            save(self.admin, PolicyScope.PARTY, by_name[name].id, changes, start, f"From the {name} MSA")
+        next_month = (self.today.replace(day=1) + timedelta(days=32)).replace(day=1)
+        save(self.admin, PolicyScope.PARTY, by_name[_FUTURE_CLIENT].id, _FUTURE_CHANGE, next_month,
+             "Contract renewal: Net 60")
+        save(self.admin, PolicyScope.ASSIGNMENT, self.second_assignment.id, {"overtime_multiplier": "2"},
+             self.weeks[2], "Weekend support at double time")
+
     def _finish_edge_cases(self) -> None:
         if len(self.employees) > DEACTIVATED:
             gone = self.employees[DEACTIVATED]
@@ -389,6 +481,8 @@ def seed(reset: bool = False) -> int:
         print(f"  {company:22} {role:6} {email}")
     print("\nnora.quinn@bluepeak.example must choose a new password at first sign-in; "
           "grace.liu@northwind.example and lucas.silva@bluepeak.example are deactivated.")
+    print("Policies: each company, its four clients (not the prime vendor) and one assignment; "
+          "see Admin > Policies as an owner or admin.")
     return 0
 
 
