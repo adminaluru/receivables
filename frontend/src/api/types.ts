@@ -56,6 +56,8 @@ export interface CompanyBrief {
   email_sender_name: string
   /** IANA name, e.g. "America/Chicago". Every policy date uses it. */
   time_zone: string
+  /** From this date (YYYY-MM-DD), work entries need a client assignment. */
+  assignment_cutoff_date: string
 }
 
 /** What the owner sets on the Company page (the logo has its own upload). */
@@ -64,6 +66,7 @@ export interface CompanySettingsIn {
   primary_color: string
   email_sender_name: string
   time_zone: string
+  assignment_cutoff_date?: string
 }
 
 /** GET /api/auth/me: the signed-in user and their company. */
@@ -216,11 +219,14 @@ export interface MonthlyOverview {
 }
 
 // Timesheets. Time is always integer minutes.
-/** A day's type. It affects billing only; pay counts every hour the same. One type per day. */
+/** An entry's type. It affects billing only; pay counts every hour the same. */
 export type EntryType = 'work' | 'holiday' | 'time_off'
 
+/** One line of a day. A day may have several: one per assignment and type. */
 export interface TimeEntryIn {
   work_date: string
+  /** null = internal work (no client). */
+  assignment_id: number | null
   minutes: number
   entry_type: EntryType
   note: string
@@ -228,21 +234,74 @@ export interface TimeEntryIn {
 
 export interface TimesheetWeekIn {
   week_start: string
-  days: TimeEntryIn[]
+  /** Every entry of the week (at most 70). Entries left out are cleared. */
+  entries: TimeEntryIn[]
+}
+
+export interface TimeEntryOut {
+  id: number
+  work_date: string
+  /** null = internal work, or not assigned yet. */
+  assignment_id: number | null
+  /** The assignment's client; "" when there is none. */
+  client_name: string
+  entry_type: EntryType
+  minutes: number
+  note: string
+  /** null = billable as policy says; true / false = an admin's override. */
+  billable_override: boolean | null
 }
 
 export interface TimesheetDay {
   work_date: string
+  /** All the day's entries together: what pay and the overtime split use. */
   minutes: number
+  /** The day's main type (the one with the most minutes). */
   entry_type: EntryType
   regular_minutes: number
   overtime_minutes: number
-  note: string
   submission_id: number | null
   /** Part of a submission waiting for or given approval; can't be edited. */
   locked: boolean
   /** The user entered this day, even as 0 hours. false = left blank. */
   logged: boolean
+  entries: TimeEntryOut[]
+}
+
+/** The employee's own assignment, for the timesheet's client list. Never shows rates. */
+export interface MyAssignmentOut {
+  id: number
+  client_name: string
+  start_date: string
+  /** null = ongoing. */
+  end_date: string | null
+}
+
+/** A work entry since the cutoff date with no client, for an admin to assign. */
+export interface UnassignedEntryOut {
+  id: number
+  user_id: number
+  user_name: string
+  user_email: string
+  work_date: string
+  minutes: number
+  note: string
+  submitted: boolean
+  /** The person's assignments active that day. */
+  choices: MyAssignmentOut[]
+}
+
+/** An admin's correction of one entry: only the fields sent change. */
+export interface TimeEntryEdit {
+  /** null = internal. */
+  assignment_id?: number | null
+  /** null = back to policy. */
+  billable_override?: boolean | null
+}
+
+export interface TimeEntryAdminOut extends TimeEntryOut {
+  user_id: number
+  submission_id: number | null
 }
 
 /** Status of a submission ('draft' = days not submitted yet). */

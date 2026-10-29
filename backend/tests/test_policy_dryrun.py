@@ -149,7 +149,7 @@ def test_overlapping_assignments_are_approximate_and_left_out_of_totals(client: 
     assert preview["approximate_items"] == 1 and preview["items"][0]["approximate"] is True
     assert preview["hours_before"] == preview["hours_after"] == {
         "regular_minutes": 0, "overtime_minutes": 0, "holiday_minutes": 0, "time_off_minutes": 0}
-    assert any(n.startswith("Approximate until Phase 3") for n in preview["notes"])
+    assert any(n.startswith("Approximate: some hours have no client yet") for n in preview["notes"])
 
 
 def test_only_ended_recent_periods_with_approved_hours_are_open(client: TestClient, admin_headers: dict) -> None:

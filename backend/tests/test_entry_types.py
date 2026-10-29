@@ -14,7 +14,7 @@ H = 60
 
 def _days(*days: tuple[int, float, str]) -> dict:
     """(day index from Sunday, hours, type) → a week body."""
-    return {"week_start": SUNDAY.isoformat(), "days": [
+    return {"week_start": SUNDAY.isoformat(), "entries": [
         {"work_date": (SUNDAY + timedelta(days=i)).isoformat(), "minutes": int(h * H), "entry_type": t}
         for i, h, t in days]}
 
@@ -22,7 +22,7 @@ def _days(*days: tuple[int, float, str]) -> dict:
 def test_each_day_keeps_its_type_and_work_is_the_default(client: TestClient, admin_headers: dict) -> None:
     _, h = make_worker(client, admin_headers, "u@x.com")
     body = _days((1, 8, "work"), (2, 8, "holiday"), (3, 8, "time_off"))
-    body["days"].append({"work_date": (SUNDAY + timedelta(days=4)).isoformat(), "minutes": 4 * H})  # no type sent
+    body["entries"].append({"work_date": (SUNDAY + timedelta(days=4)).isoformat(), "minutes": 4 * H})  # no type sent
     r = client.put("/api/timesheets/weekly", headers=h, json=body)
     assert r.status_code == 200, r.text
     types = [d["entry_type"] for d in r.json()["days"]]
@@ -69,11 +69,12 @@ def test_the_approver_sees_hours_by_type_and_pay_is_unchanged(client: TestClient
     assert (again["status"], again["holiday_minutes"], again["time_off_minutes"]) == ("returned", 10 * H, 20 * H)
 
 
-def test_the_download_has_a_type_column(client: TestClient, admin_headers: dict) -> None:
+def test_the_download_has_assignment_and_type_columns(client: TestClient, admin_headers: dict) -> None:
     uid, h = make_worker(client, admin_headers, "u@x.com")
     client.put("/api/timesheets/weekly", headers=h, json=_days((1, 8, "work"), (2, 8, "holiday"), (3, 4, "time_off")))
     _attach(client, h)
     _submit(client, h)
     daily = _rows(_open(_export(client, admin_headers, uid, SUNDAY, WEEK_END)), "daily-hours.csv")
-    assert [(d["Date"], d["Type"]) for d in daily] == [
-        ("2026-09-28", "Work"), ("2026-09-29", "Holiday"), ("2026-09-30", "Time off"), ("Total", "")]
+    assert [(d["Date"], d["Assignment"], d["Type"]) for d in daily] == [
+        ("2026-09-28", "Internal", "Work"), ("2026-09-29", "Internal", "Holiday"),
+        ("2026-09-30", "Internal", "Time off"), ("Total", "", "")]

@@ -30,6 +30,7 @@ LIST_ROUTES = {
     "/api/admin/notifications", "/api/admin/inquiries", "/api/admin/pending", "/api/admin/activity",
     "/api/company/settings", "/api/company/logo", "/api/admin/parties", "/api/admin/assignments",
     "/api/admin/policies/fields", "/api/admin/policies/scopes", "/api/admin/policies/company",
+    "/api/me/assignments", "/api/admin/time-entries/unassigned",
 }
 # Routes that take another record's id in the BODY or QUERY (swept like path ids).
 BODY_OR_QUERY_ID = {("POST", "/api/admin/advances"), ("GET", "/api/admin/advances"),
@@ -81,7 +82,7 @@ class World:
 def world(client: TestClient, admin_headers: dict, monkeypatch: pytest.MonkeyPatch) -> World:
     from app import config
     from app.db import session_factory
-    from app.models import Advance, Assignment, Company, Inquiry, Party, Receipt, TimesheetSubmission, User
+    from app.models import Advance, Assignment, Company, Inquiry, Party, Receipt, TimeEntry, TimesheetSubmission, User
     from scripts import seed
     monkeypatch.setenv("APP_ENV", "development")
     config.get_settings.cache_clear()
@@ -102,7 +103,8 @@ def world(client: TestClient, admin_headers: dict, monkeypatch: pytest.MonkeyPat
                "attachment_id": pending.attachments[0].id, "week_start": pending.week_start.isoformat(),
                "inquiry_id": db.scalar(select(Inquiry.id)),
                "party_id": db.scalar(select(Party.id).where(Party.company_id == bp, Party.parent_party_id.is_not(None))),
-               "assignment_id": db.scalar(select(Assignment.id).where(Assignment.user_id == jose.id))}
+               "assignment_id": db.scalar(select(Assignment.id).where(Assignment.user_id == jose.id)),
+               "entry_id": db.scalar(select(TimeEntry.id).where(TimeEntry.user_id == jose.id).limit(1))}
         markers = ["bluepeak", "Bluepeak", ADMIN_EMAIL, "Kalven", "ada@example.com", "Ada Kalven-Lead",
                    *(u.full_name for u in bp_users), *(u.email for u in bp_users)]
     actors = {role: login(client, email, seed.SEED_PASSWORD) for role, email in (
@@ -126,7 +128,8 @@ def _company_fingerprint(company_id: int) -> list[tuple]:
               "advances": "id, status, amount_cents", "advance_repayments": "id, amount_cents",
               "employee_profiles": "user_id, employee_code, job_title", "timesheet_attachments": "id, image_path",
               "parties": "id, name, type, parent_party_id", "assignments": "id, user_id, party_id, start_date, end_date",
-              "policy_versions": "id, scope_key, version, effective_from"}
+              "policy_versions": "id, scope_key, version, effective_from",
+              "time_entries": "id, assignment_id, billable_override, minutes"}
     with session_factory()() as db:
         return [(t, *row) for t, cols in tables.items()
                 for row in db.execute(text(f"SELECT {cols} FROM {t} WHERE company_id = :c ORDER BY 1"),
@@ -171,6 +174,7 @@ def _bodies(w: World) -> dict[str, dict]:
         "AssignmentIn": {"user_id": w.ids["user_id"], "party_id": w.ids["party_id"], "start_date": today},
         "PolicyVersionIn": {"effective_from": today, "reason": "Hijacked", "changes": {"payment_terms_days": 99}},
         "PolicyChangeIn": {"effective_from": today, "changes": {"payment_terms_days": 99}},
+        "TimeEntryEdit": {"billable_override": False},
     }
 
 

@@ -2,7 +2,7 @@
 from datetime import date, datetime, timezone
 
 from sqlalchemy import (
-    JSON, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text,
+    JSON, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, func, text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -12,6 +12,10 @@ from app.db import Base
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _first_of_this_month() -> date:
+    return date.today().replace(day=1)
 
 
 class Role:
@@ -53,6 +57,9 @@ class Company(Base):
     website_inquiries_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     # IANA time zone; every policy date (billing periods, deadlines, due dates) is in it.
     time_zone: Mapped[str] = mapped_column(String(64), default=DEFAULT_TIME_ZONE, server_default=DEFAULT_TIME_ZONE)
+    # From this date, work entries need a client assignment; unassigned ones are listed for an admin.
+    # Earlier days are left as they are. Set by the owner on the Company page.
+    assignment_cutoff_date: Mapped[date] = mapped_column(Date, default=_first_of_this_month)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
 
@@ -183,10 +190,13 @@ class EntryType:
 
 
 class TimeEntry(CompanyOwned, Base):
-    """Hours worked on one day — one row per user per day. Time is integer minutes, never floats.
-    Regular/overtime are NOT stored: they depend on the whole week and are computed on read."""
+    """Hours of one kind on one day: a user may have several entries a day, one per assignment and
+    type (e.g. 4 h for client A + 4 h for client B, or 4 h work + 4 h time off). Time is integer
+    minutes, never floats. Pay sums a day's entries first, so it is the same however a day is split
+    (D-18). Regular/overtime are NOT stored: they depend on the whole week and are computed on read.
+    Unique per (user, day, assignment, type), an empty assignment counting as one value: the index
+    is defined below the class, because it uses COALESCE."""
     __tablename__ = "time_entries"
-    __table_args__ = (UniqueConstraint("user_id", "work_date", name="uq_time_entry_user_day"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
@@ -194,17 +204,28 @@ class TimeEntry(CompanyOwned, Base):
     week_start: Mapped[date] = mapped_column(Date, index=True)  # Sunday of the work date's week
     minutes: Mapped[int] = mapped_column(Integer)
     # EntryType. Affects billing only (holidays and time off never count toward billing overtime);
-    # pay counts every minute as before (D-18). One type per day for now (tracker P2-14).
+    # pay counts every minute as before (D-18).
     entry_type: Mapped[str] = mapped_column(String(20), default=EntryType.WORK, server_default=EntryType.WORK)
+    # The client assignment worked on. NULL = internal work, or a day not assigned yet (an admin
+    # assigns those from the company's cutoff date on; services/time_entries.py).
+    assignment_id: Mapped[int | None] = mapped_column(
+        ForeignKey("assignments.id", ondelete="RESTRICT"), nullable=True, index=True)
+    # NULL = billable as policy says (work on an assignment; holidays and time off per policy).
+    # true / false = an admin's override, audited. Billing only: pay never looks at it.
+    billable_override: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     note: Mapped[str] = mapped_column(String(500), default="")
-    # The submission this day was sent in. NULL = not submitted yet (editable).
-    # Cleared again if the admin sends that submission back.
+    # The submission this entry was sent in. NULL = not submitted yet (editable). A day is submitted
+    # whole, so all its entries share it. Cleared again if the admin sends that submission back.
     submission_id: Mapped[int | None] = mapped_column(
         ForeignKey("timesheet_submissions.id", ondelete="SET NULL"), nullable=True, index=True
     )
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
+
+
+Index("uq_time_entry_slot", TimeEntry.user_id, TimeEntry.work_date, func.coalesce(TimeEntry.assignment_id, 0),
+      TimeEntry.entry_type, unique=True)
 
 
 class TimesheetStatus:
@@ -300,6 +321,8 @@ class AuditAction:
     RECOVERY_PASSWORD_RESET = "recovery_password_reset"      # scripts/recover_owner.py
     RECOVERY_REASSIGNED = "recovery_reassigned"              # scripts/recover_owner.py
     POLICY_VERSION_CREATED = "policy_version_created"        # target_role "policy" (AUDIT_POLICY_TARGET)
+    TIME_ENTRY_ASSIGNED = "time_entry_assigned"              # an admin set an entry's client (target: the employee)
+    TIME_ENTRY_BILLABLE_SET = "time_entry_billable_set"      # an admin overrode an entry's billable flag
 
 
 # audit_log.target_role of policy changes: the target is a policy scope (labelled in target_email), not an account.
@@ -594,7 +617,8 @@ class Party(CompanyOwned, Base):
 
 class Assignment(CompanyOwned, Base):
     """An employee placed with a party from start_date to end_date (None = ongoing). One person may
-    have overlapping assignments. Rates, POs and the link to time entries come in Phase 3."""
+    have overlapping assignments. Time entries link to it (time_entries.assignment_id); rates and
+    POs come later in Phase 3."""
     __tablename__ = "assignments"
     __table_args__ = (CheckConstraint("end_date IS NULL OR end_date >= start_date", name="ck_assignment_dates"),)
 

@@ -25,6 +25,8 @@ const ACTION_LABEL: Record<string, string> = {
   recovery_password_reset: 'Password reset by recovery script',
   recovery_reassigned: 'Ownership transferred by recovery script',
   policy_version_created: 'Policy changed',
+  time_entry_assigned: 'Hours assigned to a client',
+  time_entry_billable_set: 'Billable changed',
 }
 
 const TARGET_LABEL: Record<AuditEntry['target_role'], string> = { ...ROLE_LABEL, policy: 'Policy' }

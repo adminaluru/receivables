@@ -179,9 +179,9 @@ def test_decisions_on_already_decided_or_missing_submissions(client: TestClient,
 
 def test_invalid_timesheet_input(client: TestClient, admin_headers: dict) -> None:
     _, h = make_user(client, admin_headers, "u@x.com")
-    eight_days = _week([1] * 7)
-    eight_days["days"].append({"work_date": SUNDAY.isoformat(), "minutes": 60})
-    assert client.put("/api/timesheets/weekly", headers=h, json=eight_days).status_code == 422
+    too_many = {"week_start": SUNDAY.isoformat(),  # at most 70 entries a week
+                "entries": [{"work_date": SUNDAY.isoformat(), "minutes": 1, "note": str(n)} for n in range(71)]}
+    assert client.put("/api/timesheets/weekly", headers=h, json=too_many).status_code == 422
     assert client.put("/api/timesheets/weekly", headers=h, json=_week([-1])).status_code == 422
     long_note = _week([8], notes={0: "x" * 501})
     assert client.put("/api/timesheets/weekly", headers=h, json=long_note).status_code == 422

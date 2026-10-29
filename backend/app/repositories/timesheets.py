@@ -1,23 +1,29 @@
-"""Data access for timesheets: daily entries, submissions and their screenshots.
+"""Data access for timesheets: time entries, submissions and their screenshots.
 The only module that queries the time_entries / timesheet_* tables."""
 from datetime import date
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import and_, exists, func, or_, select, update
 from sqlalchemy.orm import Session
 
-from app.models import TimeEntry, TimesheetAttachment, TimesheetStatus, TimesheetSubmission, User
+from app.models import (
+    Assignment, EntryType, TimeEntry, TimesheetAttachment, TimesheetStatus, TimesheetSubmission, User,
+)
 
 
 class TimesheetRepository:
     def __init__(self, db: Session) -> None:
         self.db = db
 
-    # ---- daily entries
+    # ---- time entries (several a day: one per assignment and type)
+    def get_entry(self, entry_id: int) -> TimeEntry | None:
+        return self.db.get(TimeEntry, entry_id)
+
     def list_for_week(self, user_id: int, week_start: date) -> list[TimeEntry]:
+        """The week's entries in date order; a day's entries in the order they were saved."""
         return list(self.db.scalars(
             select(TimeEntry)
             .where(TimeEntry.user_id == user_id, TimeEntry.week_start == week_start)
-            .order_by(TimeEntry.work_date)
+            .order_by(TimeEntry.work_date, TimeEntry.id)
         ))
 
     def list_all(self, user_id: int) -> list[TimeEntry]:
@@ -25,28 +31,64 @@ class TimesheetRepository:
         return list(self.db.scalars(
             select(TimeEntry)
             .where(TimeEntry.user_id == user_id)
-            .order_by(TimeEntry.week_start, TimeEntry.work_date)
+            .order_by(TimeEntry.week_start, TimeEntry.work_date, TimeEntry.id)
         ))
 
     def list_between(self, user_id: int, first: date, last: date) -> list[TimeEntry]:
-        """The user's days from `first` to `last` (inclusive), in date order."""
+        """The user's entries from `first` to `last` (inclusive), in date order."""
         return list(self.db.scalars(
             select(TimeEntry)
             .where(TimeEntry.user_id == user_id, TimeEntry.work_date >= first, TimeEntry.work_date <= last)
-            .order_by(TimeEntry.work_date)
+            .order_by(TimeEntry.work_date, TimeEntry.id)
         ))
 
+    def slot_taken(self, entry: TimeEntry, assignment_id: int | None) -> bool:
+        """Whether another entry of the same user, day and type already has this assignment."""
+        same = (TimeEntry.assignment_id.is_(None) if assignment_id is None
+                else TimeEntry.assignment_id == assignment_id)
+        return self.db.scalar(select(exists().where(
+            TimeEntry.user_id == entry.user_id, TimeEntry.work_date == entry.work_date,
+            TimeEntry.entry_type == entry.entry_type, same, TimeEntry.id != entry.id,
+        ))) or False
+
+    def unassigned_work_since(self, cutoff: date) -> list[tuple[TimeEntry, User]]:
+        """Work entries dated `cutoff` or later with hours and no assignment, on a day the person
+        had an assignment (so the hours may belong to a client), oldest first."""
+        active = exists().where(
+            Assignment.user_id == TimeEntry.user_id, Assignment.start_date <= TimeEntry.work_date,
+            or_(Assignment.end_date.is_(None), Assignment.end_date >= TimeEntry.work_date),
+        )
+        rows = self.db.execute(
+            select(TimeEntry, User).join(User, TimeEntry.user_id == User.id)
+            .where(and_(TimeEntry.assignment_id.is_(None), TimeEntry.entry_type == EntryType.WORK,
+                        TimeEntry.minutes > 0, TimeEntry.work_date >= cutoff, active))
+            .order_by(TimeEntry.work_date, TimeEntry.user_id, TimeEntry.id)
+        ).all()
+        return [(e, u) for e, u in rows]
+
     def replace_unsubmitted(self, user_id: int, week_start: date, entries: list[TimeEntry]) -> None:
-        """Swap the week's NOT-submitted rows for `entries` in one transaction; submitted days are
-        untouched. Idempotent: replaced, never appended."""
-        self.db.execute(delete(TimeEntry).where(
-            TimeEntry.user_id == user_id, TimeEntry.week_start == week_start, TimeEntry.submission_id.is_(None),
-        ))
-        self.db.add_all(entries)
+        """Make the week's NOT-submitted entries exactly `entries`, in one transaction; submitted
+        entries are untouched. An entry keeps its row (id, admin override) when one with the same
+        day, assignment and type exists: its hours and note are updated in place. Idempotent."""
+        def slot(e: TimeEntry) -> tuple:
+            return e.work_date, e.assignment_id, e.entry_type
+        current = {slot(e): e for e in self.db.scalars(select(TimeEntry).where(
+            TimeEntry.user_id == user_id, TimeEntry.week_start == week_start, TimeEntry.submission_id.is_(None)))}
+        wanted = {slot(e): e for e in entries}
+        for key, row in current.items():
+            if key not in wanted:
+                self.db.delete(row)
+        self.db.flush()  # free the slots before new rows take them
+        for key, entry in wanted.items():
+            row = current.get(key)
+            if row is None:
+                self.db.add(entry)
+            else:
+                row.minutes, row.note = entry.minutes, entry.note
         self.db.commit()
 
     def approved_between(self, user_ids: list[int], first: date, last: date) -> list[TimeEntry]:
-        """Days of approved submissions for these users within first..last, in date order."""
+        """Entries of approved submissions for these users within first..last, in date order."""
         if not user_ids:
             return []
         return list(self.db.scalars(
@@ -57,7 +99,7 @@ class TimesheetRepository:
         ))
 
     def release_entries(self, submission_id: int) -> None:
-        """Unlink a sent-back submission's days so they become editable again (not committed)."""
+        """Unlink a sent-back submission's entries so they become editable again (not committed)."""
         self.db.execute(update(TimeEntry).where(TimeEntry.submission_id == submission_id).values(submission_id=None))
 
     # ---- submissions

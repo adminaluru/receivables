@@ -46,6 +46,16 @@ class AssignmentRepository:
         ).all()
         return [(a, u, p) for a, u, p in rows]
 
+    def list_for_users(self, user_ids: list[int]) -> list[tuple[Assignment, Party]]:
+        """These people's assignments with their clients, oldest start first."""
+        if not user_ids:
+            return []
+        rows = self.db.execute(
+            select(Assignment, Party).join(Party, Assignment.party_id == Party.id)
+            .where(Assignment.user_id.in_(user_ids)).order_by(Assignment.start_date, Assignment.id)
+        ).all()
+        return [(a, p) for a, p in rows]
+
     def add(self, assignment: Assignment) -> Assignment:
         self.db.add(assignment)
         self.db.commit()

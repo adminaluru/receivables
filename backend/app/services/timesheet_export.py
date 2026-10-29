@@ -1,6 +1,7 @@
 """Timesheet download for admins: one ZIP per employee and period (a month or a week) with
 
-    daily-hours.csv   every day logged in the period: hours, the employee's note, submission status
+    daily-hours.csv   every entry logged in the period (a day may have several, one per assignment and
+                      type): hours, assignment (client), type, the employee's note, submission status
     submissions.csv   each submission touching the period: days, regular/overtime hours, rates, pay,
                       status, dates and the admin's comment (hours and pay are as submitted)
     attachments/      the files (screenshots, PDFs, Word documents) attached to those submissions,
@@ -23,6 +24,7 @@ from app import storage
 from app.errors import InvalidInput
 from app.models import EntryType, TimeEntry, TimesheetStatus, TimesheetSubmission, User
 from app.money import week_start_sunday
+from app.repositories.parties import AssignmentRepository
 from app.repositories.timesheets import TimesheetRepository
 from app.services.users import get_managed_user
 
@@ -80,17 +82,22 @@ def _safe_filename(name: str, fallback: str) -> str:
     return stem[:80] or fallback
 
 
-def _daily_rows(entries: list[TimeEntry], by_id: dict[int, TimesheetSubmission]) -> list[list[object]]:
+INTERNAL = "Internal"
+
+
+def _daily_rows(entries: list[TimeEntry], by_id: dict[int, TimesheetSubmission],
+                clients: dict[int, str]) -> list[list[object]]:
     rows: list[list[object]] = []
     for e in entries:
         sub = by_id.get(e.submission_id) if e.submission_id else None
         rows.append([
             e.work_date.isoformat(), e.work_date.strftime("%A"), week_start_sunday(e.work_date).isoformat(),
-            _hours(e.minutes), _TYPE_LABEL.get(e.entry_type, e.entry_type), e.note,
+            _hours(e.minutes), clients.get(e.assignment_id, INTERNAL) if e.assignment_id is not None else INTERNAL,
+            _TYPE_LABEL.get(e.entry_type, e.entry_type), e.note,
             _STATUS_LABEL.get(sub.status, "") if sub else "Not submitted",
             sub.id if sub else "",
         ])
-    rows.append(["Total", "", "", _hours(sum(e.minutes for e in entries)), "", "", "", ""])
+    rows.append(["Total", "", "", _hours(sum(e.minutes for e in entries)), "", "", "", "", ""])
     return rows
 
 
@@ -121,13 +128,15 @@ def export_timesheets(db: Session, user_id: int, first: date, last: date) -> Exp
     entries = repo.list_between(user.id, first, last)
     subs = repo.list_submissions_overlapping(user.id, first, last, _EXPORTED)
     by_id = {s.id: s for s in subs}
+    clients = {a.id: p.name for a, p in AssignmentRepository(db).list_for_users([user.id])}
 
     buffer = io.BytesIO()
     missing: list[str] = []
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("daily-hours.csv", _csv(
-            ["Date", "Day", "Week starting (Sunday)", "Hours", "Type", "Note", "Status", "Submission ID"],
-            _daily_rows(entries, by_id)))
+            ["Date", "Day", "Week starting (Sunday)", "Hours", "Assignment", "Type", "Note", "Status",
+             "Submission ID"],
+            _daily_rows(entries, by_id, clients)))
         zf.writestr("submissions.csv", _csv(
             ["Submission ID", "Week starting (Sunday)", "First day", "Last day", "Days worked", "Total hours",
              "Regular hours", "Overtime hours", "Hourly rate", "Overtime rate", "Regular pay", "Overtime pay",
@@ -146,7 +155,8 @@ def export_timesheets(db: Session, user_id: int, first: date, last: date) -> Exp
             f"Period: {first.isoformat()} to {last.isoformat()}",
             f"Generated: {_when(datetime.now(timezone.utc))}",
             "",
-            f"daily-hours.csv  {len(entries)} day(s) logged in the period, with notes and status.",
+            f"daily-hours.csv  {len(entries)} entr{'y' if len(entries) == 1 else 'ies'} logged in the period, "
+            "with client, type, notes and status.",
             f"submissions.csv  {len(subs)} submission(s) covering days in the period. Hours and pay are",
             "                 as submitted; a submission may include days just outside the period.",
             "attachments/     the files attached to each submission (screenshots, PDFs, Word documents).",

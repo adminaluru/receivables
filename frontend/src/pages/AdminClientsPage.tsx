@@ -1,6 +1,7 @@
 // Billing › Clients and assignments (Phase 2 of UI spec 4.5): the companies the firm bills or works
 // through (with the party each works through, for vendor chains), and which employee is placed with
-// which client, when. Admins and the owner only. Phase 3 turns this into Assignments and POs.
+// which client, when, and the hours without a client that need one. Admins and the owner only.
+// Phase 3 turns this into Assignments and POs.
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import {
@@ -11,6 +12,7 @@ import AddIcon from '@mui/icons-material/Add'
 import { api } from '../api/client'
 import type { Assignment, AssignmentIn, Party, PartyIn, PartyType, UserOut } from '../api/types'
 import { PageHeader } from '../components/PageHeader'
+import { UnassignedHoursCard } from '../components/UnassignedHoursCard'
 import { formatDay, toIsoDay } from '../utils/format'
 
 const PARTY_TYPES: Record<PartyType, string> = {
@@ -37,8 +39,10 @@ export function AdminClientsPage() {
   const [editingParty, setEditingParty] = useState<Party | 'new' | null>(null)
   const [editingAssignment, setEditingAssignment] = useState<Assignment | 'new' | null>(null)
   const [today] = useState(() => toIsoDay(new Date()))
+  const [loads, setLoads] = useState(0) // a new or changed assignment can change the hours without a client
 
   async function load() {
+    setLoads((n) => n + 1)
     try {
       const [p, a, u] = await Promise.all([api.parties(), api.assignments(), api.listUsers()])
       setParties(p)
@@ -59,6 +63,7 @@ export function AdminClientsPage() {
         subtitle="The companies you bill or work through, and who is placed with which client." />
       {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
       {(parties === null || assignments === null) && !error && <LinearProgress />}
+      <UnassignedHoursCard refreshKey={loads} />
 
       {parties && (
         <Card>

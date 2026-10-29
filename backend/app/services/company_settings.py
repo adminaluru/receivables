@@ -28,7 +28,7 @@ def brief(company: Company) -> CompanyBrief:
         name=company.name, display_name=company.display_name or company.name,
         website_inquiries_enabled=company.website_inquiries_enabled, has_logo=bool(company.logo_path),
         primary_color=company.primary_color, email_sender_name=company.email_sender_name,
-        time_zone=company.time_zone,
+        time_zone=company.time_zone, assignment_cutoff_date=company.assignment_cutoff_date,
     )
 
 
@@ -82,6 +82,8 @@ def update(db: Session, company_id: int, body: CompanySettingsIn) -> CompanyBrie
     company.display_name, company.primary_color = display_name, color
     if time_zone is not None:
         company.time_zone = time_zone
+    if body.assignment_cutoff_date is not None:
+        company.assignment_cutoff_date = body.assignment_cutoff_date
     company.email_sender_name = body.email_sender_name.strip()
     CompanyRepository(db).save()
     return brief(company)

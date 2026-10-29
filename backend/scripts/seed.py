@@ -15,6 +15,9 @@ What each company gets (about 8 weeks of history, ending today):
     * an advance in every state: requested, approved, rejected, paid (part repaid), settled
     * clients (one reached through a prime vendor) and assignments: one per employee, one employee
       on two clients at once, and an ended assignment for the deactivated employee
+    * time entries linked to the assignment worked on: the employee on two clients splits each day
+      between them (e.g. 4 h + 4 h) and has one day this week with no client yet (shown under
+      Billing › Clients and assignments); the deactivated employee's later weeks are internal work
     * policies at every level (_CLIENT_POLICIES): a 30-day window that voids, no window with Net 45
       from receipt, overtime not billable, portal approval; a scheduled future version; an
       assignment that overrides its client's overtime multiplier
@@ -125,8 +128,9 @@ _MERCHANTS = (
 _SHARED_RECEIPT = ("Metro Transit", (("Monthly transit pass", 12700, Category.TRANSPORTATION),))
 
 # Deleted children first; every table here has company_id (the company-owned tables of migrations 0013, 0018, 0019).
-_COMPANY_TABLES = ("policy_versions", "assignments", "parties", "advance_repayments", "advances", "line_items",
-                   "receipts", "timesheet_attachments", "time_entries", "timesheet_submissions", "employee_profiles",
+# Children before parents: time entries point at assignments (RESTRICT), assignments at parties.
+_COMPANY_TABLES = ("advance_repayments", "advances", "line_items", "receipts", "timesheet_attachments", "time_entries",
+                   "timesheet_submissions", "policy_versions", "assignments", "parties", "employee_profiles",
                    "reminder_log", "activity_events", "email_outbox", "inquiries", "audit_log", "users")
 
 
@@ -235,12 +239,12 @@ class _Seeder:
         self.employees = [self._account(first, last, Role.USER) for first, last in spec.employees]
         db.commit()
 
+        self._clients()  # before the timesheets, so entries can link to assignments
         for i, user in enumerate(self.employees):
             self._profile(i, user)
             self._rates(i, user)
             self._timesheets(i, user)
             self._receipts(i, user)
-        self._clients()
         self._policies()
         self._advances()
         self._finish_edge_cases()
@@ -284,7 +288,7 @@ class _Seeder:
     def _timesheets(self, i: int, user: User) -> None:
         if i in (RATES_PENDING, NEW_HIRE):
             if i == RATES_PENDING:  # hours logged this week, but no approved rates to submit them with
-                self._save(user, self.this_week, _week_days(self.rng, self.this_week, until=self.today))
+                self._save(user, self.this_week, self._link(user, _week_days(self.rng, self.this_week, until=self.today)))
             return
         weeks = self.weeks[:4] if i == DEACTIVATED else self.weeks
         for n, week in enumerate(weeks):
@@ -296,12 +300,34 @@ class _Seeder:
             if i == SENT_BACK and n == 2:
                 days[4] = days[4].model_copy(update={"entry_type": EntryType.TIME_OFF, "note": "Personal day"})
             outcome = ("submitted" if last and i == WAITING else "returned" if last and i == SENT_BACK else "approved")
-            self._submit(user, week, days, outcome)
-        if i == STEADY:  # this week so far: logged, not submitted yet
-            self._save(user, self.this_week, _week_days(self.rng, self.this_week, until=self.today))
+            self._submit(user, week, self._link(user, days), outcome)
+        if i == STEADY:  # this week so far: logged, not submitted yet; the first day has no client yet
+            days = self._link(user, _week_days(self.rng, self.this_week, until=self.today))
+            first = days[0].work_date if days else None
+            unsure = [d.model_copy(update={"note": "Not sure which client"}) for d in days
+                      if d.work_date == first and d.assignment_id == self.second_assignment.id]
+            self._save(user, self.this_week, [d for d in days if d.work_date != first]
+                       + [d.model_copy(update={"assignment_id": None}) for d in unsure])
+
+    def _link(self, user: User, days: list[TimeEntryIn]) -> list[TimeEntryIn]:
+        """Each day on the assignment active that day (none = internal). Work days of a person on
+        two clients at once are split between them; holidays and time off stay on the first."""
+        mine = [a for a in self.assignments if a.user_id == user.id]
+        out = []
+        for d in days:
+            active = [a for a in mine if a.start_date <= d.work_date and (a.end_date is None or a.end_date >= d.work_date)]
+            if not active:
+                out.append(d)
+            elif len(active) == 1 or d.entry_type != EntryType.WORK or d.minutes == 0:
+                out.append(d.model_copy(update={"assignment_id": active[0].id}))
+            else:
+                half = d.minutes // 2
+                out += [d.model_copy(update={"assignment_id": active[0].id, "minutes": d.minutes - half}),
+                        d.model_copy(update={"assignment_id": active[1].id, "minutes": half, "note": ""})]
+        return out
 
     def _save(self, user: User, week: date, days: list[TimeEntryIn]) -> None:
-        timesheets.save_week(self.db, user.id, TimesheetWeekIn(week_start=week, days=days))
+        timesheets.save_week(self.db, user.id, TimesheetWeekIn(week_start=week, entries=days))
 
     def _submit(self, user: User, week: date, days: list[TimeEntryIn], outcome: str) -> None:
         self._save(user, week, days)
@@ -411,16 +437,18 @@ class _Seeder:
             parties.append(party)
         self.db.flush()
         start = self.weeks[0] - timedelta(days=60)  # as on the employee profiles
+        self.assignments: list[Assignment] = []
         for i, user in enumerate(self.employees):
             if i == NEW_HIRE:
                 continue  # not placed yet
             ended = start + timedelta(weeks=8) if i == DEACTIVATED else None
-            self.db.add(Assignment(company_id=self.company.id, user_id=user.id, party_id=parties[i % len(parties)].id,
-                                   start_date=start, end_date=ended))
+            self.assignments.append(Assignment(company_id=self.company.id, user_id=user.id,
+                                               party_id=parties[i % len(parties)].id, start_date=start, end_date=ended))
             if i == STEADY:  # on a second client at the same time
                 self.second_assignment = Assignment(company_id=self.company.id, user_id=user.id,
                                                     party_id=parties[-1].id, start_date=self.weeks[2], end_date=None)
-                self.db.add(self.second_assignment)
+                self.assignments.append(self.second_assignment)
+        self.db.add_all(self.assignments)
         self.db.flush()
         self.parties = parties
 

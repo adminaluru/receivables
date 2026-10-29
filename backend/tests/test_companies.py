@@ -323,7 +323,7 @@ def test_scoped_sessions_read_update_and_delete_only_their_company(client: TestC
     kalven_uid, kalven = make_user(client, admin_headers, "k@x.com")
     acme_uid, acme_user = make_user(client, acme["owner"], "a@acme.example")
     week = {"week_start": SUNDAY.isoformat(),
-            "days": [{"work_date": (SUNDAY + timedelta(days=1)).isoformat(), "minutes": 480, "note": ""}]}
+            "entries": [{"work_date": (SUNDAY + timedelta(days=1)).isoformat(), "minutes": 480, "note": ""}]}
     client.put("/api/timesheets/weekly", headers=kalven, json=week)
     client.put("/api/timesheets/weekly", headers=acme_user, json=week)
     with _db() as db:

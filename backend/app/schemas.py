@@ -148,6 +148,7 @@ class CompanyBrief(BaseModel):
     primary_color: str  # "#rrggbb", or "" for the product's own colour
     email_sender_name: str
     time_zone: str  # IANA name, e.g. "America/Chicago"
+    assignment_cutoff_date: date  # from this date, work entries need a client assignment
 
 
 class CompanySettingsIn(BaseModel):
@@ -156,6 +157,7 @@ class CompanySettingsIn(BaseModel):
     primary_color: str = Field(default="", max_length=7)
     email_sender_name: str = Field(default="", max_length=100)
     time_zone: str | None = Field(default=None, max_length=64)  # None = keep the current one
+    assignment_cutoff_date: date | None = None  # None = keep the current one
 
 
 class MeOut(UserOut):
@@ -286,31 +288,89 @@ class WeekSummary(BaseModel):
 EntryTypeName = Literal["work", "holiday", "time_off"]  # models.EntryType
 
 
+MAX_ENTRIES_PER_WEEK = 70  # 7 days × up to 10 lines
+
+
 class TimeEntryIn(BaseModel):
     work_date: date
+    assignment_id: int | None = None  # None = internal work (no client)
     minutes: int = Field(ge=0, le=24 * 60)
     entry_type: EntryTypeName = "work"
     note: str = Field(default="", max_length=500)
 
 
 class TimesheetWeekIn(BaseModel):
-    """A whole Sunday→Saturday week, saved at once. Days left out are cleared; a day sent with
-    0 minutes is kept as a logged 0-hour day (submitted and locked like any other). Saving the
-    same body twice gives the same result."""
+    """A whole Sunday→Saturday week, saved at once: every entry of the week, several a day allowed
+    (one per assignment and type). Entries left out are cleared; an entry sent with 0 minutes is
+    kept, so the day counts as logged (submitted and locked like any other). Saving the same body
+    twice gives the same result."""
     week_start: date
-    days: list[TimeEntryIn] = Field(default_factory=list, max_length=7)
+    entries: list[TimeEntryIn] = Field(default_factory=list, max_length=MAX_ENTRIES_PER_WEEK)
+
+
+class TimeEntryOut(BaseModel):
+    """One line of a day: the client (assignment), the type and the hours. Never shows rates."""
+    id: int
+    work_date: date
+    assignment_id: int | None          # None = internal work, or not assigned yet
+    client_name: str                   # the assignment's client; "" when there is none
+    entry_type: EntryTypeName
+    minutes: int
+    note: str
+    billable_override: bool | None     # None = as policy says
 
 
 class TimesheetDay(BaseModel):
+    """A day's totals (what pay and the week's overtime split use) and its entries."""
     work_date: date
-    minutes: int
-    entry_type: EntryTypeName
+    minutes: int                       # all the day's entries together
+    entry_type: EntryTypeName          # the day's main type: the one with the most minutes (work on a tie)
     regular_minutes: int
     overtime_minutes: int
-    note: str
     submission_id: int | None          # set = part of a submission waiting for / given approval
     locked: bool                       # true for submitted days; they can't be edited
     logged: bool                       # the user entered this day, even as 0 hours (false = left blank)
+    entries: list[TimeEntryOut]
+
+
+class MyAssignmentOut(BaseModel):
+    """An employee's own assignment, as the timesheet editor offers it: client and dates only."""
+    id: int
+    client_name: str
+    start_date: date
+    end_date: date | None
+
+
+class UnassignedEntryOut(BaseModel):
+    """A work entry since the company's cutoff date with no client, on a day the person had an
+    assignment: an admin picks which assignment it was (`choices` = those active that day)."""
+    id: int
+    user_id: int
+    user_name: str
+    user_email: str
+    work_date: date
+    minutes: int
+    note: str
+    submitted: bool
+    choices: list[MyAssignmentOut]
+
+
+class TimeEntryEdit(BaseModel):
+    """An admin's correction of one entry. Only the fields sent change: assignment_id (None =
+    internal) and billable_override (None = back to policy). Billing only: pay never changes."""
+    assignment_id: int | None = None
+    billable_override: bool | None = None
+
+    @model_validator(mode="after")
+    def _something(self) -> "TimeEntryEdit":
+        if not self.model_fields_set & {"assignment_id", "billable_override"}:
+            raise ValueError("Send assignment_id or billable_override")
+        return self
+
+
+class TimeEntryAdminOut(TimeEntryOut):
+    user_id: int
+    submission_id: int | None
 
 
 class PayRates(BaseModel):

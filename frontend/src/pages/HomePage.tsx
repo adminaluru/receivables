@@ -91,7 +91,8 @@ function statusLine(waiting: number): string {
 }
 
 function DayTile({ day, today }: { day: TimesheetDay, today: boolean }) {
-  const other = day.logged && day.entry_type !== 'work'
+  // A day with no work (only a holiday or time off) shows its type; any other day its total hours.
+  const other = day.logged && day.entries.every((e) => e.entry_type !== 'work')
   const value = !day.logged ? '–' : other ? ENTRY_TYPE_LABEL[day.entry_type] : hours(day.minutes)
   return (
     <Box sx={{ p: 1.5, borderRadius: 1, textAlign: 'center', bgcolor: day.logged ? 'brand.success.bg' : 'background.default',

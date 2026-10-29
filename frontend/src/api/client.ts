@@ -23,6 +23,7 @@ import type {
   InquiryOut,
   MeOut,
   MonthlyOverview,
+  MyAssignmentOut,
   NewAdminAlert,
   NotificationSettingOut,
   NotificationSettings,
@@ -44,6 +45,8 @@ import type {
   ReceiptOut,
   RepaymentIn,
   SubmitWeekResult,
+  TimeEntryAdminOut,
+  TimeEntryEdit,
   TimesheetHistoryRow,
   TimesheetReview,
   TimesheetStatus,
@@ -51,6 +54,7 @@ import type {
   TimesheetWeek,
   TimesheetWeekIn,
   TokenResponse,
+  UnassignedEntryOut,
   UploadAccepted,
   UserOut,
   WeeklyReport,
@@ -192,6 +196,8 @@ export const api = {
   saveTimesheet: (week: TimesheetWeekIn) =>
     request<TimesheetWeek>('/api/timesheets/weekly', { method: 'PUT', body: json(week) }),
   myTimesheetHistory: () => request<TimesheetHistoryRow[]>('/api/timesheets/history'),
+  /** The user's own assignments (client and dates), for picking the client on a timesheet line. */
+  myAssignments: () => request<MyAssignmentOut[]>('/api/me/assignments'),
   /** Everything the user sent or started, with its status and whose move it is. Newest first. */
   myFeed: () => request<FeedItem[]>('/api/feed'),
   /** Sent-back submissions the user hasn't acknowledged yet (shown as a pop-up). */
@@ -308,6 +314,10 @@ export const api = {
     request<Assignment>('/api/admin/assignments', { method: 'POST', body: json(body) }),
   updateAssignment: (id: number, body: AssignmentIn) =>
     request<Assignment>(`/api/admin/assignments/${id}`, { method: 'PUT', body: json(body) }),
+  /** Work entries since the cutoff date with no client. */
+  unassignedTimeEntries: () => request<UnassignedEntryOut[]>('/api/admin/time-entries/unassigned'),
+  editTimeEntry: (id: number, body: TimeEntryEdit) =>
+    request<TimeEntryAdminOut>(`/api/admin/time-entries/${id}`, { method: 'PATCH', body: json(body) }),
   // admin: policies (owner edits the company level; admins edit clients and assignments)
   policyFields: () => request<PolicyField[]>('/api/admin/policies/fields'),
   policyScopes: () => request<PolicyScopes>('/api/admin/policies/scopes'),
