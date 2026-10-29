@@ -76,5 +76,5 @@ def test_the_download_has_assignment_and_type_columns(client: TestClient, admin_
     _submit(client, h)
     daily = _rows(_open(_export(client, admin_headers, uid, SUNDAY, WEEK_END)), "daily-hours.csv")
     assert [(d["Date"], d["Assignment"], d["Type"]) for d in daily] == [
-        ("2026-09-28", "Internal", "Work"), ("2026-09-29", "Internal", "Holiday"),
-        ("2026-09-30", "Internal", "Time off"), ("Total", "", "")]
+        ("2026-09-28", "Not assigned", "Work"), ("2026-09-29", "Not assigned", "Holiday"),
+        ("2026-09-30", "Not assigned", "Time off"), ("Total", "", "")]

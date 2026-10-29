@@ -63,7 +63,9 @@ const blankLine = (assignments: MyAssignmentOut[], day: string): Line => ({
 // An entry logged as 0 hours shows "0"; a day never entered gets one blank line.
 const linesFrom = (w: TimesheetWeek, assignments: MyAssignmentOut[]): Line[] => w.days.flatMap((d) => (
   d.entries.length === 0 ? [blankLine(assignments, d.work_date)] : d.entries.map((e) => ({
-    key: nextKey++, work_date: d.work_date, client: e.assignment_id === null ? INTERNAL : String(e.assignment_id),
+    // No client and not internal = not assigned yet: the user picks one.
+    key: nextKey++, work_date: d.work_date,
+    client: e.assignment_id !== null ? String(e.assignment_id) : e.internal ? INTERNAL : '',
     type: e.entry_type, hours: e.minutes === 0 ? '0' : minutesToInput(e.minutes), note: e.note,
   }))
 ))
@@ -74,12 +76,14 @@ const isEntered = (l: Line): boolean => l.hours.trim() !== '' || l.note.trim() !
 
 const toEntry = (l: Line): TimeEntryIn => ({
   work_date: l.work_date, assignment_id: l.client === INTERNAL || l.client === '' ? null : Number(l.client),
+  internal: l.client === INTERNAL,
   minutes: hoursInputToMinutes(l.hours) ?? 0, entry_type: l.type, note: l.note.trim(),
 })
 
 /** The saved entries of the editable days, in the shape the editor sends, to tell if anything changed. */
 const savedEntries = (w: TimesheetWeek): TimeEntryIn[] => w.days.filter((d) => !d.locked).flatMap((d) => d.entries.map((e) => ({
-  work_date: e.work_date, assignment_id: e.assignment_id, minutes: e.minutes, entry_type: e.entry_type, note: e.note,
+  work_date: e.work_date, assignment_id: e.assignment_id, internal: e.internal, minutes: e.minutes,
+  entry_type: e.entry_type, note: e.note,
 })))
 
 const lineSlot = (l: Line) => `${l.work_date}|${l.client}|${l.type}`
@@ -136,7 +140,8 @@ export function TimesheetPage() {
   const lineError = (l: Line) => editableDay(l.work_date) && isEntered(l) && (
     hoursInputToMinutes(l.hours) === null || l.client === '' || duplicate(l))
   const invalid = editableLines.some(lineError)
-  const sortKey = (e: TimeEntryIn) => `${e.work_date}|${e.assignment_id ?? 0}|${e.entry_type}|${e.minutes}|${e.note}`
+  const sortKey = (e: TimeEntryIn) =>
+    `${e.work_date}|${e.assignment_id ?? 0}|${e.internal}|${e.entry_type}|${e.minutes}|${e.note}`
   const sameEntries = (a: TimeEntryIn[], b: TimeEntryIn[]) =>
     JSON.stringify(a.map(sortKey).sort()) === JSON.stringify(b.map(sortKey).sort())
   const dirty = !sameEntries(entered.map(toEntry), savedEntries(week))

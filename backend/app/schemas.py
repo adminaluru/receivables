@@ -293,10 +293,17 @@ MAX_ENTRIES_PER_WEEK = 70  # 7 days × up to 10 lines
 
 class TimeEntryIn(BaseModel):
     work_date: date
-    assignment_id: int | None = None  # None = internal work (no client)
+    assignment_id: int | None = None  # the client worked for
+    internal: bool = False            # true = internal work; no assignment and not internal = not assigned yet
     minutes: int = Field(ge=0, le=24 * 60)
     entry_type: EntryTypeName = "work"
     note: str = Field(default="", max_length=500)
+
+    @model_validator(mode="after")
+    def _internal_has_no_client(self) -> "TimeEntryIn":
+        if self.internal and self.assignment_id is not None:
+            raise ValueError("A line is either for a client or internal, not both")
+        return self
 
 
 class TimesheetWeekIn(BaseModel):
@@ -312,7 +319,8 @@ class TimeEntryOut(BaseModel):
     """One line of a day: the client (assignment), the type and the hours. Never shows rates."""
     id: int
     work_date: date
-    assignment_id: int | None          # None = internal work, or not assigned yet
+    assignment_id: int | None          # None = internal work (internal true), or not assigned yet
+    internal: bool
     client_name: str                   # the assignment's client; "" when there is none
     entry_type: EntryTypeName
     minutes: int
@@ -357,7 +365,8 @@ class UnassignedEntryOut(BaseModel):
 
 class TimeEntryEdit(BaseModel):
     """An admin's correction of one entry. Only the fields sent change: assignment_id (None =
-    internal) and billable_override (None = back to policy). Billing only: pay never changes."""
+    internal, stored as such) and billable_override (None = back to policy). Billing only: pay
+    never changes."""
     assignment_id: int | None = None
     billable_override: bool | None = None
 

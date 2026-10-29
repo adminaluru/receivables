@@ -2,7 +2,8 @@
 
 An open item is an assignment's billing period that ended in the last OPEN_ITEM_DAYS days and has
 approved hours. An item's hours are the approved entries linked to the assignment, plus the
-person's unlinked entries within the assignment's dates (days logged before entries had a client).
+person's not-assigned entries within the assignment's dates (e.g. days logged before entries had a
+client). Entries marked internal never count.
 Billing overtime is per assignment: only the assignment's own hours count toward it. When an item
 has unlinked hours and the person has an overlapping assignment, those hours could belong to
 either, so the item is marked approximate and left out of every total.
@@ -99,9 +100,9 @@ def _rough(a: Assignment, others: list[Assignment], entries: list[TimeEntry], st
 
 
 def _mine(a: Assignment, entries: list[TimeEntry]) -> list[TimeEntry]:
-    """The assignment's entries: linked to it, or unlinked within its dates."""
+    """The assignment's entries: linked to it, or not assigned (and not internal) within its dates."""
     return [e for e in entries if e.assignment_id == a.id or (
-        e.assignment_id is None and e.work_date >= a.start_date and (a.end_date is None or e.work_date <= a.end_date))]
+        e.assignment_id is None and not e.internal and e.work_date >= a.start_date and (a.end_date is None or e.work_date <= a.end_date))]
 
 
 def _billable_override_minutes(entries: list[TimeEntry], kind: str, start: date, end: date) -> int:

@@ -82,7 +82,13 @@ def _safe_filename(name: str, fallback: str) -> str:
     return stem[:80] or fallback
 
 
-INTERNAL = "Internal"
+INTERNAL, NOT_ASSIGNED = "Internal", "Not assigned"
+
+
+def _client(e: TimeEntry, clients: dict[int, str]) -> str:
+    if e.assignment_id is not None:
+        return clients.get(e.assignment_id, "")
+    return INTERNAL if e.internal else NOT_ASSIGNED
 
 
 def _daily_rows(entries: list[TimeEntry], by_id: dict[int, TimesheetSubmission],
@@ -92,7 +98,7 @@ def _daily_rows(entries: list[TimeEntry], by_id: dict[int, TimesheetSubmission],
         sub = by_id.get(e.submission_id) if e.submission_id else None
         rows.append([
             e.work_date.isoformat(), e.work_date.strftime("%A"), week_start_sunday(e.work_date).isoformat(),
-            _hours(e.minutes), clients.get(e.assignment_id, INTERNAL) if e.assignment_id is not None else INTERNAL,
+            _hours(e.minutes), _client(e, clients),
             _TYPE_LABEL.get(e.entry_type, e.entry_type), e.note,
             _STATUS_LABEL.get(sub.status, "") if sub else "Not submitted",
             sub.id if sub else "",

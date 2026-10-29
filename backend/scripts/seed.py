@@ -310,14 +310,14 @@ class _Seeder:
                        + [d.model_copy(update={"assignment_id": None}) for d in unsure])
 
     def _link(self, user: User, days: list[TimeEntryIn]) -> list[TimeEntryIn]:
-        """Each day on the assignment active that day (none = internal). Work days of a person on
+        """Each day on the assignment active that day (none = internal work). Work days of a person on
         two clients at once are split between them; holidays and time off stay on the first."""
         mine = [a for a in self.assignments if a.user_id == user.id]
         out = []
         for d in days:
             active = [a for a in mine if a.start_date <= d.work_date and (a.end_date is None or a.end_date >= d.work_date)]
             if not active:
-                out.append(d)
+                out.append(d.model_copy(update={"internal": True}))
             elif len(active) == 1 or d.entry_type != EntryType.WORK or d.minutes == 0:
                 out.append(d.model_copy(update={"assignment_id": active[0].id}))
             else:

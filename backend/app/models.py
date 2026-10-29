@@ -197,6 +197,8 @@ class TimeEntry(CompanyOwned, Base):
     Unique per (user, day, assignment, type), an empty assignment counting as one value: the index
     is defined below the class, because it uses COALESCE."""
     __tablename__ = "time_entries"
+    __table_args__ = (CheckConstraint("NOT (internal AND assignment_id IS NOT NULL)",
+                                      name="ck_time_entry_internal_no_assignment"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
@@ -206,10 +208,13 @@ class TimeEntry(CompanyOwned, Base):
     # EntryType. Affects billing only (holidays and time off never count toward billing overtime);
     # pay counts every minute as before (D-18).
     entry_type: Mapped[str] = mapped_column(String(20), default=EntryType.WORK, server_default=EntryType.WORK)
-    # The client assignment worked on. NULL = internal work, or a day not assigned yet (an admin
-    # assigns those from the company's cutoff date on; services/time_entries.py).
+    # The client assignment worked on. NULL = internal work (internal = true), or not assigned yet
+    # (internal = false; an admin assigns those from the company's cutoff date on;
+    # services/time_entries.py).
     assignment_id: Mapped[int | None] = mapped_column(
         ForeignKey("assignments.id", ondelete="RESTRICT"), nullable=True, index=True)
+    # "Internal" chosen explicitly (by the employee, or an admin). Never set with an assignment.
+    internal: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     # NULL = billable as policy says (work on an assignment; holidays and time off per policy).
     # true / false = an admin's override, audited. Billing only: pay never looks at it.
     billable_override: Mapped[bool | None] = mapped_column(Boolean, nullable=True)

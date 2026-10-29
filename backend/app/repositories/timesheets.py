@@ -52,15 +52,16 @@ class TimesheetRepository:
         ))) or False
 
     def unassigned_work_since(self, cutoff: date) -> list[tuple[TimeEntry, User]]:
-        """Work entries dated `cutoff` or later with hours and no assignment, on a day the person
-        had an assignment (so the hours may belong to a client), oldest first."""
+        """Work entries dated `cutoff` or later with hours, no assignment and not marked internal,
+        on a day the person had an assignment (so the hours may belong to a client), oldest first."""
         active = exists().where(
             Assignment.user_id == TimeEntry.user_id, Assignment.start_date <= TimeEntry.work_date,
             or_(Assignment.end_date.is_(None), Assignment.end_date >= TimeEntry.work_date),
         )
         rows = self.db.execute(
             select(TimeEntry, User).join(User, TimeEntry.user_id == User.id)
-            .where(and_(TimeEntry.assignment_id.is_(None), TimeEntry.entry_type == EntryType.WORK,
+            .where(and_(TimeEntry.assignment_id.is_(None), TimeEntry.internal.is_(False),
+                        TimeEntry.entry_type == EntryType.WORK,
                         TimeEntry.minutes > 0, TimeEntry.work_date >= cutoff, active))
             .order_by(TimeEntry.work_date, TimeEntry.user_id, TimeEntry.id)
         ).all()
@@ -84,7 +85,7 @@ class TimesheetRepository:
             if row is None:
                 self.db.add(entry)
             else:
-                row.minutes, row.note = entry.minutes, entry.note
+                row.minutes, row.note, row.internal = entry.minutes, entry.note, entry.internal
         self.db.commit()
 
     def approved_between(self, user_ids: list[int], first: date, last: date) -> list[TimeEntry]:

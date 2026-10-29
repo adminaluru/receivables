@@ -39,7 +39,7 @@ def test_save_and_read_week_with_overtime(client: TestClient, admin_headers: dic
         "work_date": "2026-09-28", "minutes": 600, "entry_type": "work", "regular_minutes": 600, "overtime_minutes": 0,
         "submission_id": None, "locked": False, "logged": True}
     assert [{k: v for k, v in e.items() if k != "id"} for e in monday["entries"]] == [{
-        "work_date": "2026-09-28", "assignment_id": None, "client_name": "", "entry_type": "work", "minutes": 600,
+        "work_date": "2026-09-28", "assignment_id": None, "internal": False, "client_name": "", "entry_type": "work", "minutes": 600,
         "note": "release night", "billable_override": None}]
     assert (week["days"][5]["regular_minutes"], week["days"][5]["overtime_minutes"]) == (360, 120)
     assert week["days"][6]["regular_minutes"] == 0 and week["days"][6]["overtime_minutes"] == 240

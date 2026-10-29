@@ -18,8 +18,9 @@ UNASSIGNED = "/api/admin/time-entries/unassigned"
 
 
 def _line(day: int, hours: float, assignment: int | None = None, type_: str = "work", note: str = "",
-          week: date = SUNDAY) -> dict:
-    return {"work_date": (week + timedelta(days=day)).isoformat(), "assignment_id": assignment,
+          week: date = SUNDAY, internal: bool = False) -> dict:
+    """No assignment and not internal = not assigned yet."""
+    return {"work_date": (week + timedelta(days=day)).isoformat(), "assignment_id": assignment, "internal": internal,
             "minutes": int(hours * H), "entry_type": type_, "note": note}
 
 
@@ -52,7 +53,7 @@ def test_a_day_holds_several_entries_and_the_same_client_with_two_types(client: 
     a = _assignment(client, admin_headers, uid, "Contoso")
     b = _assignment(client, admin_headers, uid, "Fabrikam")
     r = _put(client, h, _line(1, 4, a), _line(1, 4, b, note="Migration"), _line(2, 4, a), _line(2, 4, a, "time_off"),
-             _line(3, 2))  # internal
+             _line(3, 2, internal=True))
     assert r.status_code == 200, r.text
     monday, tuesday, wednesday = r.json()["days"][1:4]
     assert monday["minutes"] == 8 * H and monday["logged"] is True
@@ -60,11 +61,11 @@ def test_a_day_holds_several_entries_and_the_same_client_with_two_types(client: 
         ("Contoso", "work", 4 * H, ""), ("Fabrikam", "work", 4 * H, "Migration")]
     assert [(e["assignment_id"], e["entry_type"]) for e in tuesday["entries"]] == [(a, "work"), (a, "time_off")]
     assert tuesday["minutes"] == 8 * H and tuesday["entry_type"] == "work"  # main type: work wins a tie
-    assert [(e["assignment_id"], e["client_name"]) for e in wednesday["entries"]] == [(None, "")]
+    assert [(e["assignment_id"], e["internal"], e["client_name"]) for e in wednesday["entries"]] == [(None, True, "")]
     assert r.json()["total_minutes"] == 18 * H
 
     again = _put(client, h, _line(1, 4, a), _line(1, 4, b, note="Migration"), _line(2, 4, a),
-                 _line(2, 4, a, "time_off"), _line(3, 2))
+                 _line(2, 4, a, "time_off"), _line(3, 2, internal=True))
     assert again.json()["days"] == r.json()["days"]  # idempotent: the same rows, ids included, never appended
 
 
@@ -73,8 +74,9 @@ def test_a_duplicate_entry_is_refused(client: TestClient, admin_headers: dict) -
     a = _assignment(client, admin_headers, uid, "Contoso")
     r = _put(client, h, _line(1, 4, a), _line(1, 3, a))
     assert r.status_code == 400 and "two work lines for Contoso" in r.json()["detail"]
-    r = _put(client, h, _line(1, 4), _line(1, 3))  # two internal lines of one type
-    assert r.status_code == 400 and "internal work" in r.json()["detail"]
+    r = _put(client, h, _line(1, 4, internal=True), _line(1, 3, internal=True))  # two internal lines of one type
+    assert r.status_code == 400 and "no client" in r.json()["detail"]
+    assert _put(client, h, _line(1, 4, a, internal=True)).status_code == 422  # a client and internal at once
     assert _put(client, h, _line(1, 4), _line(1, 3, type_="holiday")).status_code == 200
 
 
@@ -224,7 +226,7 @@ def test_unassigned_hours_are_listed_from_the_cutoff_and_assigning_them_is_audit
 
     [entry] = [e for e in client.get("/api/admin/audit", headers=admin_headers).json()
                if e["action"] == "time_entry_assigned"]
-    assert (entry["target_email"], entry["changes"]["assignment"]) == ("u@x.com", {"from": "Internal", "to": "Fabrikam"})
+    assert (entry["target_email"], entry["changes"]["assignment"]) == ("u@x.com", {"from": "Not assigned", "to": "Fabrikam"})
     # Pay is unchanged by the assignment.
     week = client.get(WEEKLY, headers=h, params={"day": str(SUNDAY)}).json()
     assert week["days"][2]["entries"][0]["client_name"] == "Fabrikam" and week["total_minutes"] == 32 * H
@@ -235,6 +237,45 @@ def test_unassigned_hours_are_listed_from_the_cutoff_and_assigning_them_is_audit
     assert client.patch(f"/api/admin/time-entries/{rows[1]['id']}", headers=admin_headers,
                         json={"assignment_id": theirs}).status_code == 400
     assert client.patch(f"/api/admin/time-entries/{rows[1]['id']}", headers=admin_headers, json={}).status_code == 422
+
+
+def test_internal_hours_never_appear_without_a_client(client: TestClient, admin_headers: dict) -> None:
+    """Internal is stored explicitly: an employee's Internal line stays off the card, a line with no
+    choice is listed, and an admin can mark a listed line internal (audited)."""
+    uid, h = make_worker(client, admin_headers, "u@x.com")
+    a = _assignment(client, admin_headers, uid, "Contoso")
+    assert client.put("/api/company/settings", headers=admin_headers, json={
+        "display_name": "Kalven", "assignment_cutoff_date": "2026-09-27"}).status_code == 200
+    week = _put(client, h, _line(1, 6, a), _line(1, 2, internal=True, note="Team training"), _line(2, 8)).json()
+    assert week["days"][1]["entries"][1]["internal"] is True
+    rows = client.get(UNASSIGNED, headers=admin_headers).json()
+    assert [(r["work_date"], r["minutes"]) for r in rows] == [("2026-09-29", 8 * H)]  # only the not-assigned line
+
+    r = client.patch(f"/api/admin/time-entries/{rows[0]['id']}", headers=admin_headers, json={"assignment_id": None})
+    assert r.status_code == 200 and (r.json()["assignment_id"], r.json()["internal"]) == (None, True)
+    assert client.get(UNASSIGNED, headers=admin_headers).json() == []
+    [entry] = [e for e in client.get("/api/admin/audit", headers=admin_headers).json()
+               if e["action"] == "time_entry_assigned"]
+    assert entry["changes"]["assignment"] == {"from": "Not assigned", "to": "Internal"}
+
+    # Re-saving the week as the editor sends it keeps the line internal, and a client clears the flag.
+    again = _put(client, h, _line(1, 6, a), _line(1, 2, internal=True, note="Team training"),
+                 _line(2, 8, internal=True)).json()
+    assert again["days"][2]["entries"][0]["id"] == rows[0]["id"] and again["days"][2]["entries"][0]["internal"] is True
+    r = client.patch(f"/api/admin/time-entries/{rows[0]['id']}", headers=admin_headers, json={"assignment_id": a})
+    assert (r.json()["assignment_id"], r.json()["internal"]) == (a, False)
+
+
+def test_internal_hours_never_bill_to_a_client(client: TestClient, admin_headers: dict) -> None:
+    sep_13 = date(2026, 9, 13)
+    uid, h = make_worker(client, admin_headers, "jane@x.com")
+    _assignment(client, admin_headers, uid, "Contoso")
+    assert _put(client, h, _line(1, 8, internal=True, week=sep_13), _line(2, 8, week=sep_13), week=sep_13).status_code == 200
+    _submit_and_approve(client, admin_headers, h, week=sep_13)
+    preview = _run(client, admin_headers, f"parties/{_party_id(client, admin_headers, 'Contoso')}",
+                   changes={"payment_terms_days": 45})
+    # The not-assigned Tuesday counts for the only assignment (as before); the internal Monday never does.
+    assert preview["hours_before"]["regular_minutes"] == 8 * H
 
 
 def test_regular_users_cant_list_or_edit_entries(client: TestClient, admin_headers: dict) -> None:

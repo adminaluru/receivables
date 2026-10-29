@@ -225,8 +225,10 @@ export type EntryType = 'work' | 'holiday' | 'time_off'
 /** One line of a day. A day may have several: one per assignment and type. */
 export interface TimeEntryIn {
   work_date: string
-  /** null = internal work (no client). */
+  /** The client worked for. */
   assignment_id: number | null
+  /** true = internal work. No assignment and not internal = not assigned yet. */
+  internal: boolean
   minutes: number
   entry_type: EntryType
   note: string
@@ -241,8 +243,9 @@ export interface TimesheetWeekIn {
 export interface TimeEntryOut {
   id: number
   work_date: string
-  /** null = internal work, or not assigned yet. */
+  /** null = internal work (internal true), or not assigned yet. */
   assignment_id: number | null
+  internal: boolean
   /** The assignment's client; "" when there is none. */
   client_name: string
   entry_type: EntryType
@@ -293,7 +296,7 @@ export interface UnassignedEntryOut {
 
 /** An admin's correction of one entry: only the fields sent change. */
 export interface TimeEntryEdit {
-  /** null = internal. */
+  /** null = internal (stored as such). */
   assignment_id?: number | null
   /** null = back to policy. */
   billable_override?: boolean | null

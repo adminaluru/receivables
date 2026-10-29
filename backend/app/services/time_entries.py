@@ -1,8 +1,8 @@
 """Admin corrections to time entries that change billing, never pay (Phase 3 Step 1).
 
-* Hours without a client: from the company's cutoff date, work entries need an assignment. Work
-  entries with hours and no assignment, on days the person had one, are listed here for an admin
-  to assign. Days before the cutoff are never listed.
+* Hours without a client: from the company's cutoff date, work entries need an assignment or
+  "Internal". Work entries with hours and neither, on days the person had an assignment, are
+  listed here for an admin to assign (or mark internal). Days before the cutoff are never listed.
 * An admin may set an entry's assignment and its billable override, also on submitted and
   approved entries: pay uses each day's total, frozen at submission, so neither changes it (D-18).
   The assignment must be the person's own and active that day. Every change is audited.
@@ -57,8 +57,15 @@ def edit(db: Session, admin: User, entry_id: int, body: TimeEntryEdit) -> TimeEn
     own = {a.id: (a, p.name) for a, p in AssignmentRepository(db).list_for_users([employee.id])}
     clients = {aid: name for aid, (_, name) in own.items()}
 
+    def label(assignment_id: int | None, internal: bool) -> str:
+        if assignment_id is not None:
+            return clients.get(assignment_id, "Assignment")
+        return "Internal" if internal else "Not assigned"
+
     changes: dict[str, dict[str, object]] = {}
-    if "assignment_id" in body.model_fields_set and body.assignment_id != entry.assignment_id:
+    to_internal = body.assignment_id is None
+    if "assignment_id" in body.model_fields_set and (body.assignment_id, to_internal) != (
+            entry.assignment_id, entry.internal):
         if body.assignment_id is not None:
             found = own.get(body.assignment_id)
             if found is None:
@@ -68,9 +75,9 @@ def edit(db: Session, admin: User, entry_id: int, body: TimeEntryEdit) -> TimeEn
         if repo.slot_taken(entry, body.assignment_id):
             raise Conflict("This person already has a line of the same type for that client on that day. "
                            "Ask them to combine the two lines")
-        changes["assignment"] = {"from": clients.get(entry.assignment_id, "Internal"),
-                                 "to": clients.get(body.assignment_id, "Internal")}
-        entry.assignment_id = body.assignment_id
+        changes["assignment"] = {"from": label(entry.assignment_id, entry.internal),
+                                 "to": label(body.assignment_id, to_internal)}
+        entry.assignment_id, entry.internal = body.assignment_id, to_internal
     if "billable_override" in body.model_fields_set and body.billable_override != entry.billable_override:
         changes["billable_override"] = {"from": entry.billable_override, "to": body.billable_override}
         entry.billable_override = body.billable_override

@@ -32,7 +32,7 @@ def _fingerprint() -> list[tuple]:
         clients = {a.id: parties[a.party_id] for a in db.scalars(select(Assignment))}
         rows = [("user", email) for email in sorted(users.values())]
         rows += sorted(("minutes", users[e.user_id], e.work_date.isoformat(), e.minutes, e.entry_type,
-                        clients.get(e.assignment_id, "internal"))
+                        clients.get(e.assignment_id, "internal" if e.internal else "not assigned"))
                        for e in db.scalars(select(TimeEntry)) if e.user_id in users)
         rows += sorted(("submission", users[s.user_id], s.week_start.isoformat(), s.status, s.regular_pay_cents or 0)
                        for s in db.scalars(select(TimesheetSubmission)) if s.user_id in users)

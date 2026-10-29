@@ -1,6 +1,6 @@
 // "Hours without a client" on Billing › Clients and assignments: work hours since the company's
-// cutoff date with no client, on days the person had an assignment. An admin picks which assignment
-// each one was. Changes billing only (pay is unchanged), works on submitted hours too, and is audited.
+// cutoff date with no client and not marked internal, on days the person had an assignment. An
+// admin picks which assignment each one was, or marks it internal. Changes billing only (pay is unchanged), works on submitted hours too, and is audited.
 // Hidden when there is nothing to assign.
 import { useCallback, useEffect, useState } from 'react'
 import {
@@ -10,6 +10,8 @@ import {
 import { api } from '../api/client'
 import type { UnassignedEntryOut } from '../api/types'
 import { formatDay, formatMinutes } from '../utils/format'
+
+const INTERNAL = 'internal'
 
 export function UnassignedHoursCard({ refreshKey }: { refreshKey: number }) {
   const [rows, setRows] = useState<UnassignedEntryOut[]>([])
@@ -36,9 +38,11 @@ export function UnassignedHoursCard({ refreshKey }: { refreshKey: number }) {
     setError('')
     setNotice('')
     try {
-      await api.editTimeEntry(row.id, { assignment_id: Number(picked[row.id]) })
-      const client = row.choices.find((c) => String(c.id) === picked[row.id])?.client_name ?? 'the client'
-      setNotice(`${row.user_name || row.user_email}'s ${formatMinutes(row.minutes)} on ${formatDay(row.work_date)} assigned to ${client}.`)
+      const internal = picked[row.id] === INTERNAL
+      await api.editTimeEntry(row.id, { assignment_id: internal ? null : Number(picked[row.id]) })
+      const client = internal ? 'internal work'
+        : row.choices.find((c) => String(c.id) === picked[row.id])?.client_name ?? 'the client'
+      setNotice(`${row.user_name || row.user_email}'s ${formatMinutes(row.minutes)} on ${formatDay(row.work_date)} marked as ${client}.`)
       await load()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not assign the hours')
@@ -53,7 +57,8 @@ export function UnassignedHoursCard({ refreshKey }: { refreshKey: number }) {
       <CardContent>
         <Typography variant="h6">Hours without a client</Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-          Work hours with no client, on days the person had an assignment. Pick the assignment each one belongs to.
+          Work hours with no client, on days the person had an assignment. Pick the assignment each one belongs to,
+          or Internal.
           This changes billing only; pay stays as submitted.
         </Typography>
         {error && <Alert severity="error" sx={{ mb: 1.5 }} onClose={() => setError('')}>{error}</Alert>}
@@ -91,6 +96,7 @@ export function UnassignedHoursCard({ refreshKey }: { refreshKey: number }) {
                           slotProps={{ htmlInput: { 'aria-label': `Assignment for ${r.user_email} on ${r.work_date}` } }}
                           onChange={(e) => setPicked((p) => ({ ...p, [r.id]: e.target.value }))}>
                           {r.choices.map((c) => <MenuItem key={c.id} value={String(c.id)}>{c.client_name}</MenuItem>)}
+                          <MenuItem value={INTERNAL}>Internal</MenuItem>
                         </TextField>
                       </TableCell>
                       <TableCell align="right">

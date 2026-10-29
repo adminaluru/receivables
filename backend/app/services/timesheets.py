@@ -143,7 +143,7 @@ def _client_names(db: Session, user_id: int) -> dict[int, str]:
 
 def entry_out(e: TimeEntry, clients: dict[int, str]) -> TimeEntryOut:
     return TimeEntryOut(
-        id=e.id, work_date=e.work_date, assignment_id=e.assignment_id,
+        id=e.id, work_date=e.work_date, assignment_id=e.assignment_id, internal=e.internal,
         client_name=clients.get(e.assignment_id, "") if e.assignment_id is not None else "",
         entry_type=e.entry_type, minutes=e.minutes, note=e.note, billable_override=e.billable_override,
     )
@@ -301,10 +301,10 @@ _TYPE_WORDS = {EntryType.WORK: "work", EntryType.HOLIDAY: "holiday", EntryType.T
 
 
 def _same_lines(sent: list[TimeEntryIn], kept: list[TimeEntry]) -> bool:
-    def key(assignment_id: int | None, entry_type: str, minutes: int, note: str) -> tuple:
-        return assignment_id or 0, entry_type, minutes, note
-    return (sorted(key(e.assignment_id, e.entry_type, e.minutes, e.note.strip()) for e in sent)
-            == sorted(key(e.assignment_id, e.entry_type, e.minutes, e.note) for e in kept))
+    def key(assignment_id: int | None, internal: bool, entry_type: str, minutes: int, note: str) -> tuple:
+        return assignment_id or 0, internal, entry_type, minutes, note
+    return (sorted(key(e.assignment_id, e.internal, e.entry_type, e.minutes, e.note.strip()) for e in sent)
+            == sorted(key(e.assignment_id, e.internal, e.entry_type, e.minutes, e.note) for e in kept))
 
 
 def save_week(db: Session, user_id: int, body: TimesheetWeekIn) -> TimesheetWeek:
@@ -330,7 +330,7 @@ def save_week(db: Session, user_id: int, body: TimesheetWeekIn) -> TimesheetWeek
             raise InvalidInput(f"{e.work_date} is not in the week starting {ws}")
         slot = (e.work_date, e.assignment_id, e.entry_type)
         if slot in seen:
-            client = assignments[e.assignment_id][1] if e.assignment_id in assignments else "internal work"
+            client = assignments[e.assignment_id][1] if e.assignment_id in assignments else "no client"
             raise InvalidInput(f"{e.work_date} has two {_TYPE_WORDS[e.entry_type]} lines for {client}. "
                                "Put the hours on one line")
         seen.add(slot)
@@ -354,7 +354,7 @@ def save_week(db: Session, user_id: int, body: TimesheetWeekIn) -> TimesheetWeek
     # submitted and locked like any other day. Only days left out of the body are blank.
     repo.replace_unsubmitted(user_id, ws, [
         TimeEntry(user_id=user_id, work_date=e.work_date, week_start=ws, assignment_id=e.assignment_id,
-                  minutes=e.minutes, entry_type=e.entry_type, note=e.note.strip())
+                  internal=e.internal, minutes=e.minutes, entry_type=e.entry_type, note=e.note.strip())
         for e in editable
     ])
     return _load_week(db, user_id, ws)
