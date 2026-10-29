@@ -1,97 +1,46 @@
 import { useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 import {
-  AppBar, Avatar, Badge, Box, Button, Container, Divider, IconButton, ListItemIcon, Menu, MenuItem, Stack, Toolbar, Typography, alpha,
+  AppBar, Avatar, Badge, Box, Button, Container, Divider, IconButton, ListItemIcon, Menu, MenuItem, Stack, Tab, Tabs, Toolbar,
+  Typography, alpha,
 } from '@mui/material'
-import AccountBalanceWalletOutlinedIcon from '@mui/icons-material/AccountBalanceWalletOutlined'
+import type { Theme } from '@mui/material'
 import AccountCircleOutlinedIcon from '@mui/icons-material/AccountCircleOutlined'
-import AssessmentOutlinedIcon from '@mui/icons-material/AssessmentOutlined'
-import BusinessOutlinedIcon from '@mui/icons-material/BusinessOutlined'
-import CloudUploadOutlinedIcon from '@mui/icons-material/CloudUploadOutlined'
-import DashboardOutlinedIcon from '@mui/icons-material/DashboardOutlined'
-import HomeOutlinedIcon from '@mui/icons-material/HomeOutlined'
-import ReceiptLongOutlinedIcon from '@mui/icons-material/ReceiptLongOutlined'
-import ScheduleOutlinedIcon from '@mui/icons-material/ScheduleOutlined'
-import PeopleOutlineIcon from '@mui/icons-material/PeopleOutlined'
-import FactCheckOutlinedIcon from '@mui/icons-material/FactCheckOutlined'
-import InsightsOutlinedIcon from '@mui/icons-material/InsightsOutlined'
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
 import HistoryOutlinedIcon from '@mui/icons-material/HistoryOutlined'
+import HomeOutlinedIcon from '@mui/icons-material/HomeOutlined'
 import KeyOutlinedIcon from '@mui/icons-material/KeyOutlined'
 import LogoutIcon from '@mui/icons-material/Logout'
-import MailOutlinedIcon from '@mui/icons-material/MailOutlined'
 import NotificationsOutlinedIcon from '@mui/icons-material/NotificationsOutlined'
 import { Link as RouterLink, Navigate, Outlet, useLocation } from 'react-router-dom'
 import { api } from '../api/client'
 import type { PendingCounts } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
 import { homeFor, isAdminRole } from '../auth/roles'
+import { groupLink, isActive, locate, MENU_PAGES, visibleNav } from '../navigation'
+import type { Counts, NavGroup, Portal } from '../navigation'
 import { CompanyBrand, CompanyTheme } from './CompanyBrand'
 import { SentBackDialog } from './SentBackDialog'
 
-/** Which side of the app a layout serves. The admin portal is open to admins and the owner. */
-type Portal = 'user' | 'admin'
 /** 'auto': whichever portal fits the signed-in person (used by /home, shared by every role). */
 type LayoutRole = Portal | 'auto'
 
-interface NavItem {
-  to: string
-  label: string
-  icon: ReactElement
-  /** Other paths that belong to this section (for the active highlight). */
-  match?: string[]
-  /** Shown to the owner only. */
-  ownerOnly?: boolean
-  /** Shown only when the company receives the website's forms (website_inquiries_enabled). */
-  needsInquiries?: boolean
-  /** A count shown on the tab (0 = none): items waiting on whoever is signed in. */
-  badge?: (c: Counts) => number
+const MENU_ICON: Record<string, ReactElement> = {
+  '/notifications': <NotificationsOutlinedIcon fontSize="small" />,
+  '/admin/audit': <HistoryOutlinedIcon fontSize="small" />,
+  '/admin/notifications': <NotificationsOutlinedIcon fontSize="small" />,
 }
 
-/** Counts behind the tab badges: the employee's own action items, or what waits for an admin. */
-interface Counts {
-  actions: number
-  pending: PendingCounts | null
-}
-
-const NAV: Record<Portal, NavItem[]> = {
-  user: [
-    { to: '/home', label: 'Home', icon: <HomeOutlinedIcon fontSize="small" /> },
-    { to: '/overview', label: 'Overview', icon: <DashboardOutlinedIcon fontSize="small" /> },
-    { to: '/timesheets', label: 'Timesheets', icon: <ScheduleOutlinedIcon fontSize="small" /> },
-    { to: '/receipts', label: 'Expenses', icon: <ReceiptLongOutlinedIcon fontSize="small" />, match: ['/receipts/'] },
-    { to: '/upload', label: 'Upload', icon: <CloudUploadOutlinedIcon fontSize="small" /> },
-    { to: '/report', label: 'Weekly report', icon: <AssessmentOutlinedIcon fontSize="small" /> },
-    { to: '/notifications', label: 'Notifications', icon: <NotificationsOutlinedIcon fontSize="small" />, badge: (c) => c.actions },
-  ],
-  admin: [
-    { to: '/home', label: 'Home', icon: <HomeOutlinedIcon fontSize="small" /> },
-    { to: '/admin', label: 'Users', icon: <PeopleOutlineIcon fontSize="small" />, match: ['/admin/users/'] },
-    { to: '/admin/approvals', label: 'Approvals', icon: <FactCheckOutlinedIcon fontSize="small" />, match: ['/admin/timesheets/'],
-      badge: (c) => (c.pending ? c.pending.timesheets + c.pending.rate_requests : 0) },
-    { to: '/admin/advances', label: 'Advances', icon: <AccountBalanceWalletOutlinedIcon fontSize="small" />,
-      badge: (c) => (c.pending ? c.pending.advances_to_approve + c.pending.advances_to_pay : 0) },
-    { to: '/admin/inquiries', label: 'Inquiries', icon: <MailOutlinedIcon fontSize="small" />, needsInquiries: true },
-    { to: '/admin/activity', label: 'Activity', icon: <InsightsOutlinedIcon fontSize="small" /> },
-    { to: '/admin/company', label: 'Company', icon: <BusinessOutlinedIcon fontSize="small" />, ownerOnly: true },
-  ],
-}
-
-/** Admin pages reached from the account menu rather than the tab bar. */
-const MENU: Record<Portal, NavItem[]> = {
-  user: [],
-  admin: [
-    { to: '/admin/audit', label: 'Audit', icon: <HistoryOutlinedIcon fontSize="small" /> },
-    { to: '/admin/notifications', label: 'Notifications', icon: <NotificationsOutlinedIcon fontSize="small" />, ownerOnly: true },
-  ],
-}
-
-const isActive = (item: NavItem, path: string) =>
-  path === item.to || (item.match ?? []).some((prefix) => path.startsWith(prefix))
+const ROLE_BADGE = { user: 'CONSULTANT', admin: 'ADMIN', owner: 'OWNER' } as const
 
 const initials = (name: string) =>
   name.split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((p) => p[0]!.toUpperCase()).join('')
 
-/** Shell for signed-in pages. Redirects to login, or to the password change screen when required. */
+const groupCount = (g: NavGroup, c: Counts) => g.pages.reduce((sum, p) => sum + (p.badge?.(c) ?? 0), 0)
+
+/** Shell for signed-in pages (UI spec 2.1–2.3): company name and role badge, the top links (a menu per
+ *  group for admins), the section tabs of the active group, and the account menu. Redirects to sign-in,
+ *  or to the password change screen when required. */
 export function Layout({ role: requested }: { role: LayoutRole }) {
   const { user, loading, logout } = useAuth()
   const location = useLocation()
@@ -112,7 +61,7 @@ export function Layout({ role: requested }: { role: LayoutRole }) {
     return () => { cancelled = true }
   }, [isEmployee, location.pathname])
 
-  // What waits for an admin, for the Approvals and Advances badges. Refreshed on every page change.
+  // What waits for an admin, for the Work badges. Refreshed on every page change.
   useEffect(() => {
     if (!isAdmin) return
     let cancelled = false
@@ -128,11 +77,18 @@ export function Layout({ role: requested }: { role: LayoutRole }) {
   if (!allowed) return <Navigate to={homeFor(user.role)} replace />
 
   const displayName = user.full_name || user.email
-  const visible = (n: NavItem) => (!n.ownerOnly || user.role === 'owner')
-    && (!n.needsInquiries || user.company.website_inquiries_enabled)
-  const nav = NAV[role].filter(visible)
-  const menu = MENU[role].filter(visible)
+  const groups = visibleNav(role, user.role, user.company)
+  const found = locate(location.pathname)
+  const activeGroup = groups.find((g) => g.key === found?.group.key) ?? null
+  // The second row: the active group's pages, for admin groups and consultant groups of several pages.
+  const sectionTabs = activeGroup && (activeGroup.menu || activeGroup.pages.length > 1) ? activeGroup.pages : []
+  const activeTab = sectionTabs.find((p) => isActive(p, location.pathname)) ?? null
+  const menu = MENU_PAGES[role].filter((p) => !p.ownerOnly || user.role === 'owner')
   const counts: Counts = { actions: actionCount, pending }
+  const links = groups.map((g) => (
+    <GroupLink key={g.key} group={g} active={g.key === activeGroup?.key} count={groupCount(g, counts)}
+      counts={counts} path={location.pathname} />
+  ))
 
   return (
     <CompanyTheme color={user.company.primary_color}>
@@ -141,31 +97,48 @@ export function Layout({ role: requested }: { role: LayoutRole }) {
           sx={{ bgcolor: (t) => alpha(t.palette.common.white, 0.94), backdropFilter: 'blur(8px)', borderBottom: 1, borderColor: 'divider' }}>
           <Container maxWidth="xl" disableGutters>
             <Toolbar sx={{ gap: 2, minHeight: { xs: 60, sm: 64 } }}>
-              {/* Never squeezed: the tabs move to their own row below when there isn't room (see below). */}
               <Box component={RouterLink} to="/home" sx={{ textDecoration: 'none', display: 'flex', flexShrink: 0 }}>
                 <CompanyBrand company={user.company} />
               </Box>
-              {role === 'admin' && (
-                <Typography variant="caption" sx={{ px: 1.25, py: 0.25, borderRadius: 999, bgcolor: 'brand.ink', color: 'common.white', fontWeight: 700, letterSpacing: '0.04em', whiteSpace: 'nowrap' }}>
-                  {user.role === 'owner' ? 'OWNER' : 'ADMIN'}
-                </Typography>
-              )}
+              <Typography variant="caption" sx={{ px: 1.25, py: 0.25, borderRadius: 999, bgcolor: 'brand.ink', color: 'common.white',
+                fontWeight: 700, letterSpacing: '0.04em', whiteSpace: 'nowrap', display: { xs: 'none', sm: 'block' } }}>
+                {ROLE_BADGE[user.role]}
+              </Typography>
               <Box sx={{ flexGrow: 1 }} />
-              <Stack direction="row" spacing={0.5} sx={{ display: { xs: 'none', xl: 'flex' } }}>
-                {nav.map((n) => <NavButton key={n.to} item={n} active={isActive(n, location.pathname)} count={n.badge?.(counts) ?? 0} />)}
+              <Stack component="nav" aria-label="Main" direction="row" spacing={0.5} sx={{ display: { xs: 'none', md: 'flex' } }}>
+                {links}
               </Stack>
               <IconButton onClick={(e) => setMenuAnchor(e.currentTarget)} aria-label="Account menu" sx={{ ml: 1 }}>
-                <Avatar sx={{ width: 34, height: 34, fontSize: '0.85rem', fontWeight: 700, bgcolor: 'primary.dark' }}>
-                  {initials(displayName)}
-                </Avatar>
+                <Badge badgeContent={role === 'user' ? actionCount : 0} color="error" overlap="circular">
+                  <Avatar sx={{ width: 34, height: 34, fontSize: '0.85rem', fontWeight: 700, bgcolor: 'primary.dark' }}>
+                    {initials(displayName)}
+                  </Avatar>
+                </Badge>
               </IconButton>
             </Toolbar>
-            {/* The tabs in their own row, scrolling if needed, below extra-wide screens: beside the company's
-                logo, "Powered by" and up to 9 tabs they wouldn't fit on one line. */}
-            <Stack direction="row" spacing={0.5} sx={{ display: { xs: 'flex', xl: 'none' }, px: 1.5, pb: 1, overflowX: 'auto' }}>
-              {nav.map((n) => <NavButton key={n.to} item={n} active={isActive(n, location.pathname)} count={n.badge?.(counts) ?? 0} />)}
+            {/* On narrow screens the top links get their own row, scrolling if needed. */}
+            <Stack component="nav" aria-label="Main" direction="row" spacing={0.5}
+              sx={{ display: { xs: 'flex', md: 'none' }, px: 1.5, pb: 1, overflowX: 'auto' }}>
+              {links}
             </Stack>
           </Container>
+          {sectionTabs.length > 0 && (
+            <Box sx={{ borderTop: 1, borderColor: 'divider' }}>
+              <Container maxWidth="xl">
+                <Tabs value={activeTab?.to ?? false} variant="scrollable" allowScrollButtonsMobile aria-label={activeGroup!.label}>
+                  {sectionTabs.map((p) => {
+                    const count = p.badge?.(counts) ?? 0
+                    return (
+                      <Tab key={p.to} value={p.to} component={RouterLink} to={p.to}
+                        aria-current={activeTab?.to === p.to ? 'page' : undefined}
+                        label={count > 0 ? <Badge badgeContent={count} color="error" sx={{ '& .MuiBadge-badge': { right: -12 } }}>{p.label}</Badge> : p.label}
+                        sx={{ color: 'text.secondary', '&.Mui-selected': { color: 'text.primary' } }} />
+                    )
+                  })}
+                </Tabs>
+              </Container>
+            </Box>
+          )}
         </AppBar>
 
         <Menu anchorEl={menuAnchor} open={menuAnchor !== null} onClose={() => setMenuAnchor(null)}
@@ -181,17 +154,20 @@ export function Layout({ role: requested }: { role: LayoutRole }) {
               My profile
             </MenuItem>
           )}
+          {menu.map((m) => {
+            const count = m.badge?.(counts) ?? 0
+            return (
+              <MenuItem key={m.to} component={RouterLink} to={m.to} onClick={() => setMenuAnchor(null)}
+                selected={isActive(m, location.pathname)}>
+                <ListItemIcon>{MENU_ICON[m.to]}</ListItemIcon>
+                {count > 0 ? <Badge badgeContent={count} color="error" sx={{ '& .MuiBadge-badge': { right: -14 } }}>{m.label}</Badge> : m.label}
+              </MenuItem>
+            )
+          })}
           <MenuItem component={RouterLink} to="/change-password" onClick={() => setMenuAnchor(null)}>
             <ListItemIcon><KeyOutlinedIcon fontSize="small" /></ListItemIcon>
             Change password
           </MenuItem>
-          {menu.map((m) => (
-            <MenuItem key={m.to} component={RouterLink} to={m.to} onClick={() => setMenuAnchor(null)}
-              selected={isActive(m, location.pathname)}>
-              <ListItemIcon>{m.icon}</ListItemIcon>
-              {m.label}
-            </MenuItem>
-          ))}
           <MenuItem onClick={() => { setMenuAnchor(null); logout() }}>
             <ListItemIcon><LogoutIcon fontSize="small" /></ListItemIcon>
             Sign out
@@ -207,23 +183,61 @@ export function Layout({ role: requested }: { role: LayoutRole }) {
   )
 }
 
-function NavButton({ item, active, count }: { item: NavItem; active: boolean; count: number }) {
+const linkSx = (active: boolean) => ({
+  flexShrink: 0,
+  px: 1.75,
+  color: active ? 'primary.main' : 'text.primary',
+  bgcolor: (t: Theme) => (active ? alpha(t.palette.primary.main, 0.1) : 'transparent'),
+  '&:hover': { bgcolor: (t: Theme) => (active ? alpha(t.palette.primary.main, 0.16) : alpha(t.palette.brand.ink, 0.05)) },
+})
+
+const withCount = (label: string, count: number) => (count > 0
+  ? <Badge badgeContent={count} color="error" sx={{ '& .MuiBadge-badge': { right: -10 } }}>{label}</Badge>
+  : label)
+
+/** A top link: straight to the page (Home, the consultant's links), or a menu of the group's pages (admin groups). */
+function GroupLink({ group, active, count, counts, path }: {
+  group: NavGroup, active: boolean, count: number, counts: Counts, path: string
+}) {
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null)
+  if (!group.menu) {
+    return (
+      <Button component={RouterLink} to={groupLink(group)} aria-current={active ? 'page' : undefined}
+        startIcon={group.key === 'home' ? <HomeOutlinedIcon fontSize="small" /> : undefined} sx={linkSx(active)}>
+        {withCount(group.label, count)}
+      </Button>
+    )
+  }
+  const id = `nav-menu-${group.key}`
   return (
-    <Button
-      component={RouterLink}
-      to={item.to}
-      startIcon={item.icon}
-      sx={{
-        flexShrink: 0,
-        px: 1.5,
-        color: active ? 'primary.main' : 'text.secondary',
-        bgcolor: (t) => (active ? alpha(t.palette.primary.main, 0.1) : 'transparent'),
-        '&:hover': { bgcolor: (t) => (active ? alpha(t.palette.primary.main, 0.16) : alpha(t.palette.brand.ink, 0.05)) },
-      }}
-    >
-      {count > 0
-        ? <Badge badgeContent={count} color="error" sx={{ '& .MuiBadge-badge': { right: -10 } }}>{item.label}</Badge>
-        : item.label}
-    </Button>
+    <>
+      <Button onClick={(e) => setAnchor(e.currentTarget)} endIcon={<ExpandMoreIcon fontSize="small" />} sx={linkSx(active)}
+        aria-haspopup="true" aria-expanded={anchor ? 'true' : undefined} aria-controls={anchor ? id : undefined}>
+        {withCount(group.label, count)}
+      </Button>
+      <Menu id={id} anchorEl={anchor} open={anchor !== null} onClose={() => setAnchor(null)}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+        slotProps={{ paper: { sx: { mt: 1, minWidth: 320, maxWidth: 380, borderRadius: 2.5 } } }}>
+        {group.heading && (
+          <Typography variant="caption" component="div"
+            sx={{ px: 2, pt: 1, pb: 0.5, fontWeight: 800, letterSpacing: '0.08em', color: 'text.secondary' }}>
+            {group.heading.toUpperCase()}
+          </Typography>
+        )}
+        {group.pages.map((p) => {
+          const n = p.badge?.(counts) ?? 0
+          return (
+            <MenuItem key={p.to} component={RouterLink} to={p.to} onClick={() => setAnchor(null)} selected={isActive(p, path)}
+              sx={{ display: 'block', whiteSpace: 'normal', py: 1.25 }}>
+              <Stack direction="row" spacing={1} sx={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                <Typography sx={{ fontWeight: 700 }}>{p.label}</Typography>
+                {n > 0 && <Badge badgeContent={n} color="error" sx={{ mr: 1 }} />}
+              </Stack>
+              {p.description && <Typography variant="body2" color="text.secondary">{p.description}</Typography>}
+            </MenuItem>
+          )
+        })}
+      </Menu>
+    </>
   )
 }

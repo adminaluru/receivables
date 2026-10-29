@@ -16,6 +16,7 @@ from app.errors import Conflict, Forbidden, InvalidInput, NotFound, ServiceUnava
 from app.models import AuditAction, CompanyStatus, Role, User
 from app.permissions import Perm, authorize, authorize_create
 from app.repositories.companies import CompanyRepository
+from app.repositories.policies import PolicyRepository
 from app.repositories.profiles import ProfileRepository
 from app.repositories.users import UserRepository
 from app.schemas import AccountCreate, AccountListItem, AccountUpdate, MeOut, TokenResponse, UserOut
@@ -255,6 +256,9 @@ def delete_account(db: Session, actor: User, user_id: int, confirm_email: str) -
         raise Conflict("Deactivate the account before deleting it")
     if normalise_email(confirm_email) != target.email:
         raise InvalidInput("Type the account's email exactly to confirm")
+    if PolicyRepository(db).user_has_versions(target.id):  # policy history is never deleted
+        raise Conflict(f"{target.full_name or target.email} has billing history (policies on their assignments), "
+                       "so the account can't be deleted. Keep it deactivated instead.")
     repo = UserRepository(db)
     files = repo.stored_file_paths(target.id)
     audit.record(db, actor, AuditAction.DELETED, target,

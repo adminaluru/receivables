@@ -12,7 +12,7 @@ import type { TimesheetReview } from '../api/types'
 import { HoursStat, MoneyStat, TimesheetStatusChip } from '../components/common'
 import { PageHeader } from '../components/PageHeader'
 import { ScreenshotGallery } from '../components/ScreenshotGallery'
-import { formatDayRange, formatPay } from '../utils/format'
+import { formatDayRange, formatPay, nonWorkSummary } from '../utils/format'
 
 const formatWhen = (iso: string) => new Date(iso).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })
 
@@ -85,7 +85,14 @@ export function AdminTimesheetReviewPage() {
             <HoursStat label="Total hours" minutes={review.total_minutes} />
             <HoursStat label="Regular" minutes={review.regular_minutes} />
             <HoursStat label="Overtime" minutes={review.overtime_minutes} warn={review.overtime_minutes > 0} />
+            {review.holiday_minutes > 0 && <HoursStat label="Holiday" minutes={review.holiday_minutes} />}
+            {review.time_off_minutes > 0 && <HoursStat label="Time off" minutes={review.time_off_minutes} />}
           </Stack>
+          {nonWorkSummary(review) && (
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
+              Holiday and time-off hours are included in the total and paid like any other hours.
+            </Typography>
+          )}
           <Divider sx={{ my: 1.5 }} />
           <Stack direction="row" spacing={{ xs: 3, sm: 6 }} sx={{ flexWrap: 'wrap', rowGap: 1 }}>
             <MoneyStat label="Regular pay" cents={review.regular_pay_cents} />

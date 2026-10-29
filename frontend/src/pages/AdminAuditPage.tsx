@@ -24,6 +24,26 @@ const ACTION_LABEL: Record<string, string> = {
   promoted_to_owner: 'Made owner (startup)',
   recovery_password_reset: 'Password reset by recovery script',
   recovery_reassigned: 'Ownership transferred by recovery script',
+  policy_version_created: 'Policy changed',
+}
+
+const TARGET_LABEL: Record<AuditEntry['target_role'], string> = { ...ROLE_LABEL, policy: 'Policy' }
+
+const show = (value: unknown) => (value === null || value === undefined ? '—'
+  : Array.isArray(value) ? value.join(', ') : typeof value === 'object' ? JSON.stringify(value) : String(value))
+
+/** "v2 from 2026-12-01 · payment terms days: 30 → 45 · reset: … · replaces v3 · “MSA signed”" */
+function describePolicyChange(c: Record<string, unknown>): string {
+  const set = Object.entries((c.set ?? {}) as Record<string, [unknown, unknown]>)
+    .map(([field, [from, to]]) => `${field.replace(/_/g, ' ')}: ${show(from)} → ${show(to)}`)
+  const reset = (c.reset ?? []) as string[]
+  const replaces = (c.replaces ?? []) as number[]
+  return [
+    `v${String(c.version)} from ${String(c.effective_from)}`, ...set,
+    ...(reset.length ? [`reset to inherited: ${reset.map((f) => f.replace(/_/g, ' ')).join(', ')}`] : []),
+    ...(replaces.length ? [`replaces ${replaces.map((v) => `v${v}`).join(', ')}`] : []),
+    `“${String(c.reason ?? '')}”`,
+  ].join(' · ')
 }
 
 const formatWhen = (iso: string) => new Date(iso).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })
@@ -104,10 +124,10 @@ export function AdminAuditPage() {
                     <TableCell>
                       <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
                         <span>{e.target_email || '—'}</span>
-                        <Chip size="small" variant="outlined" label={ROLE_LABEL[e.target_role] ?? e.target_role} />
+                        <Chip size="small" variant="outlined" label={TARGET_LABEL[e.target_role] ?? e.target_role} />
                       </Stack>
                     </TableCell>
-                    <TableCell sx={{ color: 'text.secondary', maxWidth: 420 }}>{describeChanges(e.changes)}</TableCell>
+                    <TableCell sx={{ color: 'text.secondary', maxWidth: 420 }}>{e.target_role === 'policy' ? describePolicyChange(e.changes) : describeChanges(e.changes)}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>

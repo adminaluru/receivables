@@ -1,5 +1,8 @@
 """The demo seed (scripts/seed.py): development only, two fictional companies with every status the
 app has, deterministic, and never touching Kalven."""
+import json
+from datetime import date, timedelta
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
@@ -21,11 +24,12 @@ def development(client: TestClient, monkeypatch: pytest.MonkeyPatch):
 def _fingerprint() -> list[tuple]:
     """What the seed produced, without ids or timestamps."""
     from app.db import session_factory
-    from app.models import Advance, Receipt, TimeEntry, TimesheetSubmission, User
+    from app.models import (Advance, Assignment, Company, Party, PolicyVersion, Receipt, TimeEntry,
+                            TimesheetSubmission, User)
     with session_factory()() as db:
         users = {u.id: u.email for u in db.scalars(select(User).where(User.email.like("%.example")))}
         rows = [("user", email) for email in sorted(users.values())]
-        rows += sorted(("minutes", users[e.user_id], e.work_date.isoformat(), e.minutes)
+        rows += sorted(("minutes", users[e.user_id], e.work_date.isoformat(), e.minutes, e.entry_type)
                        for e in db.scalars(select(TimeEntry)) if e.user_id in users)
         rows += sorted(("submission", users[s.user_id], s.week_start.isoformat(), s.status, s.regular_pay_cents or 0)
                        for s in db.scalars(select(TimesheetSubmission)) if s.user_id in users)
@@ -33,6 +37,14 @@ def _fingerprint() -> list[tuple]:
                        for r in db.scalars(select(Receipt)) if r.user_id in users)
         rows += sorted(("advance", users[a.user_id], a.status, a.amount_cents)
                        for a in db.scalars(select(Advance)) if a.user_id in users)
+        # Policy versions named by what they belong to, not by ids (ids change on --reset).
+        slugs = {c.id: c.slug for c in db.scalars(select(Company))}
+        parties = {p.id: p.name for p in db.scalars(select(Party))}
+        assignments = {a.id: (users.get(a.user_id), parties[a.party_id]) for a in db.scalars(select(Assignment))}
+        rows += sorted(("policy", slugs[v.company_id], v.scope, str(parties.get(v.party_id)),
+                        str(assignments.get(v.assignment_id)), v.version, v.effective_from.isoformat(),
+                        json.dumps(v.values, sort_keys=True))
+                       for v in db.scalars(select(PolicyVersion)) if slugs[v.company_id] != "kalven")
         return rows
 
 
@@ -49,6 +61,24 @@ def test_refuses_outside_development(client: TestClient, monkeypatch: pytest.Mon
         config.get_settings.cache_clear()
     assert "APP_ENV=development" in capsys.readouterr().out
     assert _fingerprint() == []
+
+
+def test_the_reset_never_lifts_the_append_only_guards_outside_development(
+        client: TestClient, monkeypatch: pytest.MonkeyPatch, development) -> None:
+    """delete_seed_companies() lifts the audit-log and policy-version guards (in its own transaction),
+    so it refuses by itself outside development, even when called directly."""
+    from app import config
+    from app.config import NotDevelopment
+    from app.db import session_factory
+    from app.models import Company
+    from scripts import seed
+    assert seed.main([]) == 0
+    monkeypatch.setenv("APP_ENV", "production")
+    config.get_settings.cache_clear()
+    with pytest.raises(NotDevelopment):
+        seed.delete_seed_companies()
+    with session_factory()() as db:
+        assert db.scalar(select(func.count()).select_from(Company).where(Company.slug.in_(seed.SEED_SLUGS))) == 2
 
 
 def test_seeds_two_companies_with_every_status(client: TestClient, admin_headers: dict, development) -> None:
@@ -105,3 +135,49 @@ def test_reset_recreates_identical_data_and_keeps_kalven(client: TestClient, adm
     assert seed.main(["--reset"]) == 0
     assert _fingerprint() == first
     assert login(client, ADMIN_EMAIL, ADMIN_PASSWORD)  # Kalven's owner untouched
+
+
+def test_seeds_varied_policies_and_day_types(client: TestClient, development) -> None:
+    """P2-11: the variety the dry run and the Policies screen need, in both companies."""
+    from app.db import session_factory
+    from app.models import Assignment, Company, Party, PolicyVersion, TimeEntry
+    from app.policy.resolve import resolve_policy
+    from app.tenancy import scope_to_company
+    from scripts import seed
+    assert seed.main([]) == 0
+
+    with session_factory()() as db:
+        assert db.scalar(select(func.count(PolicyVersion.id)).where(PolicyVersion.company_id == 1)) == 0  # Kalven
+        for slug in seed.SEED_SLUGS:
+            company = db.scalar(select(Company).where(Company.slug == slug))
+            scope_to_company(db, company.id)
+            today = date.today()
+            party = {p.name: p.id for p in db.scalars(select(Party).where(Party.company_id == company.id))}
+
+            contoso = resolve_policy(db, party["Contoso Health"], as_of=today)
+            assert (contoso.values["submission_window_days"], contoso.values["missed_window_effect"]) == (30, "void")
+            fabrikam = resolve_policy(db, party["Fabrikam Logistics"], as_of=today)
+            assert fabrikam.values["submission_window_days"] is None
+            assert (fabrikam.values["payment_terms_days"], fabrikam.values["terms_counted_from"]) == (45, "receipt_date")
+            assert fabrikam.sources["payment_terms_days"] == "party"
+            next_month = (today.replace(day=1) + timedelta(days=32)).replace(day=1)
+            assert resolve_policy(db, party["Fabrikam Logistics"], as_of=next_month).values["payment_terms_days"] == 60
+            assert resolve_policy(db, party["Litware Bank"], as_of=today).values["overtime_billable"] is False
+            tailspin = resolve_policy(db, party["Tailspin Air"], as_of=today)
+            assert (tailspin.values["approval_channel"], tailspin.values["portal_name"]) == ("portal", "Beeline")
+            assert resolve_policy(db, party[seed._PRIME_VENDOR], as_of=today).sources["payment_terms_days"] == "company"
+
+            overrides = db.scalars(select(PolicyVersion).where(PolicyVersion.company_id == company.id,
+                                                               PolicyVersion.scope == "assignment")).all()
+            assert len(overrides) == 1
+            assignment = db.get(Assignment, overrides[0].assignment_id)
+            own = resolve_policy(db, assignment_id=assignment.id, as_of=today)
+            assert (own.get("overtime_multiplier"), own.sources["overtime_multiplier"]) == (2, "assignment")
+            others = db.scalars(select(Assignment).where(Assignment.company_id == company.id,
+                                                         Assignment.party_id == assignment.party_id,
+                                                         Assignment.id != assignment.id)).all()
+            assert others and all(resolve_policy(db, assignment_id=a.id, as_of=today).sources["overtime_multiplier"]
+                                  != "assignment" for a in others)
+
+            types = {e.entry_type for e in db.scalars(select(TimeEntry).where(TimeEntry.company_id == company.id))}
+            assert types == {"work", "holiday", "time_off"}

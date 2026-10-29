@@ -10,6 +10,8 @@ import type {
   AdvanceRequestIn,
   AdvanceSummary,
   ActivitySummary,
+  Assignment,
+  AssignmentIn,
   AuditEntry,
   CompanyBrief,
   CompanySettingsIn,
@@ -24,7 +26,16 @@ import type {
   NewAdminAlert,
   NotificationSettingOut,
   NotificationSettings,
+  Party,
+  PartyIn,
   PayRates,
+  PolicyChangeIn,
+  PolicyDetail,
+  PolicyField,
+  PolicyPreview,
+  PolicyScope,
+  PolicyScopes,
+  PolicyVersionIn,
   ProfileAssignmentIn,
   ProfilePersonalIn,
   RateRequestReview,
@@ -142,6 +153,7 @@ try {
 const json = (body: unknown) => JSON.stringify(body)
 const weekParam = (day?: string) => (day ? `?day=${encodeURIComponent(day)}` : '')
 
+/** "company", "parties/3" or "assignments/7". */
 export const api = {
   // auth
   login: (email: string, password: string) =>
@@ -286,6 +298,38 @@ export const api = {
   },
   removeCompanyLogo: () => request<CompanyBrief>('/api/company/logo', { method: 'DELETE' }),
   companyLogo: () => request<Blob>('/api/company/logo'),
+  // admin: clients (parties) and assignments
+  parties: () => request<Party[]>('/api/admin/parties'),
+  createParty: (body: PartyIn) => request<Party>('/api/admin/parties', { method: 'POST', body: json(body) }),
+  updateParty: (id: number, body: PartyIn) =>
+    request<Party>(`/api/admin/parties/${id}`, { method: 'PUT', body: json(body) }),
+  assignments: () => request<Assignment[]>('/api/admin/assignments'),
+  createAssignment: (body: AssignmentIn) =>
+    request<Assignment>('/api/admin/assignments', { method: 'POST', body: json(body) }),
+  updateAssignment: (id: number, body: AssignmentIn) =>
+    request<Assignment>(`/api/admin/assignments/${id}`, { method: 'PUT', body: json(body) }),
+  // admin: policies (owner edits the company level; admins edit clients and assignments)
+  policyFields: () => request<PolicyField[]>('/api/admin/policies/fields'),
+  policyScopes: () => request<PolicyScopes>('/api/admin/policies/scopes'),
+  // Each level's address is written out in full so test_frontend_sync can match it to a real route.
+  policy: (scope: PolicyScope, id: number | null) =>
+    scope === 'company'
+      ? request<PolicyDetail>('/api/admin/policies/company')
+      : scope === 'party'
+        ? request<PolicyDetail>(`/api/admin/policies/parties/${id}`)
+        : request<PolicyDetail>(`/api/admin/policies/assignments/${id}`),
+  previewPolicy: (scope: PolicyScope, id: number | null, body: PolicyChangeIn) =>
+    scope === 'company'
+      ? request<PolicyPreview>('/api/admin/policies/company/preview', { method: 'POST', body: json(body) })
+      : scope === 'party'
+        ? request<PolicyPreview>(`/api/admin/policies/parties/${id}/preview`, { method: 'POST', body: json(body) })
+        : request<PolicyPreview>(`/api/admin/policies/assignments/${id}/preview`, { method: 'POST', body: json(body) }),
+  savePolicy: (scope: PolicyScope, id: number | null, body: PolicyVersionIn) =>
+    scope === 'company'
+      ? request<PolicyDetail>('/api/admin/policies/company/versions', { method: 'POST', body: json(body) })
+      : scope === 'party'
+        ? request<PolicyDetail>(`/api/admin/policies/parties/${id}/versions`, { method: 'POST', body: json(body) })
+        : request<PolicyDetail>(`/api/admin/policies/assignments/${id}/versions`, { method: 'POST', body: json(body) }),
   // admin: website inquiries
   inquiries: () => request<InquiryOut[]>('/api/admin/inquiries'),
   setInquiryHandled: (id: number, handled: boolean) =>

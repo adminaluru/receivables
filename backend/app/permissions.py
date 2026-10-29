@@ -15,7 +15,7 @@ Nobody acts on their own account through these actions (own password: /api/auth/
 The owner account is changed only by scripts/recover_owner.py on the host.
 """
 from app.errors import Forbidden
-from app.models import Role, User
+from app.models import AUDIT_POLICY_TARGET, Role, User
 
 
 class Perm:
@@ -65,7 +65,7 @@ def visible_audit_roles(viewer: User) -> tuple[str, ...]:
     """Target roles whose audit entries `viewer` may read. Actions on admins and the owner
     (and use of the recovery script) are for the owner only."""
     if viewer.role == Role.OWNER:
-        return (Role.USER, Role.ADMIN, Role.OWNER)
+        return (Role.USER, Role.ADMIN, Role.OWNER, AUDIT_POLICY_TARGET)
     if viewer.role == Role.ADMIN:
-        return (Role.USER,)
+        return (Role.USER, AUDIT_POLICY_TARGET)  # policy changes: the owner and every admin
     return ()

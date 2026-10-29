@@ -25,6 +25,10 @@ export const EVENT_LABELS: Record<string, string> = {
   rates_rejected: 'Pay rates rejected',
   user_created: 'User created',
   password_reset: 'Password reset',
+  party_created: 'Client added',
+  party_updated: 'Client changed',
+  assignment_created: 'Assignment added',
+  assignment_updated: 'Assignment changed',
 }
 /** Plain words for an activity event name ("timesheet_submitted" -> "Timesheet submitted"). */
 export const activityLabel = (event: string): string => EVENT_LABELS[event] ?? event.replace(/_/g, ' ')

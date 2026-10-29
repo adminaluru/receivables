@@ -7,6 +7,8 @@ import { AdminActivityPage } from './pages/AdminActivityPage'
 import { AdminAdvancesPage } from './pages/AdminAdvancesPage'
 import { AdminApprovalsPage } from './pages/AdminApprovalsPage'
 import { AdminAuditPage } from './pages/AdminAuditPage'
+import { AdminClientsPage } from './pages/AdminClientsPage'
+import { AdminPoliciesPage } from './pages/AdminPoliciesPage'
 import { AdminCompanyPage } from './pages/AdminCompanyPage'
 import { AdminInquiriesPage } from './pages/AdminInquiriesPage'
 import { AdminNotificationsPage } from './pages/AdminNotificationsPage'
@@ -14,12 +16,12 @@ import { AdminReceiptPage } from './pages/AdminReceiptPage'
 import { AdminTimesheetReviewPage } from './pages/AdminTimesheetReviewPage'
 import { AdminUserReportPage } from './pages/AdminUserReportPage'
 import { AdminUsersPage } from './pages/AdminUsersPage'
+import { AdvancesPage } from './pages/AdvancesPage'
 import { ChangePasswordPage } from './pages/ChangePasswordPage'
 import { DashboardPage } from './pages/DashboardPage'
 import { HomePage } from './pages/HomePage'
 import { SignInPage } from './pages/SignInPage'
 import { NotificationsPage } from './pages/NotificationsPage'
-import { OverviewPage } from './pages/OverviewPage'
 import { ProfilePage } from './pages/ProfilePage'
 import { ReceiptsPage } from './pages/ReceiptsPage'
 import { ReviewPage } from './pages/ReviewPage'
@@ -101,14 +103,15 @@ export default function App() {
 
             <Route element={<Layout role="user" />}>
               <Route path="/profile" element={<ProfilePage />} />
-              <Route path="/overview" element={<OverviewPage />} />
+              {/* Overview became part of Home (UI spec 4.1); old links still land somewhere sensible. */}
+              <Route path="/overview" element={<Navigate to="/home" replace />} />
               <Route path="/report" element={<DashboardPage />} />
               <Route path="/upload" element={<UploadPage />} />
               <Route path="/receipts" element={<ReceiptsPage />} />
               <Route path="/receipts/:id" element={<ReviewPage />} />
               <Route path="/timesheets" element={<TimesheetPage />} />
               <Route path="/notifications" element={<NotificationsPage />} />
-              <Route path="/advances" element={<Navigate to="/overview" replace />} />
+              <Route path="/advances" element={<AdvancesPage />} />
             </Route>
 
             <Route element={<Layout role="admin" />}>
@@ -118,6 +121,8 @@ export default function App() {
               <Route path="/admin/timesheets/:submissionId" element={<AdminTimesheetReviewPage />} />
               <Route path="/admin/approvals" element={<AdminApprovalsPage />} />
               <Route path="/admin/advances" element={<AdminAdvancesPage />} />
+              <Route path="/admin/clients" element={<AdminClientsPage />} />
+              <Route path="/admin/policies" element={<AdminPoliciesPage />} />
               <Route path="/admin/inquiries" element={<AdminInquiriesPage />} />
               <Route path="/admin/activity" element={<AdminActivityPage />} />
               <Route path="/admin/audit" element={<AdminAuditPage />} />

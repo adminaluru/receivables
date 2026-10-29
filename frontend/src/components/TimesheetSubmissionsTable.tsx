@@ -3,7 +3,7 @@
 import type { ReactNode } from 'react'
 import { Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from '@mui/material'
 import type { TimesheetReview, TimesheetSubmission } from '../api/types'
-import { formatDay, formatDayRange, formatMinutes, formatPay } from '../utils/format'
+import { formatDay, formatDayRange, formatMinutes, formatPay, nonWorkSummary } from '../utils/format'
 import { TimesheetStatusChip } from './common'
 
 interface Props<T extends TimesheetSubmission> {
@@ -63,7 +63,14 @@ export function TimesheetSubmissionsTable<T extends TimesheetSubmission>(
                   </Typography>
                 )}
               </TableCell>
-              <TableCell align="right">{formatMinutes(s.total_minutes)}</TableCell>
+              <TableCell align="right">
+                {formatMinutes(s.total_minutes)}
+                {nonWorkSummary(s) && (
+                  <Typography variant="caption" color="text.secondary" sx={{ display: 'block', whiteSpace: 'nowrap' }}>
+                    {nonWorkSummary(s)}
+                  </Typography>
+                )}
+              </TableCell>
               <TableCell align="right">{formatMinutes(s.regular_minutes)}</TableCell>
               <TableCell align="right" sx={{ color: s.overtime_minutes ? 'warning.dark' : undefined }}>
                 {formatMinutes(s.overtime_minutes)}

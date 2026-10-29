@@ -18,7 +18,10 @@ from app.db import admin_engine, session_factory
 from app.errors import DomainError
 from app.frontend import mount_frontend
 from app.migrations import migrate
-from app.routers import admin, advances, auth, company, feed, inquiries, leads, overview, profile, receipts, reports, timesheets
+from app.routers import (
+    admin, advances, auth, clients, company, feed, inquiries, leads, overview, policies, profile, receipts, reports,
+    timesheets,
+)
 from app.services import mail_worker, receipt_queue, users
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -99,6 +102,8 @@ app.include_router(advances.router)
 app.include_router(feed.router)
 app.include_router(admin.router)
 app.include_router(company.router)
+app.include_router(clients.router)
+app.include_router(policies.router)
 app.include_router(inquiries.router)
 app.include_router(leads.router)
 

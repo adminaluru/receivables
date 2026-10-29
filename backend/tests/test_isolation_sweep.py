@@ -28,10 +28,12 @@ LIST_ROUTES = {
     "/api/profile", "/api/advances", "/api/feed", "/api/admin/users", "/api/admin/admins", "/api/admin/audit",
     "/api/admin/audit/new-admins", "/api/admin/timesheets", "/api/admin/rate-requests", "/api/admin/advances",
     "/api/admin/notifications", "/api/admin/inquiries", "/api/admin/pending", "/api/admin/activity",
-    "/api/company/settings", "/api/company/logo",
+    "/api/company/settings", "/api/company/logo", "/api/admin/parties", "/api/admin/assignments",
+    "/api/admin/policies/fields", "/api/admin/policies/scopes", "/api/admin/policies/company",
 }
 # Routes that take another record's id in the BODY or QUERY (swept like path ids).
-BODY_OR_QUERY_ID = {("POST", "/api/admin/advances"), ("GET", "/api/admin/advances")}
+BODY_OR_QUERY_ID = {("POST", "/api/admin/advances"), ("GET", "/api/admin/advances"),
+                    ("POST", "/api/admin/parties"), ("POST", "/api/admin/assignments")}
 # Routes that act only on the caller's own account or company, with no other record's id anywhere.
 OWN_DATA = {
     ("POST", "/api/auth/login"), ("POST", "/api/auth/change-password"), ("POST", "/api/receipts"),
@@ -44,6 +46,8 @@ OWN_DATA = {
     ("PUT", "/api/company/settings"), ("POST", "/api/company/logo"), ("DELETE", "/api/company/logo"),
     ("POST", "/api/inquiries"), ("GET", "/api/health"),
     ("POST", "/api/leads"),  # landing-page leads: platform-level, no company at all
+    ("POST", "/api/admin/policies/company/versions"),  # the caller's own company level
+    ("POST", "/api/admin/policies/company/preview"),
 }
 
 
@@ -77,7 +81,7 @@ class World:
 def world(client: TestClient, admin_headers: dict, monkeypatch: pytest.MonkeyPatch) -> World:
     from app import config
     from app.db import session_factory
-    from app.models import Advance, Company, Inquiry, Receipt, TimesheetSubmission, User
+    from app.models import Advance, Assignment, Company, Inquiry, Party, Receipt, TimesheetSubmission, User
     from scripts import seed
     monkeypatch.setenv("APP_ENV", "development")
     config.get_settings.cache_clear()
@@ -96,7 +100,9 @@ def world(client: TestClient, admin_headers: dict, monkeypatch: pytest.MonkeyPat
         advances = {a.status: a.id for a in db.scalars(select(Advance).where(Advance.company_id == bp))}
         ids = {"user_id": jose.id, "admin_id": sofia.id, "receipt_id": receipt.id, "submission_id": pending.id,
                "attachment_id": pending.attachments[0].id, "week_start": pending.week_start.isoformat(),
-               "inquiry_id": db.scalar(select(Inquiry.id))}
+               "inquiry_id": db.scalar(select(Inquiry.id)),
+               "party_id": db.scalar(select(Party.id).where(Party.company_id == bp, Party.parent_party_id.is_not(None))),
+               "assignment_id": db.scalar(select(Assignment.id).where(Assignment.user_id == jose.id))}
         markers = ["bluepeak", "Bluepeak", ADMIN_EMAIL, "Kalven", "ada@example.com", "Ada Kalven-Lead",
                    *(u.full_name for u in bp_users), *(u.email for u in bp_users)]
     actors = {role: login(client, email, seed.SEED_PASSWORD) for role, email in (
@@ -118,7 +124,9 @@ def _company_fingerprint(company_id: int) -> list[tuple]:
     tables = {"users": "email, full_name, role, is_active, token_version",
               "timesheet_submissions": "id, status, admin_comment", "receipts": "id, status, total_cents, merchant",
               "advances": "id, status, amount_cents", "advance_repayments": "id, amount_cents",
-              "employee_profiles": "user_id, employee_code, job_title", "timesheet_attachments": "id, image_path"}
+              "employee_profiles": "user_id, employee_code, job_title", "timesheet_attachments": "id, image_path",
+              "parties": "id, name, type, parent_party_id", "assignments": "id, user_id, party_id, start_date, end_date",
+              "policy_versions": "id, scope_key, version, effective_from"}
     with session_factory()() as db:
         return [(t, *row) for t, cols in tables.items()
                 for row in db.execute(text(f"SELECT {cols} FROM {t} WHERE company_id = :c ORDER BY 1"),
@@ -158,6 +166,11 @@ def _bodies(w: World) -> dict[str, dict]:
                            "line_items": [{"description": "x", "amount_cents": 100, "category": "Other"}]},
         "AdvanceRecordIn": {"user_id": w.ids["user_id"], "paid_on": today, "payment_method": "Cash",
                             "category": "Other", "amount_cents": 100, "reason": "Hijacked"},
+        # Bluepeak's party as the parent, Bluepeak's employee and party on the assignment.
+        "PartyIn": {"name": "Hijacked", "type": "client", "parent_party_id": w.ids["party_id"]},
+        "AssignmentIn": {"user_id": w.ids["user_id"], "party_id": w.ids["party_id"], "start_date": today},
+        "PolicyVersionIn": {"effective_from": today, "reason": "Hijacked", "changes": {"payment_terms_days": 99}},
+        "PolicyChangeIn": {"effective_from": today, "changes": {"payment_terms_days": 99}},
     }
 
 

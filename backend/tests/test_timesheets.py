@@ -34,7 +34,7 @@ def test_save_and_read_week_with_overtime(client: TestClient, admin_headers: dic
     assert week["total_minutes"] == 46 * 60
     assert week["regular_minutes"] == 40 * 60 and week["overtime_minutes"] == 6 * 60
     # Weekly rule only: the 10-hour Monday is all regular; overtime starts once the week passes 40h (Friday).
-    assert week["days"][1] == {"work_date": "2026-09-28", "minutes": 600, "regular_minutes": 600,
+    assert week["days"][1] == {"work_date": "2026-09-28", "minutes": 600, "entry_type": "work", "regular_minutes": 600,
                                "overtime_minutes": 0, "note": "release night",
                                "submission_id": None, "locked": False, "logged": True}
     assert (week["days"][5]["regular_minutes"], week["days"][5]["overtime_minutes"]) == (360, 120)
