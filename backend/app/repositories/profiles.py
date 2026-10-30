@@ -28,5 +28,14 @@ class ProfileRepository:
             self.db.add(profile)
         return profile
 
+    def with_client_details(self) -> list[tuple[EmployeeProfile, User]]:
+        """Profiles that name a client, with their accounts, by the person's name."""
+        rows = self.db.execute(
+            select(EmployeeProfile, User).join(User, EmployeeProfile.user_id == User.id)
+            .where(func.trim(EmployeeProfile.client_name) != "")
+            .order_by(func.lower(User.full_name), User.email)
+        ).all()
+        return [(p, u) for p, u in rows]
+
     def save(self) -> None:
         self.db.commit()

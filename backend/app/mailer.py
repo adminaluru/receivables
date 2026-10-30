@@ -17,9 +17,11 @@ def is_configured() -> bool:
     return bool(s.smtp_host and (s.smtp_from or s.smtp_username))
 
 
-def send(to: list[str], subject: str, body: str, reply_to: str | None = None, from_name: str | None = None) -> None:
+def send(to: list[str], subject: str, body: str, reply_to: str | None = None, from_name: str | None = None,
+         cc: list[str] | None = None, bcc: list[str] | None = None) -> None:
     """Send a plain-text email. Raises on failure; callers decide whether that matters.
-    `from_name`: the sender's name in inboxes ("Acme Inc via Hourwisely"); the product's alone by default."""
+    `from_name`: the sender's name in inboxes ("Acme Inc via Hourwisely"); the product's alone by default.
+    `bcc` goes in the envelope only: no header names it, so no recipient sees who was copied."""
     s = get_settings()
     sender = s.smtp_from or s.smtp_username
     msg = EmailMessage()
@@ -29,6 +31,8 @@ def send(to: list[str], subject: str, body: str, reply_to: str | None = None, fr
     # Date and Message-ID: mail without them is a common spam signal.
     msg["Date"] = formatdate(localtime=True)
     msg["Message-ID"] = make_msgid(domain=sender.rsplit("@", 1)[-1])
+    if cc:
+        msg["Cc"] = ", ".join(cc)
     if reply_to:
         msg["Reply-To"] = reply_to
     msg.set_content(body)
@@ -43,4 +47,4 @@ def send(to: list[str], subject: str, body: str, reply_to: str | None = None, fr
             server.starttls(context=context)
         if s.smtp_username:
             server.login(s.smtp_username, s.smtp_password)
-        server.send_message(msg)
+        server.send_message(msg, to_addrs=[*to, *(cc or []), *(bcc or [])])

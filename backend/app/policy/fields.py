@@ -52,6 +52,9 @@ class PolicyField:
     max_length: int = 200
     max_items: int = 20
     extra: dict = field(default_factory=dict)
+    # Retired: can't be set any more and is hidden from the editor, but old versions keep their
+    # values (versions never change), so it stays in the registry to read them.
+    retired: str = ""  # why, and what replaces it
 
 
 def _f(name: str, group: str, label: str, kind: str, default: object, levels: tuple[str, ...], **kw) -> PolicyField:
@@ -97,9 +100,14 @@ FIELDS: tuple[PolicyField, ...] = (
     _f("approval_channel", "approvals_pos", "Client approval by", "choice", None, (PARTY,), nullable=True,
        choices=("email", "signed_timesheet", "portal", "mixed")),
     _f("authorised_approvers", "approvals_pos", "Authorised approvers", "text_list", [], (PARTY,),
-       help="Names, emails or roles."),
+       help="Names, emails or roles.",
+       retired="Retired: approvers are now the client's contacts marked \"can approve\" (Clients page)."),
     _f("approval_due_rule", "approvals_pos", "Approval due", "text", "", (PARTY,),
        help='e.g. "Monday after week end".'),
+    _f("escalation_after_days", "approvals_pos", "Escalate reminders after (days)", "int", 2, (COMPANY, PARTY),
+       minimum=1, maximum=60,
+       help="The first reminder goes To only; after this many days without action, the next one copies in "
+            "the escalation contact."),
     _f("po_required", "approvals_pos", "A PO is required", "bool", True, (COMPANY, PARTY)),
     _f("po_cap_type", "approvals_pos", "PO cap on", "choice", None, (PARTY, ASSIGNMENT), nullable=True,
        choices=("hours", "amount", "both")),
@@ -261,6 +269,8 @@ def clean(values: dict[str, object], level: str) -> dict[str, object]:
         f = BY_NAME.get(name)
         if f is None:
             raise InvalidInput(f"Unknown policy field: {name}")
+        if f.retired:
+            raise InvalidInput(f"{f.label} can't be set any more. {f.retired}")
         if level not in f.levels:
             raise InvalidInput(f"{f.label} can't be set for {_LEVEL_WORDS[level]}")
         out[name] = _clean_one(f, value)

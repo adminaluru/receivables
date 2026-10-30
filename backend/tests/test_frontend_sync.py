@@ -75,6 +75,17 @@ def _ts_fields(interface: str) -> set[str]:
     (schemas.AdvanceOut, "AdvanceOut"),
     (schemas.AdvanceSummary, "AdvanceSummary"),
     (schemas.RepaymentOut, "RepaymentOut"),
+    (schemas.BillRateIn, "BillRateIn"),
+    (schemas.ContactIn, "ContactIn"),
+    (schemas.RecipientLine, "RecipientLine"),
+    (schemas.ClientEmailEdit, "ClientEmailEdit"),
+    (schemas.ProfileClientContact, "ProfileClientContact"),
+    (schemas.ProfileClientAssignment, "ProfileClientAssignment"),
+    (schemas.ProfileClientsPreview, "ProfileClientsPreview"),
+    (schemas.ProfileClientsResult, "ProfileClientsResult"),
+    (schemas.PoAmendIn, "PoAmendIn"),
+    (schemas.PoVersionOut, "PoVersionOut"),
+    (schemas.PoFlagOut, "PoFlagOut"),
 ])
 def test_types_match_schemas(model, interface: str) -> None:
     assert _ts_fields(interface) == set(model.model_fields), interface

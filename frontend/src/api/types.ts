@@ -400,6 +400,8 @@ export interface TimesheetSubmission {
 export interface TimesheetReview extends TimesheetSubmission {
   user_email: string
   user_name: string
+  /** POs these hours take beyond their cap (single review only). Approval for pay always goes ahead. */
+  po_warnings: string[]
 }
 
 export interface TimesheetWeek extends WeekPay {
@@ -514,6 +516,8 @@ export interface EmployeeProfileOut extends ProfilePersonalIn, ProfileAssignment
   role: Role
   /** null = nothing saved yet. */
   updated_at: string | null
+  /** True once profile client details were converted: the client fields are read-only, from the assignment. */
+  client_from_assignment: boolean
 }
 
 // ---------------------------------------------------------------- admin email notifications
@@ -661,19 +665,257 @@ export interface Party extends PartyIn {
   created_at: string
 }
 
+/** How the person is engaged. Recorded only: no behaviour depends on it yet. */
+export type EngagementType = 'w2' | 'c2c' | '1099'
+
 export interface AssignmentIn {
   user_id: number
   party_id: number
   start_date: string
   /** null = ongoing. */
   end_date: string | null
+  /** Required on every new or edited assignment. */
+  engagement_type: EngagementType
+  /** C2C only: the sub-vendor paid for the work. */
+  pay_to_party_id: number | null
+  /** Optional: the client's project, shown on the employee's profile. */
+  project_name: string
 }
 
-export interface Assignment extends AssignmentIn {
+/** ok, or why there is no spread: C2C (sub-vendor rate not recorded), no bill rate, no approved pay rate. */
+export type SpreadStatus = 'ok' | 'c2c' | 'no_bill_rate' | 'no_pay_rate'
+
+/** An assignment as admins see it (employees never get bill rates or the spread). */
+export interface Assignment extends Omit<AssignmentIn, 'engagement_type'> {
   id: number
   user_name: string
   user_email: string
   party_name: string
+  /** null = not set yet (assignments from before engagement types). */
+  engagement_type: EngagementType | null
+  pay_to_party_name: string
+  /** Today's bill rate, cents per hour. */
+  bill_rate_cents: number | null
+  /** Bill rate minus the approved hourly pay rate, before employer costs. Computed, never stored. */
+  spread_cents: number | null
+  spread_status: SpreadStatus
+}
+
+export interface BillRateIn {
+  rate_cents: number
+  effective_from: string
+  reason: string
+}
+
+export interface BillRateOut extends BillRateIn {
+  id: number
+  created_by_email: string
+  created_at: string
+  /** The earlier row on the same date that this one corrects. */
+  replaces: number | null
+  /** The rate that applies today. */
+  in_force: boolean
+}
+
+// ---------------------------------------------------------------- contacts and client email (Phase 3 Step 3)
+export type MessageType = 'po_request' | 'approval_request' | 'invoice_submission' | 'payment_reminder'
+
+export interface ContactIn {
+  name: string
+  /** '' = not known yet: the contact can't be active until it has one. */
+  email: string
+  role: string
+  phone: string
+  can_approve: boolean
+  is_escalation: boolean
+  active: boolean
+}
+
+export interface ContactOut extends Omit<ContactIn, 'email'> {
+  id: number
+  party_id: number
+  /** null = no email yet ("needs an email"). */
+  email: string | null
+}
+
+/** Contact ids on the To and CC lines. */
+export interface RecipientLine {
+  to: number[]
+  cc: number[]
+}
+
+export interface RecipientDefaultsIn {
+  defaults: Partial<Record<MessageType, RecipientLine>>
+}
+
+export interface RecipientDefaultsOut extends RecipientDefaultsIn {
+  /** Staff copied in BCC on every client-facing email. */
+  internal_bcc: string[]
+}
+
+export interface InternalBccIn {
+  emails: string[]
+}
+
+export interface ClientEmailCreate {
+  message_type: MessageType
+  subject: string
+  body: string
+}
+
+export interface ClientEmailEdit {
+  to: string[]
+  cc: string[]
+  bcc: string[]
+  subject: string
+  body: string
+}
+
+export interface ClientEmailOut extends ClientEmailEdit {
+  id: number
+  party_id: number
+  message_type: MessageType
+  status: 'draft' | 'sent'
+  created_by_email: string
+  sent_by_email: string
+  created_at: string
+  sent_at: string | null
+}
+
+export interface ProfileClientParty {
+  name: string
+  address: string
+  /** false = a client with this name already exists. */
+  new: boolean
+}
+
+export interface ProfileClientContact {
+  party_name: string
+  name: string
+  email: string | null
+  phone: string
+  new: boolean
+  needs_email: boolean
+  sets_can_approve: boolean
+}
+
+export interface ProfileClientAssignment {
+  user_id: number
+  user_name: string
+  party_name: string
+  start_date: string
+  end_date: string | null
+  project_name: string
+}
+
+export interface ProfileClientsPreview {
+  /** Set = already converted (the helper runs once). */
+  converted_at: string | null
+  parties: ProfileClientParty[]
+  contacts: ProfileClientContact[]
+  assignments: ProfileClientAssignment[]
+  skipped: { user_name: string, reason: string }[]
+  preview_token: string
+}
+
+export interface ProfileClientsResult {
+  converted_at: string
+  parties_created: number
+  contacts_created: number
+  contacts_marked_can_approve: number
+  assignments_created: number
+}
+
+// ---------------------------------------------------------------- purchase orders (Phase 3 Step 4)
+export type CapType = 'hours' | 'amount' | 'both'
+
+/** An amendment: cap up or down (never below what is used), end date, net terms. */
+export interface PoAmendIn {
+  cap_minutes: number | null
+  cap_cents: number | null
+  end_date: string
+  /** As printed on the PO; null = not printed. */
+  net_terms_days: number | null
+  reason: string
+}
+
+export interface PoIn extends PoAmendIn {
+  party_id: number
+  number: string
+  cap_type: CapType
+  start_date: string
+  /** As printed on the PO; a reference only. */
+  rate_cents: number | null
+  assignment_ids: number[]
+}
+
+export interface PoUsage {
+  used_minutes: number
+  used_cents: number
+  /** Beyond the cap: held or blocked (over_label). */
+  over_minutes: number
+  over_cents: number
+}
+
+export interface PoOut extends PoUsage {
+  id: number
+  party_id: number
+  party_name: string
+  number: string
+  status: 'open' | 'closed'
+  version: number
+  cap_type: CapType
+  cap_minutes: number | null
+  cap_cents: number | null
+  start_date: string
+  end_date: string
+  net_terms_days: number | null
+  rate_cents: number | null
+  assignment_ids: number[]
+  over_label: 'held' | 'blocked'
+  unpriced_minutes: number
+  open_flags: number
+}
+
+export interface PoVersionOut {
+  version: number
+  cap_type: CapType
+  cap_minutes: number | null
+  cap_cents: number | null
+  start_date: string
+  end_date: string
+  net_terms_days: number | null
+  rate_cents: number | null
+  reason: string
+  created_by_email: string
+  created_at: string
+  has_document: boolean
+}
+
+export interface PoAssignmentOut extends PoUsage {
+  assignment_id: number
+  user_name: string
+  start_date: string
+  end_date: string | null
+  bill_rate_cents: number | null
+}
+
+export interface PoFlagOut {
+  kind: 'terms' | 'rate'
+  assignment_id: number | null
+  label: string
+  po_value: number
+  other_value: number
+  resolved: boolean
+  note: string
+  resolved_by_email: string
+}
+
+export interface PoDetailOut extends PoOut {
+  versions: PoVersionOut[]
+  assignments: PoAssignmentOut[]
+  over_days: { work_date: string, assignment_id: number, user_name: string, minutes: number, cents: number }[]
+  flags: PoFlagOut[]
 }
 
 // ---------------------------------------------------------------- policies (Phase 2)
@@ -695,6 +937,8 @@ export interface PolicyField {
   minimum: string | null
   maximum: string | null
   help: string
+  /** Non-empty = retired (why): can't be set, hidden from the editor, still shown in history. */
+  retired: string
 }
 
 export interface PolicyValue {

@@ -32,7 +32,7 @@ def _assignment(client: TestClient, admin: dict, uid: int, party: str, start: st
                 end: str | None = None) -> int:
     party_id = _party(client, admin, party)["id"]
     r = client.post("/api/admin/assignments", headers=admin,
-                    json={"user_id": uid, "party_id": party_id, "start_date": start, "end_date": end})
+                    json={"engagement_type": "w2", "user_id": uid, "party_id": party_id, "start_date": start, "end_date": end})
     assert r.status_code == 201, r.text
     return r.json()["id"]
 

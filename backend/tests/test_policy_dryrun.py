@@ -28,7 +28,7 @@ def _approved_week(client: TestClient, admin: dict, h: dict, week_start: date, h
 
 
 def _assign(client: TestClient, admin: dict, uid: int, party_id: int, start: str = "2026-09-01") -> int:
-    r = client.post("/api/admin/assignments", headers=admin, json={"user_id": uid, "party_id": party_id, "start_date": start})
+    r = client.post("/api/admin/assignments", headers=admin, json={"engagement_type": "w2", "user_id": uid, "party_id": party_id, "start_date": start})
     assert r.status_code == 201, r.text
     return r.json()["id"]
 

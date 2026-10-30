@@ -1,0 +1,103 @@
+"""Client-facing one-off email (Phase 3 Step 3): invoice submission, PO request or amendment and,
+in Phase 3, payment reminders. Each opens as a draft with the party's default To and CC and the
+company's internal BCC list; an admin can edit every line before sending. A client contact is
+refused in BCC, as in the defaults. Sending queues it through the outbox (retried there if the mail
+server is down) and the draft becomes read-only. Approval reminders are not drafts: they go out
+automatically (Step 5). Internal email is unchanged."""
+from datetime import datetime, timezone
+
+from sqlalchemy.orm import Session
+
+from app import mailer
+from app.errors import Conflict, InvalidInput, NotFound
+from app.models import ClientEmail, ClientEmailStatus, Party, User
+from app.repositories.client_emails import ClientEmailRepository
+from app.repositories.parties import PartyRepository
+from app.schemas import ClientEmailCreate, ClientEmailEdit, ClientEmailOut
+from app.services import activity, contacts, email_outbox
+from app.timeutil import as_utc
+
+
+def _party(db: Session, party_id: int) -> Party:
+    party = PartyRepository(db).get(party_id)
+    if party is None:
+        raise NotFound("Client not found")
+    return party
+
+
+def _email(db: Session, email_id: int) -> ClientEmail:
+    email = ClientEmailRepository(db).get(email_id)
+    if email is None:
+        raise NotFound("Email not found")
+    return email
+
+
+def _out(e: ClientEmail) -> ClientEmailOut:
+    return ClientEmailOut(
+        id=e.id, party_id=e.party_id, message_type=e.message_type, to=list(e.to_addresses), cc=list(e.cc_addresses),
+        bcc=list(e.bcc_addresses), subject=e.subject, body=e.body, status=e.status,
+        created_by_email=e.created_by_email, sent_by_email=e.sent_by_email, created_at=as_utc(e.created_at),
+        sent_at=as_utc(e.sent_at) if e.sent_at else None,
+    )
+
+
+def list_for_party(db: Session, party_id: int) -> list[ClientEmailOut]:
+    _party(db, party_id)
+    return [_out(e) for e in ClientEmailRepository(db).for_party(party_id)]
+
+
+def create_draft(db: Session, actor: User, party_id: int, body: ClientEmailCreate) -> ClientEmailOut:
+    """A new draft addressed with the defaults for its message type."""
+    _party(db, party_id)
+    to, cc, bcc = contacts.default_addresses(db, party_id, body.message_type)
+    email = ClientEmailRepository(db).add(ClientEmail(
+        party_id=party_id, message_type=body.message_type, to_addresses=to, cc_addresses=cc, bcc_addresses=bcc,
+        subject=body.subject.strip(), body=body.body, status=ClientEmailStatus.DRAFT, created_by_email=actor.email))
+    activity.record(actor.id, "client_email_drafted", party_id=party_id, client_email_id=email.id)
+    return _out(email)
+
+
+def _addresses(values: list[str]) -> list[str]:
+    return list(dict.fromkeys(contacts.normalise(v) for v in values if v.strip()))
+
+
+def _draft(db: Session, email_id: int) -> ClientEmail:
+    email = _email(db, email_id)
+    if email.status != ClientEmailStatus.DRAFT:
+        raise Conflict("This email has been sent, so it can't be changed")
+    return email
+
+
+def edit_draft(db: Session, actor: User, email_id: int, body: ClientEmailEdit) -> ClientEmailOut:
+    """Change To, CC, BCC, subject and body. A client contact is refused in BCC."""
+    email = _draft(db, email_id)
+    bcc = _addresses(body.bcc)
+    contacts.check_bcc(db, bcc)
+    email.to_addresses, email.cc_addresses, email.bcc_addresses = _addresses(body.to), _addresses(body.cc), bcc
+    email.subject, email.body = body.subject.strip(), body.body
+    ClientEmailRepository(db).save(email)
+    activity.record(actor.id, "client_email_edited", party_id=email.party_id, client_email_id=email.id)
+    return _out(email)
+
+
+def send(db: Session, actor: User, email_id: int) -> ClientEmailOut:
+    """Queue the draft for sending (the outbox retries if the mail server is down). It needs a To
+    address, a subject and a body; BCC is checked again, as contacts may have changed."""
+    email = _draft(db, email_id)
+    if not email.to_addresses:
+        raise InvalidInput("Add at least one address on the To line")
+    if not email.subject.strip() or not email.body.strip():
+        raise InvalidInput("Add a subject and a message before sending")
+    contacts.check_bcc(db, list(email.bcc_addresses))
+    if not mailer.is_configured():
+        raise Conflict("Email isn't set up on this server yet, so nothing can be sent")
+    outbox_id = email_outbox.queue(list(email.to_addresses), email.subject, email.body, f"client_{email.message_type}",
+                                   company_id=email.company_id, cc=list(email.cc_addresses),
+                                   bcc=list(email.bcc_addresses))
+    email.status, email.outbox_id = ClientEmailStatus.SENT, outbox_id
+    email.sent_by_email, email.sent_at = actor.email, datetime.now(timezone.utc)
+    ClientEmailRepository(db).save(email)
+    if outbox_id is not None:
+        email_outbox.deliver(outbox_id)
+    activity.record(actor.id, "client_email_sent", party_id=email.party_id, client_email_id=email.id)
+    return _out(email)

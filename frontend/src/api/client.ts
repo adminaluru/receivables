@@ -13,6 +13,14 @@ import type {
   Assignment,
   AssignmentIn,
   AuditEntry,
+  BillRateIn,
+  BillRateOut,
+  ClientEmailCreate,
+  ClientEmailEdit,
+  ClientEmailOut,
+  ContactIn,
+  ContactOut,
+  InternalBccIn,
   CompanyBrief,
   CompanySettingsIn,
   EmployeeProfileOut,
@@ -38,6 +46,14 @@ import type {
   PolicyScopes,
   PolicyVersionIn,
   ProfileAssignmentIn,
+  PoAmendIn,
+  PoDetailOut,
+  PoIn,
+  PoOut,
+  ProfileClientsPreview,
+  ProfileClientsResult,
+  RecipientDefaultsIn,
+  RecipientDefaultsOut,
   ProfilePersonalIn,
   RateRequestReview,
   RateStatus,
@@ -314,6 +330,53 @@ export const api = {
     request<Assignment>('/api/admin/assignments', { method: 'POST', body: json(body) }),
   updateAssignment: (id: number, body: AssignmentIn) =>
     request<Assignment>(`/api/admin/assignments/${id}`, { method: 'PUT', body: json(body) }),
+  /** An assignment's bill-rate history, newest first. */
+  billRates: (assignmentId: number) => request<BillRateOut[]>(`/api/admin/assignments/${assignmentId}/bill-rates`),
+  addBillRate: (assignmentId: number, body: BillRateIn) =>
+    request<BillRateOut[]>(`/api/admin/assignments/${assignmentId}/bill-rates`, { method: 'POST', body: json(body) }),
+  contacts: (partyId: number) => request<ContactOut[]>(`/api/admin/parties/${partyId}/contacts`),
+  addContact: (partyId: number, body: ContactIn) =>
+    request<ContactOut>(`/api/admin/parties/${partyId}/contacts`, { method: 'POST', body: json(body) }),
+  updateContact: (id: number, body: ContactIn) =>
+    request<ContactOut>(`/api/admin/contacts/${id}`, { method: 'PUT', body: json(body) }),
+  recipientDefaults: (partyId: number) => request<RecipientDefaultsOut>(`/api/admin/parties/${partyId}/recipients`),
+  setRecipientDefaults: (partyId: number, body: RecipientDefaultsIn) =>
+    request<RecipientDefaultsOut>(`/api/admin/parties/${partyId}/recipients`, { method: 'PUT', body: json(body) }),
+  internalBcc: () => request<InternalBccIn>('/api/admin/internal-bcc'),
+  setInternalBcc: (body: InternalBccIn) =>
+    request<InternalBccIn>('/api/admin/internal-bcc', { method: 'PUT', body: json(body) }),
+  clientEmails: (partyId: number) => request<ClientEmailOut[]>(`/api/admin/parties/${partyId}/emails`),
+  createClientEmail: (partyId: number, body: ClientEmailCreate) =>
+    request<ClientEmailOut>(`/api/admin/parties/${partyId}/emails`, { method: 'POST', body: json(body) }),
+  editClientEmail: (id: number, body: ClientEmailEdit) =>
+    request<ClientEmailOut>(`/api/admin/client-emails/${id}`, { method: 'PUT', body: json(body) }),
+  sendClientEmail: (id: number) => request<ClientEmailOut>(`/api/admin/client-emails/${id}/send`, { method: 'POST' }),
+  purchaseOrders: () => request<PoOut[]>('/api/admin/purchase-orders'),
+  purchaseOrder: (id: number) => request<PoDetailOut>(`/api/admin/purchase-orders/${id}`),
+  createPurchaseOrder: (body: PoIn) =>
+    request<PoDetailOut>('/api/admin/purchase-orders', { method: 'POST', body: json(body) }),
+  amendPurchaseOrder: (id: number, body: PoAmendIn) =>
+    request<PoDetailOut>(`/api/admin/purchase-orders/${id}/amendments`, { method: 'POST', body: json(body) }),
+  setPurchaseOrderAssignments: (id: number, assignmentIds: number[]) =>
+    request<PoDetailOut>(`/api/admin/purchase-orders/${id}/assignments`,
+      { method: 'PUT', body: json({ assignment_ids: assignmentIds }) }),
+  setPurchaseOrderStatus: (id: number, status: 'open' | 'closed') =>
+    request<PoDetailOut>(`/api/admin/purchase-orders/${id}/status`, { method: 'POST', body: json({ status }) }),
+  resolvePurchaseOrderFlag: (id: number, kind: 'terms' | 'rate', assignmentId: number | null, note: string) =>
+    request<PoDetailOut>(`/api/admin/purchase-orders/${id}/flags/resolve`,
+      { method: 'POST', body: json({ kind, assignment_id: assignmentId, note }) }),
+  uploadPurchaseOrderDocument: (id: number, version: number, file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return request<PoDetailOut>(`/api/admin/purchase-orders/${id}/versions/${version}/document`,
+      { method: 'POST', body: form }, 60_000)
+  },
+  purchaseOrderDocument: (id: number, version: number) =>
+    request<Blob>(`/api/admin/purchase-orders/${id}/versions/${version}/document`),
+  previewProfileClients: () => request<ProfileClientsPreview>('/api/admin/profile-clients/preview', { method: 'POST' }),
+  confirmProfileClients: (previewToken: string) =>
+    request<ProfileClientsResult>('/api/admin/profile-clients/confirm',
+      { method: 'POST', body: json({ preview_token: previewToken }) }),
   /** Work entries since the cutoff date with no client. */
   unassignedTimeEntries: () => request<UnassignedEntryOut[]>('/api/admin/time-entries/unassigned'),
   editTimeEntry: (id: number, body: TimeEntryEdit) =>

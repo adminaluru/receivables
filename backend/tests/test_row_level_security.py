@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.exc import DatabaseError
 
-from tests.conftest import TEST_DATABASE_URL, FAKE_JPEG, make_user, make_worker
+from tests.conftest import ADMIN_EMAIL, TEST_DATABASE_URL, FAKE_JPEG, make_user, make_worker
 from tests.test_advances import _request
 from tests.test_approvals import _confirm
 from tests.test_companies import acme  # noqa: F401  (fixture)
@@ -25,7 +25,9 @@ postgres_only = pytest.mark.skipif(not TEST_DATABASE_URL.startswith("postgresql"
 
 # Tables Kalven's sample data below must have rows in, so "no other company's rows" is never vacuous.
 _FILLED = ("users", "time_entries", "timesheet_submissions", "timesheet_attachments", "receipts",
-           "line_items", "advances", "audit_log", "inquiries", "parties", "assignments", "policy_versions")
+           "line_items", "advances", "audit_log", "inquiries", "parties", "assignments", "policy_versions",
+           "assignment_bill_rates", "party_contacts", "party_recipient_defaults", "company_internal_bcc",
+           "client_emails", "purchase_orders", "purchase_order_versions", "purchase_order_assignments")
 
 
 def _company_tables() -> list[str]:
@@ -56,7 +58,8 @@ def _kalven_company_id() -> int:
 def _kalven_data(client: TestClient, admin_headers: dict) -> dict:
     """One of everything in Kalven: a worker with a submitted timesheet (with a screenshot), a
     receipt submitted for the week, an advance request, a website inquiry, a client the worker is
-    assigned to, and that client's policy."""
+    assigned to, that client's policy, a contact, default recipients, the internal BCC list, a
+    draft client email and a purchase order."""
     uid, jane = make_worker(client, admin_headers, "jane@x.com")
     _save(client, jane, [0, 8, 8])
     attachment_id = _attach(client, jane).json()["pending_attachments"][0]["id"]
@@ -70,10 +73,23 @@ def _kalven_data(client: TestClient, admin_headers: dict) -> dict:
     owner_id = client.get("/api/auth/me", headers=admin_headers).json()["id"]
     party_id = client.post("/api/admin/parties", headers=admin_headers,
                            json={"name": "Contoso", "type": "client"}).json()["id"]
-    client.post("/api/admin/assignments", headers=admin_headers,
-                json={"user_id": uid, "party_id": party_id, "start_date": SUNDAY.isoformat()})
+    assignment_id = client.post("/api/admin/assignments", headers=admin_headers, json={
+        "engagement_type": "w2", "user_id": uid, "party_id": party_id, "start_date": SUNDAY.isoformat()}).json()["id"]
+    assert client.post(f"/api/admin/assignments/{assignment_id}/bill-rates", headers=admin_headers, json={
+        "rate_cents": 7500, "effective_from": SUNDAY.isoformat(), "reason": "Contract"}).status_code == 201
     r = client.post(f"/api/admin/policies/parties/{party_id}/versions", headers=admin_headers,
                     json={"effective_from": SUNDAY.isoformat(), "reason": "Onboarding", "changes": {"payment_terms_days": 45}})
+    assert r.status_code == 201, r.text
+    contact = client.post(f"/api/admin/parties/{party_id}/contacts", headers=admin_headers,
+                          json={"name": "Pat Lee", "email": "pat@contoso.example", "can_approve": True}).json()["id"]
+    assert client.put(f"/api/admin/parties/{party_id}/recipients", headers=admin_headers,
+                      json={"defaults": {"approval_request": {"to": [contact]}}}).status_code == 200
+    assert client.put("/api/admin/internal-bcc", headers=admin_headers, json={"emails": [ADMIN_EMAIL]}).status_code == 200
+    assert client.post(f"/api/admin/parties/{party_id}/emails", headers=admin_headers,
+                       json={"message_type": "invoice_submission", "subject": "Invoice"}).status_code == 201
+    r = client.post("/api/admin/purchase-orders", headers=admin_headers, json={
+        "party_id": party_id, "number": "4500-1", "cap_type": "hours", "cap_minutes": 9600,
+        "start_date": SUNDAY.isoformat(), "end_date": SUNDAY.isoformat(), "assignment_ids": [assignment_id]})
     assert r.status_code == 201, r.text
     return {"uid": uid, "jane": jane, "attachment": attachment_id, "submission": submission_id,
             "receipt": receipt_id, "advance": advance_id, "inquiry": inquiry_id, "owner": owner_id}

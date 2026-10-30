@@ -16,6 +16,12 @@ const FIELDS: (keyof ProfileAssignmentIn)[] = [
   'client_manager_phone', 'assignment_start', 'assignment_end',
 ]
 const DATE_FIELDS = new Set<keyof ProfileAssignmentIn>(['start_date', 'assignment_start', 'assignment_end'])
+// Read-only once the company converted profile client details (Phase 3 Step 3): shown from the
+// assignment and sent blank, which the server reads as "unchanged".
+const CLIENT_FIELDS = new Set<keyof ProfileAssignmentIn>([
+  'client_name', 'client_project', 'client_address', 'client_manager_name', 'client_manager_email',
+  'client_manager_phone', 'assignment_start', 'assignment_end',
+])
 
 /** Form state keeps dates as '' for "not set"; the API wants null. */
 type FormValues = Record<keyof ProfileAssignmentIn, string>
@@ -23,8 +29,11 @@ type FormValues = Record<keyof ProfileAssignmentIn, string>
 const toForm = (p: EmployeeProfileOut): FormValues =>
   Object.fromEntries(FIELDS.map((f) => [f, p[f] ?? ''])) as FormValues
 
-const toBody = (v: FormValues): ProfileAssignmentIn =>
-  Object.fromEntries(FIELDS.map((f) => [f, DATE_FIELDS.has(f) ? v[f] || null : v[f]])) as unknown as ProfileAssignmentIn
+const toBody = (v: FormValues, clientReadOnly: boolean): ProfileAssignmentIn =>
+  Object.fromEntries(FIELDS.map((f) => {
+    const value = clientReadOnly && CLIENT_FIELDS.has(f) ? '' : v[f]
+    return [f, DATE_FIELDS.has(f) ? value || null : value]
+  })) as unknown as ProfileAssignmentIn
 
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -51,7 +60,8 @@ export function ProfileAssignmentForm({ userId }: { userId: number }) {
 
   if (!values || !profile) return error ? <Alert severity="error">{error}</Alert> : <LinearProgress />
 
-  const errors: Partial<Record<keyof ProfileAssignmentIn, string>> = {
+  const readOnly = profile.client_from_assignment
+  const errors: Partial<Record<keyof ProfileAssignmentIn, string>> = readOnly ? {} : {
     client_manager_name: nameError(values.client_manager_name),
     client_manager_email: emailError(values.client_manager_email),
     client_manager_phone: phoneError(values.client_manager_phone),
@@ -59,6 +69,7 @@ export function ProfileAssignmentForm({ userId }: { userId: number }) {
   }
   const bind = (field: keyof ProfileAssignmentIn) => ({
     value: values[field],
+    disabled: readOnly && CLIENT_FIELDS.has(field),
     onChange: (e: { target: { value: string } }) => { setSaved(false); setValues((v) => v && { ...v, [field]: e.target.value }) },
     ...fieldErrors(errors, showErrors)(field),
   })
@@ -76,7 +87,7 @@ export function ProfileAssignmentForm({ userId }: { userId: number }) {
     setBusy(true)
     setError('')
     try {
-      const p = await api.updateUserProfile(userId, toBody(values))
+      const p = await api.updateUserProfile(userId, toBody(values, readOnly))
       setProfile(p)
       setValues(toForm(p))
       setSaved(true)
@@ -113,6 +124,12 @@ export function ProfileAssignmentForm({ userId }: { userId: number }) {
             <TextField label="Responsibilities" multiline minRows={4} helperText="One responsibility per line."
               {...bind('responsibilities')} />
 
+            {readOnly && (
+              <Alert severity="info">
+                Client details come from the employee’s assignment and the client’s contacts. Change them on the
+                Clients and assignments page.
+              </Alert>
+            )}
             <Group title="Client assignment">
               <TextField label="Client" {...bind('client_name')} />
               <TextField label="Project" {...bind('client_project')} />

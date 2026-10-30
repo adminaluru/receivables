@@ -99,6 +99,27 @@ class TimesheetRepository:
             .order_by(TimeEntry.work_date, TimeEntry.id)
         ))
 
+    def approved_for_assignments(self, assignment_ids: list[int], first: date, last: date,
+                                 also_submission_ids: tuple[int, ...] = ()) -> list[TimeEntry]:
+        """Entries linked to these assignments within first..last whose submission is approved (or
+        is one of `also_submission_ids`, counted as if approved), in date order."""
+        if not assignment_ids:
+            return []
+        counted = TimesheetSubmission.status == TimesheetStatus.APPROVED
+        if also_submission_ids:
+            counted = counted | TimesheetSubmission.id.in_(also_submission_ids)
+        return list(self.db.scalars(
+            select(TimeEntry).join(TimesheetSubmission, TimeEntry.submission_id == TimesheetSubmission.id)
+            .where(TimeEntry.assignment_id.in_(assignment_ids), TimeEntry.work_date >= first,
+                   TimeEntry.work_date <= last, counted)
+            .order_by(TimeEntry.work_date, TimeEntry.id)
+        ))
+
+    def submission_assignment_ids(self, submission_id: int) -> list[int]:
+        """The assignments the submission's entries are linked to."""
+        return sorted(set(self.db.scalars(select(TimeEntry.assignment_id).where(
+            TimeEntry.submission_id == submission_id, TimeEntry.assignment_id.is_not(None)))))
+
     def release_entries(self, submission_id: int) -> None:
         """Unlink a sent-back submission's entries so they become editable again (not committed)."""
         self.db.execute(update(TimeEntry).where(TimeEntry.submission_id == submission_id).values(submission_id=None))

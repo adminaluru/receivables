@@ -1,25 +1,52 @@
 // Billing › Clients and assignments (Phase 2 of UI spec 4.5): the companies the firm bills or works
 // through (with the party each works through, for vendor chains), and which employee is placed with
-// which client, when, and the hours without a client that need one. Admins and the owner only.
+// which client, when, on what engagement (W2 / C2C / 1099) and bill rate, and the hours without a
+// client that need one. Each client has contacts, default recipients and client email (Phase 3
+// Step 3). Admins and the owner only: employees never see bill rates or the spread.
 // Phase 3 turns this into Assignments and POs.
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import {
-  Alert, Box, Button, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle, LinearProgress,
-  MenuItem, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography,
+  Alert, Box, Button, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel,
+  LinearProgress, MenuItem, Stack, Switch, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField,
+  Typography,
 } from '@mui/material'
 import AddIcon from '@mui/icons-material/Add'
 import { api } from '../api/client'
-import type { Assignment, AssignmentIn, Party, PartyIn, PartyType, UserOut } from '../api/types'
+import type {
+  Assignment, AssignmentIn, BillRateOut, EngagementType, Party, PartyIn, PartyType, UserOut,
+} from '../api/types'
+import { ClientContactsDialog } from '../components/ClientContactsDialog'
+import { InternalBccCard } from '../components/InternalBccCard'
 import { PageHeader } from '../components/PageHeader'
+import { ProfileClientsHelper } from '../components/ProfileClientsHelper'
+import { PurchaseOrdersCard } from '../components/PurchaseOrdersCard'
 import { UnassignedHoursCard } from '../components/UnassignedHoursCard'
-import { formatDay, toIsoDay } from '../utils/format'
+import { formatDay, formatPay, inputToCents, toIsoDay } from '../utils/format'
 
 const PARTY_TYPES: Record<PartyType, string> = {
   client: 'Client',
   prime_vendor: 'Prime vendor',
   sub_vendor: 'Sub-vendor',
   end_client_reference: 'End client (reference)',
+}
+
+const ENGAGEMENT: Record<EngagementType, string> = { w2: 'W2', c2c: 'C2C', 1099: '1099' }
+const ENGAGEMENT_HELP: Record<EngagementType, string> = {
+  w2: 'W2 employee', c2c: 'C2C: paid through a sub-vendor', 1099: '1099 independent contractor',
+}
+
+/** The spread (bill rate minus the approved pay rate, before employer costs), or why there is none. */
+function spreadText(a: Assignment): string {
+  switch (a.spread_status) {
+    case 'ok': {
+      const pct = a.bill_rate_cents ? Math.round(((a.spread_cents ?? 0) / a.bill_rate_cents) * 100) : 0
+      return `${formatPay(a.spread_cents)}/h (${pct}%)`
+    }
+    case 'c2c': return 'Not available: sub-vendor rate not recorded'
+    case 'no_bill_rate': return 'No bill rate yet'
+    case 'no_pay_rate': return 'No approved pay rate'
+  }
 }
 
 const fullDate = (iso: string) => formatDay(iso, { month: 'short', day: 'numeric', year: 'numeric' })
@@ -38,6 +65,9 @@ export function AdminClientsPage() {
   const [error, setError] = useState('')
   const [editingParty, setEditingParty] = useState<Party | 'new' | null>(null)
   const [editingAssignment, setEditingAssignment] = useState<Assignment | 'new' | null>(null)
+  const [rates, setRates] = useState<Assignment | null>(null)
+  const [contactsOf, setContactsOf] = useState<Party | null>(null)
+  const [onlyNotSet, setOnlyNotSet] = useState(false)
   const [today] = useState(() => toIsoDay(new Date()))
   const [loads, setLoads] = useState(0) // a new or changed assignment can change the hours without a client
 
@@ -64,6 +94,7 @@ export function AdminClientsPage() {
       {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
       {(parties === null || assignments === null) && !error && <LinearProgress />}
       <UnassignedHoursCard refreshKey={loads} />
+      <ProfileClientsHelper onConverted={() => void load()} />
 
       {parties && (
         <Card>
@@ -98,7 +129,8 @@ export function AdminClientsPage() {
                           <TableCell sx={{ whiteSpace: 'pre-line', color: 'text.secondary', maxWidth: 280 }}>
                             {p.address || '—'}
                           </TableCell>
-                          <TableCell align="right">
+                          <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                            <Button size="small" onClick={() => setContactsOf(p)}>Contacts</Button>
                             <Button size="small" onClick={() => setEditingParty(p)}>Edit</Button>
                           </TableCell>
                         </TableRow>
@@ -116,10 +148,14 @@ export function AdminClientsPage() {
           <CardContent>
             <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center', mb: 1.5 }}>
               <Typography variant="h6">Assignments</Typography>
-              <Button variant="contained" startIcon={<AddIcon />} disabled={parties.length === 0 || people.length === 0}
-                onClick={() => setEditingAssignment('new')}>
-                Add assignment
-              </Button>
+              <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
+                <FormControlLabel label={`Engagement type not set (${assignments.filter((a) => !a.engagement_type).length})`}
+                  control={<Switch size="small" checked={onlyNotSet} onChange={(e) => setOnlyNotSet(e.target.checked)} />} />
+                <Button variant="contained" startIcon={<AddIcon />} disabled={parties.length === 0 || people.length === 0}
+                  onClick={() => setEditingAssignment('new')}>
+                  Add assignment
+                </Button>
+              </Stack>
             </Stack>
             {assignments.length === 0
               ? (
@@ -136,12 +172,15 @@ export function AdminClientsPage() {
                         <TableCell>Client</TableCell>
                         <TableCell>Start</TableCell>
                         <TableCell>End</TableCell>
+                        <TableCell>Engagement</TableCell>
+                        <TableCell align="right">Bill rate</TableCell>
+                        <TableCell>Spread (before employer costs)</TableCell>
                         <TableCell>Status</TableCell>
                         <TableCell />
                       </TableRow>
                     </TableHead>
                     <TableBody>
-                      {assignments.map((a) => {
+                      {assignments.filter((a) => !onlyNotSet || !a.engagement_type).map((a) => {
                         const status = assignmentStatus(a, today)
                         return (
                           <TableRow key={a.id}>
@@ -149,13 +188,33 @@ export function AdminClientsPage() {
                               <Typography sx={{ fontWeight: 700 }}>{a.user_name}</Typography>
                               <Typography variant="caption" color="text.secondary">{a.user_email}</Typography>
                             </TableCell>
-                            <TableCell>{a.party_name}</TableCell>
+                            <TableCell>
+                              {a.party_name}
+                              {a.project_name && (
+                                <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>{a.project_name}</Typography>
+                              )}
+                            </TableCell>
                             <TableCell sx={{ fontFamily: 'monospace', whiteSpace: 'nowrap' }}>{fullDate(a.start_date)}</TableCell>
                             <TableCell sx={{ fontFamily: 'monospace', whiteSpace: 'nowrap' }}>
                               {a.end_date ? fullDate(a.end_date) : 'Ongoing'}
                             </TableCell>
+                            <TableCell>
+                              {a.engagement_type
+                                ? <>{ENGAGEMENT[a.engagement_type]}{a.pay_to_party_name && (
+                                  <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                                    via {a.pay_to_party_name}
+                                  </Typography>)}</>
+                                : <Chip size="small" color="warning" variant="outlined" label="Not set" />}
+                            </TableCell>
+                            <TableCell align="right" sx={{ fontFamily: 'monospace', whiteSpace: 'nowrap' }}>
+                              {a.bill_rate_cents === null ? '—' : `${formatPay(a.bill_rate_cents)}/h`}
+                            </TableCell>
+                            <TableCell sx={{ color: a.spread_status === 'ok' ? undefined : 'text.secondary' }}>
+                              {spreadText(a)}
+                            </TableCell>
                             <TableCell><Chip size="small" color={status.color} label={status.label} /></TableCell>
-                            <TableCell align="right">
+                            <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                              <Button size="small" onClick={() => setRates(a)}>Rates</Button>
                               <Button size="small" onClick={() => setEditingAssignment(a)}>Edit</Button>
                             </TableCell>
                           </TableRow>
@@ -169,6 +228,8 @@ export function AdminClientsPage() {
         </Card>
       )}
 
+      {parties && assignments && <PurchaseOrdersCard parties={parties} assignments={assignments} />}
+
       {editingParty !== null && parties && (
         <PartyDialog party={editingParty === 'new' ? null : editingParty} parties={parties}
           onClose={() => setEditingParty(null)} onSaved={() => { setEditingParty(null); void load() }} />
@@ -177,6 +238,11 @@ export function AdminClientsPage() {
         <AssignmentDialog assignment={editingAssignment === 'new' ? null : editingAssignment} parties={parties} people={people}
           onClose={() => setEditingAssignment(null)} onSaved={() => { setEditingAssignment(null); void load() }} />
       )}
+      {rates !== null && (
+        <BillRatesDialog assignment={rates} onClose={() => setRates(null)} onChanged={() => void load()} />
+      )}
+      {contactsOf !== null && <ClientContactsDialog party={contactsOf} onClose={() => setContactsOf(null)} />}
+      {parties && <InternalBccCard />}
     </Stack>
   )
 }
@@ -251,14 +317,19 @@ interface AssignmentDialogProps {
 }
 
 function AssignmentDialog({ assignment, parties, people, onClose, onSaved }: AssignmentDialogProps) {
-  const [form, setForm] = useState<AssignmentIn>(() => ({
+  // engagement_type '' = not picked yet: required before saving (older assignments start as not set).
+  const [form, setForm] = useState<Omit<AssignmentIn, 'engagement_type'> & { engagement_type: EngagementType | '' }>(() => ({
     user_id: assignment?.user_id ?? 0, party_id: assignment?.party_id ?? 0,
     start_date: assignment?.start_date ?? toIsoDay(new Date()), end_date: assignment?.end_date ?? null,
+    engagement_type: assignment?.engagement_type ?? '', pay_to_party_id: assignment?.pay_to_party_id ?? null,
+    project_name: assignment?.project_name ?? '',
   }))
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const set = (patch: Partial<AssignmentIn>) => setForm((f) => ({ ...f, ...patch }))
+  const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }))
   const datesWrong = form.end_date !== null && form.end_date < form.start_date
+  const c2c = form.engagement_type === 'c2c'
+  const subVendors = parties.filter((p) => p.type === 'sub_vendor')
   // Deactivated people stay listed only when they are already on this assignment.
   const choices = people.filter((u) => u.is_active || u.id === assignment?.user_id)
 
@@ -267,7 +338,9 @@ function AssignmentDialog({ assignment, parties, people, onClose, onSaved }: Ass
     setBusy(true)
     setError('')
     try {
-      await (assignment ? api.updateAssignment(assignment.id, form) : api.createAssignment(form))
+      if (form.engagement_type === '') return
+      const body: AssignmentIn = { ...form, engagement_type: form.engagement_type, pay_to_party_id: c2c ? form.pay_to_party_id : null }
+      await (assignment ? api.updateAssignment(assignment.id, body) : api.createAssignment(body))
       onSaved()
     } catch (err) {
       setError(message(err, 'Could not save the assignment'))
@@ -290,6 +363,20 @@ function AssignmentDialog({ assignment, parties, people, onClose, onSaved }: Ass
             onChange={(e) => set({ party_id: Number(e.target.value) })}>
             {parties.map((p) => <MenuItem key={p.id} value={p.id}>{p.name}</MenuItem>)}
           </TextField>
+          <TextField select label="Engagement type" value={form.engagement_type} required
+            helperText={assignment && !assignment.engagement_type ? 'Not set yet: pick one to save this assignment.' : 'Recorded only for now.'}
+            onChange={(e) => set({ engagement_type: e.target.value as EngagementType })}>
+            {(Object.keys(ENGAGEMENT) as EngagementType[]).map((t) => <MenuItem key={t} value={t}>{ENGAGEMENT_HELP[t]}</MenuItem>)}
+          </TextField>
+          {c2c && (
+            <TextField select label="Pay-to sub-vendor" value={form.pay_to_party_id ?? ''} required
+              helperText={subVendors.length ? 'The sub-vendor paid for the work.' : 'Add the sub-vendor as a client of type Sub-vendor first.'}
+              onChange={(e) => set({ pay_to_party_id: Number(e.target.value) })}>
+              {subVendors.map((p) => <MenuItem key={p.id} value={p.id}>{p.name}</MenuItem>)}
+            </TextField>
+          )}
+          <TextField label="Project" value={form.project_name} helperText="Optional. Shown on the employee’s profile."
+            slotProps={{ htmlInput: { maxLength: 200 } }} onChange={(e) => set({ project_name: e.target.value })} />
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
             <TextField type="date" label="Start date" value={form.start_date} required fullWidth
               onChange={(e) => set({ start_date: e.target.value })} slotProps={{ inputLabel: { shrink: true } }} />
@@ -307,10 +394,118 @@ function AssignmentDialog({ assignment, parties, people, onClose, onSaved }: Ass
       <DialogActions>
         <Button onClick={onClose}>Cancel</Button>
         <Button type="submit" variant="contained"
-          disabled={busy || !form.user_id || !form.party_id || !form.start_date || datesWrong}>
+          disabled={busy || !form.user_id || !form.party_id || !form.start_date || datesWrong || !form.engagement_type
+            || (c2c && !form.pay_to_party_id)}>
           Save
         </Button>
       </DialogActions>
+    </Dialog>
+  )
+}
+
+/** An assignment's bill-rate history (newest first) and "Add a rate". Rates are never edited: a
+ *  rate on a date that already has one replaces it, and both stay listed. */
+function BillRatesDialog({ assignment, onClose, onChanged }: { assignment: Assignment, onClose: () => void, onChanged: () => void }) {
+  const [rows, setRows] = useState<BillRateOut[] | null>(null)
+  const [amount, setAmount] = useState('')
+  const [from, setFrom] = useState(() => toIsoDay(new Date()))
+  const [reason, setReason] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    api.billRates(assignment.id).then(setRows).catch((e) => setError(message(e, 'Could not load the rates')))
+  }, [assignment.id])
+
+  const cents = inputToCents(amount)
+  const replacing = rows?.some((r) => r.effective_from === from) ?? false
+
+  async function add(e: FormEvent) {
+    e.preventDefault()
+    if (!cents) return
+    setBusy(true)
+    setError('')
+    try {
+      setRows(await api.addBillRate(assignment.id, { rate_cents: cents, effective_from: from, reason: reason.trim() }))
+      setAmount('')
+      setReason('')
+      onChanged()
+    } catch (err) {
+      setError(message(err, 'Could not add the rate'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const byId = new Map((rows ?? []).map((r) => [r.id, r]))
+  return (
+    <Dialog open onClose={onClose} fullWidth maxWidth="md">
+      <DialogTitle>Bill rates · {assignment.user_name || assignment.user_email} at {assignment.party_name}</DialogTitle>
+      <DialogContent>
+        <Stack spacing={2}>
+          {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
+          {rows === null && !error && <LinearProgress />}
+          {rows && rows.length === 0 && <Typography color="text.secondary">No bill rate yet.</Typography>}
+          {rows && rows.length > 0 && (
+            <Table size="small">
+              <TableHead>
+                <TableRow>
+                  <TableCell>From</TableCell>
+                  <TableCell align="right">Rate</TableCell>
+                  <TableCell>Reason</TableCell>
+                  <TableCell>Added</TableCell>
+                  <TableCell />
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {rows.map((r) => (
+                  <TableRow key={r.id}>
+                    <TableCell sx={{ fontFamily: 'monospace', whiteSpace: 'nowrap' }}>{fullDate(r.effective_from)}</TableCell>
+                    <TableCell align="right" sx={{ fontFamily: 'monospace' }}>{formatPay(r.rate_cents)}/h</TableCell>
+                    <TableCell>
+                      {r.reason}
+                      {r.replaces !== null && (
+                        <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                          Replaces {formatPay(byId.get(r.replaces)?.rate_cents ?? null)}/h on the same date
+                        </Typography>
+                      )}
+                    </TableCell>
+                    <TableCell sx={{ color: 'text.secondary' }}>
+                      {r.created_by_email}
+                      <Typography variant="caption" sx={{ display: 'block' }}>{fullDate(r.created_at.slice(0, 10))}</Typography>
+                    </TableCell>
+                    <TableCell>{r.in_force && <Chip size="small" color="success" label="In force" />}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+          <Box component="form" onSubmit={add}>
+            <Typography variant="subtitle2" gutterBottom>Add a rate</Typography>
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ alignItems: { sm: 'flex-start' } }}>
+              <TextField label="Rate $ per hour" value={amount} placeholder="e.g. 75.00" required
+                error={amount !== '' && !cents} slotProps={{ htmlInput: { inputMode: 'decimal' } }}
+                onChange={(e) => setAmount(e.target.value)} />
+              <TextField type="date" label="From" value={from} required slotProps={{ inputLabel: { shrink: true } }}
+                onChange={(e) => setFrom(e.target.value)} />
+              <TextField label="Reason" value={reason} required fullWidth placeholder="e.g. Contract signed"
+                slotProps={{ htmlInput: { maxLength: 1000 } }} onChange={(e) => setReason(e.target.value)} />
+            </Stack>
+            {replacing && (
+              <Alert severity="info" sx={{ mt: 1.5 }}>
+                There is already a rate from {fullDate(from)}. This one replaces it; both stay in the history.
+              </Alert>
+            )}
+            <Button type="submit" variant="contained" sx={{ mt: 1.5 }} disabled={busy || !cents || !reason.trim() || !from}>
+              Add rate
+            </Button>
+          </Box>
+          <Typography variant="caption" color="text.secondary">
+            Rates are never edited. Employees never see bill rates or the spread. Pay uses the employee’s approved pay rate.
+          </Typography>
+        </Stack>
+      </DialogContent>
+      <DialogActions><Button onClick={onClose}>Close</Button></DialogActions>
     </Dialog>
   )
 }

@@ -37,19 +37,26 @@ def _now() -> datetime:
 
 
 def queue(to: list[str], subject: str, body: str, kind: str, *, company_id: int | None,
-          contains_secret: bool = False, reply_to: str = "") -> int | None:
+          contains_secret: bool = False, reply_to: str = "", cc: list[str] | None = None,
+          bcc: list[str] | None = None) -> int | None:
     """Save the email for sending. None (and nothing saved) when SMTP isn't configured.
     `company_id`: the company the email is about (None only for platform emails).
     `contains_secret`: the body holds a temporary password; it is wiped once sent or given up.
-    `reply_to`: where replies should go (e.g. the visitor who filled in a form)."""
+    `reply_to`: where replies should go (e.g. the visitor who filled in a form).
+    `cc` / `bcc`: copies (client-facing email); BCC never shows in a header."""
     if not to or not mailer.is_configured():
         return None
     with session_factory()() as db:
         email = EmailOutboxRepository(db).add(OutgoingEmail(
             company_id=company_id, kind=kind, to_addresses=", ".join(to), subject=subject, body=body,
             reply_to=reply_to, contains_secret=contains_secret, status=OutboxStatus.PENDING, next_attempt_at=_now(),
+            cc_addresses=", ".join(cc or []), bcc_addresses=", ".join(bcc or []),
         ))
         return email.id
+
+
+def _split(addresses: str) -> list[str]:
+    return [a.strip() for a in addresses.split(",") if a.strip()]
 
 
 def _forget_secret(email: OutgoingEmail) -> None:
@@ -72,9 +79,11 @@ def deliver(email_id: int) -> bool:
             return False  # already sent, given up, or another process is sending it
         email = repo.get(email_id)
         assert email is not None
+        # Copies are passed only when there are some: internal emails call send() as before.
+        copies = {k: v for k, v in (("cc", _split(email.cc_addresses)), ("bcc", _split(email.bcc_addresses))) if v}
         try:
-            mailer.send([a.strip() for a in email.to_addresses.split(",") if a.strip()], email.subject, email.body,
-                        reply_to=email.reply_to or None, from_name=_from_name(db, email.company_id))
+            mailer.send(_split(email.to_addresses), email.subject, email.body,
+                        reply_to=email.reply_to or None, from_name=_from_name(db, email.company_id), **copies)
         except Exception as exc:  # any SMTP or network problem: keep it queued
             email.attempts += 1
             email.last_error = f"{type(exc).__name__}: {exc}"[:2000]

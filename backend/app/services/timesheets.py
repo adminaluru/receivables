@@ -39,6 +39,8 @@ from app.schemas import (
     TimesheetAttachmentOut, TimesheetDay, TimesheetHistoryRow, TimesheetReview, TimesheetSubmissionOut, TimesheetWeek,
     TimesheetWeekIn,
 )
+from app.services import purchase_orders
+from app.services.policies import company_today
 
 MAX_ATTACHMENTS_PER_SUBMISSION = 10
 _LOCKING = (TimesheetStatus.SUBMITTED, TimesheetStatus.APPROVED)
@@ -612,7 +614,14 @@ def _visible(db: Session, submission_id: int) -> tuple[TimesheetSubmission, User
 
 
 def get_review(db: Session, submission_id: int) -> TimesheetReview:
-    return _review(*_visible(db, submission_id))
+    """One submission, with what its hours do to their purchase orders (Phase 3 Step 4). Neither a
+    PO's hold nor block ever stops approval for pay: the warning says what happens to billing."""
+    submission, user = _visible(db, submission_id)
+    review = _review(submission, user)
+    review.po_warnings = purchase_orders.approval_warnings(
+        db, submission.id, submission.status == TimesheetStatus.SUBMITTED, review.first_day, review.last_day,
+        TimesheetRepository(db).submission_assignment_ids(submission.id), company_today(db, user.company_id))
+    return review
 
 
 def review_attachment_path(db: Session, submission_id: int, attachment_id: int) -> Path:

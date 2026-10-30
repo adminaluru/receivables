@@ -118,8 +118,9 @@ def capture_mail() -> Iterator[list[dict]]:
             mp.setenv("SMTP_FROM", "hourwise@example.com")
             config.get_settings.cache_clear()
             sent: list[dict] = []
-            mp.setattr(mailer, "send", lambda to, subject, body, reply_to=None, from_name=None: sent.append(
-                {"to": to, "subject": subject, "body": body, "from_name": from_name}))
+            mp.setattr(mailer, "send", lambda to, subject, body, reply_to=None, from_name=None, cc=None, bcc=None:
+                       sent.append({"to": to, "subject": subject, "body": body, "from_name": from_name,
+                                    "cc": cc or [], "bcc": bcc or []}))
             yield sent
     finally:
         config.get_settings.cache_clear()

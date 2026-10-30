@@ -48,7 +48,7 @@ def _out(e: AuditEntry) -> AuditEntryOut:
                          target_role=e.target_role, changes=changes)
 
 
-def record_policy(db: Session, actor: User, action: str, label: str, version_id: int, changes: dict) -> None:
+def record_policy(db: Session, actor: User, action: str, label: str, version_id: int | None, changes: dict) -> None:
     """Stage a policy change (the caller commits). The target is a policy scope, not an account:
     target_role is AUDIT_POLICY_TARGET, target_email holds the scope's label (e.g. "Client: Contoso")
     and target_id the new version's id."""

@@ -454,6 +454,9 @@ class TimesheetReview(TimesheetSubmissionOut):
     """What the admin sees: a submission plus who sent it."""
     user_email: str
     user_name: str
+    # Purchase orders these hours take beyond their cap (single reviews only; lists leave it empty).
+    # Approval for pay always goes ahead: the warning says what happens on the billing side.
+    po_warnings: list[str] = []
 
 
 class WeekPay(BaseModel):
@@ -715,6 +718,9 @@ class EmployeeProfileOut(ProfilePersonalIn, ProfileAssignmentIn):
     full_name: str
     role: str
     updated_at: datetime | None
+    # True once the company converted profile client details (Phase 3 Step 3): the client fields
+    # are read-only, shown from the employee's assignment and its contacts.
+    client_from_assignment: bool = False
 
 
 # ---------------------------------------------------------------- admin email notifications
@@ -918,11 +924,17 @@ class PartyOut(BaseModel):
     created_at: datetime
 
 
+EngagementTypeName = Literal["w2", "c2c", "1099"]  # models.EngagementType
+
+
 class AssignmentIn(BaseModel):
     user_id: int
     party_id: int
     start_date: date
     end_date: date | None = None  # None = ongoing
+    engagement_type: EngagementTypeName  # required on every new or edited assignment
+    pay_to_party_id: int | None = None  # C2C only: the sub-vendor paid for the work
+    project_name: str = Field(default="", max_length=200)
 
     @model_validator(mode="after")
     def _dates_in_order(self) -> "AssignmentIn":
@@ -931,7 +943,11 @@ class AssignmentIn(BaseModel):
         return self
 
 
+SpreadStatus = Literal["ok", "c2c", "no_bill_rate", "no_pay_rate"]
+
+
 class AssignmentOut(BaseModel):
+    """An assignment as admins see it. Never sent to employees (they get MyAssignmentOut)."""
     id: int
     user_id: int
     user_name: str
@@ -940,6 +956,281 @@ class AssignmentOut(BaseModel):
     party_name: str
     start_date: date
     end_date: date | None
+    engagement_type: EngagementTypeName | None  # None = not set yet
+    pay_to_party_id: int | None
+    pay_to_party_name: str
+    project_name: str
+    bill_rate_cents: int | None        # today's bill rate (cents per hour); None = none set
+    # Bill rate minus the employee's approved hourly pay rate, before employer costs. Computed on
+    # read, never stored. None unless spread_status is "ok" (C2C: the sub-vendor rate isn't recorded).
+    spread_cents: int | None
+    spread_status: SpreadStatus
+
+
+class BillRateIn(BaseModel):
+    rate_cents: int = Field(ge=1, le=10_000_000)
+    effective_from: date
+    reason: str = Field(min_length=1, max_length=1000)
+
+
+class BillRateOut(BaseModel):
+    id: int
+    rate_cents: int
+    effective_from: date
+    reason: str
+    created_by_email: str
+    created_at: datetime
+    replaces: int | None   # the earlier row on the same date this one corrects
+    in_force: bool         # the rate that applies today
+
+
+# ---------------------------------------------------------------- contacts and client email (Phase 3 Step 3)
+MessageTypeName = Literal["po_request", "approval_request", "invoice_submission", "payment_reminder"]  # models.MessageType
+
+
+class ContactIn(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    email: EmailStr | Literal[""] = ""  # "" = not known yet: the contact can't be active until it has one
+    role: str = Field(default="", max_length=100)
+    phone: Phone = ""
+    can_approve: bool = False
+    is_escalation: bool = False
+    active: bool = True
+
+
+class ContactOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    party_id: int
+    name: str
+    email: str | None
+    role: str
+    phone: str
+    can_approve: bool
+    is_escalation: bool
+    active: bool
+
+
+class RecipientLine(BaseModel):
+    """Contact ids on the To and CC lines."""
+    to: list[int] = Field(default_factory=list, max_length=20)
+    cc: list[int] = Field(default_factory=list, max_length=20)
+
+
+class RecipientDefaultsIn(BaseModel):
+    """The whole set for a party; a message type left out has no default recipients."""
+    defaults: dict[MessageTypeName, RecipientLine]
+
+
+class RecipientDefaultsOut(BaseModel):
+    defaults: dict[MessageTypeName, RecipientLine]
+    internal_bcc: list[str]  # the company's staff copied in BCC on every client-facing email
+
+
+class InternalBccIn(BaseModel):
+    emails: list[EmailStr] = Field(max_length=20)
+
+
+class InternalBccOut(BaseModel):
+    emails: list[str]
+
+
+class ClientEmailCreate(BaseModel):
+    message_type: MessageTypeName
+    subject: str = Field(default="", max_length=300)
+    body: str = Field(default="", max_length=20000)
+
+
+class ClientEmailEdit(BaseModel):
+    to: list[EmailStr] = Field(max_length=20)
+    cc: list[EmailStr] = Field(default_factory=list, max_length=20)
+    bcc: list[EmailStr] = Field(default_factory=list, max_length=20)
+    subject: str = Field(max_length=300)
+    body: str = Field(max_length=20000)
+
+
+class ClientEmailOut(BaseModel):
+    id: int
+    party_id: int
+    message_type: MessageTypeName
+    to: list[str]
+    cc: list[str]
+    bcc: list[str]
+    subject: str
+    body: str
+    status: Literal["draft", "sent"]
+    created_by_email: str
+    sent_by_email: str
+    created_at: datetime
+    sent_at: datetime | None
+
+
+class ProfileClientParty(BaseModel):
+    name: str
+    address: str
+    new: bool  # False = a client with this name already exists
+
+
+class ProfileClientContact(BaseModel):
+    party_name: str
+    name: str
+    email: str | None
+    phone: str
+    new: bool              # False = the client already has a contact with this email
+    needs_email: bool      # no email on the profile: added inactive
+    sets_can_approve: bool  # the contact will be marked "can approve"
+
+
+class ProfileClientAssignment(BaseModel):
+    user_id: int
+    user_name: str
+    party_name: str
+    start_date: date
+    end_date: date | None
+    project_name: str
+
+
+class ProfileClientSkipped(BaseModel):
+    user_name: str
+    reason: str
+
+
+class ProfileClientsPreview(BaseModel):
+    """What confirming would create. Nothing is saved by the preview."""
+    converted_at: datetime | None  # set = already done; the helper runs once
+    parties: list[ProfileClientParty]
+    contacts: list[ProfileClientContact]
+    assignments: list[ProfileClientAssignment]
+    skipped: list[ProfileClientSkipped]
+    preview_token: str  # confirm with it: refused if the profiles changed since
+
+
+class ProfileClientsConfirm(BaseModel):
+    preview_token: str = Field(min_length=1, max_length=100)
+
+
+class ProfileClientsResult(BaseModel):
+    converted_at: datetime
+    parties_created: int
+    contacts_created: int
+    contacts_marked_can_approve: int
+    assignments_created: int
+
+
+# ---------------------------------------------------------------- purchase orders (Phase 3 Step 4)
+CapTypeName = Literal["hours", "amount", "both"]  # models.CapType
+_MAX_CAP_MINUTES = 100_000 * 60
+_MAX_CAP_CENTS = 1_000_000_000
+
+
+class PoAmendIn(BaseModel):
+    """An amendment: the cap (up or down, never below what is used), the end date (later or
+    earlier), the net terms and a reason. The cap type, number, client and start date stay fixed."""
+    cap_minutes: int | None = Field(default=None, ge=0, le=_MAX_CAP_MINUTES)
+    cap_cents: int | None = Field(default=None, ge=0, le=_MAX_CAP_CENTS)
+    end_date: date
+    net_terms_days: int | None = Field(default=None, ge=0, le=365)  # as printed; None = not printed
+    reason: str = Field(min_length=1, max_length=1000)
+
+
+class PoIn(PoAmendIn):
+    party_id: int  # the bill-to party
+    number: str = Field(min_length=1, max_length=100)
+    cap_type: CapTypeName
+    start_date: date
+    rate_cents: int | None = Field(default=None, ge=1, le=10_000_000)  # as printed; a reference only
+    assignment_ids: list[int] = Field(default_factory=list, max_length=200)
+    reason: str = Field(default="Issued", min_length=1, max_length=1000)
+
+
+class PoAssignmentsIn(BaseModel):
+    assignment_ids: list[int] = Field(max_length=200)
+
+
+class PoStatusIn(BaseModel):
+    status: Literal["open", "closed"]
+
+
+class PoFlagResolveIn(BaseModel):
+    kind: Literal["terms", "rate"]
+    assignment_id: int | None = None  # rate flags: the assignment whose bill rate differs
+    note: str = Field(min_length=1, max_length=1000)
+
+
+class PoVersionOut(BaseModel):
+    version: int
+    cap_type: CapTypeName
+    cap_minutes: int | None
+    cap_cents: int | None
+    start_date: date
+    end_date: date
+    net_terms_days: int | None
+    rate_cents: int | None
+    reason: str
+    created_by_email: str
+    created_at: datetime
+    has_document: bool
+
+
+class PoUsageOut(BaseModel):
+    used_minutes: int
+    used_cents: int
+    over_minutes: int   # beyond the cap: held or blocked (over_label)
+    over_cents: int
+
+
+class PoAssignmentOut(PoUsageOut):
+    assignment_id: int
+    user_name: str
+    start_date: date
+    end_date: date | None
+    bill_rate_cents: int | None  # today's
+
+
+class PoOverDayOut(BaseModel):
+    work_date: date
+    assignment_id: int
+    user_name: str
+    minutes: int
+    cents: int
+
+
+class PoFlagOut(BaseModel):
+    kind: Literal["terms", "rate"]
+    assignment_id: int | None
+    label: str           # e.g. "PO says Net 45; the client's policy is Net 30"
+    po_value: int
+    other_value: int
+    resolved: bool
+    note: str            # the resolution's note
+    resolved_by_email: str
+
+
+class PoOut(PoUsageOut):
+    id: int
+    party_id: int
+    party_name: str
+    number: str
+    status: Literal["open", "closed"]
+    version: int          # the latest, which applies
+    cap_type: CapTypeName
+    cap_minutes: int | None
+    cap_cents: int | None
+    start_date: date
+    end_date: date
+    net_terms_days: int | None
+    rate_cents: int | None
+    assignment_ids: list[int]
+    over_label: Literal["held", "blocked"]  # from the client's overrun_behavior
+    unpriced_minutes: int  # hours on days with no bill rate: counted, amount unknown
+    open_flags: int        # terms or rate mismatches still to resolve
+
+
+class PoDetailOut(PoOut):
+    versions: list[PoVersionOut]       # newest first
+    assignments: list[PoAssignmentOut]
+    over_days: list[PoOverDayOut]
+    flags: list[PoFlagOut]
 
 
 # ---------------------------------------------------------------- policies (Phase 2; app/policy)
@@ -961,6 +1252,7 @@ class PolicyFieldOut(BaseModel):
     minimum: str | None
     maximum: str | None
     help: str
+    retired: str  # non-empty = can't be set any more (why); hidden from the editor, shown in history
 
 
 class PolicyValueOut(BaseModel):

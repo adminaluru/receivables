@@ -2,6 +2,8 @@
 
     daily-hours.csv   every entry logged in the period (a day may have several, one per assignment and
                       type): hours, assignment (client), type, the employee's note, submission status
+    assignments.csv   the employee's assignments touching the period: client, engagement type,
+                      pay-to party, dates (never bill rates)
     submissions.csv   each submission touching the period: days, regular/overtime hours, rates, pay,
                       status, dates and the admin's comment (hours and pay are as submitted)
     attachments/      the files (screenshots, PDFs, Word documents) attached to those submissions,
@@ -22,9 +24,9 @@ from sqlalchemy.orm import Session
 
 from app import storage
 from app.errors import InvalidInput
-from app.models import EntryType, TimeEntry, TimesheetStatus, TimesheetSubmission, User
+from app.models import Assignment, EngagementType, EntryType, Party, TimeEntry, TimesheetStatus, TimesheetSubmission, User
 from app.money import week_start_sunday
-from app.repositories.parties import AssignmentRepository
+from app.repositories.parties import AssignmentRepository, PartyRepository
 from app.repositories.timesheets import TimesheetRepository
 from app.services.users import get_managed_user
 
@@ -36,6 +38,7 @@ _STATUS_LABEL = {
     TimesheetStatus.RETURNED: "Sent back",
 }
 _TYPE_LABEL = {EntryType.WORK: "Work", EntryType.HOLIDAY: "Holiday", EntryType.TIME_OFF: "Time off"}
+ENGAGEMENT_LABEL = {EngagementType.W2: "W2", EngagementType.C2C: "C2C", EngagementType.TEN99: "1099"}
 _FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
 
 
@@ -107,6 +110,13 @@ def _daily_rows(entries: list[TimeEntry], by_id: dict[int, TimesheetSubmission],
     return rows
 
 
+def _assignment_rows(assignments: list[tuple[Assignment, Party]], parties: dict[int, str]) -> list[list[object]]:
+    return [[p.name, ENGAGEMENT_LABEL.get(a.engagement_type or "", "Not set"),
+             parties.get(a.pay_to_party_id, "") if a.pay_to_party_id is not None else "",
+             a.start_date.isoformat(), a.end_date.isoformat() if a.end_date else "Ongoing"]
+            for a, p in assignments]
+
+
 def _submission_rows(subs: list[TimesheetSubmission]) -> list[list[object]]:
     rows = []
     for s in subs:
@@ -134,7 +144,10 @@ def export_timesheets(db: Session, user_id: int, first: date, last: date) -> Exp
     entries = repo.list_between(user.id, first, last)
     subs = repo.list_submissions_overlapping(user.id, first, last, _EXPORTED)
     by_id = {s.id: s for s in subs}
-    clients = {a.id: p.name for a, p in AssignmentRepository(db).list_for_users([user.id])}
+    placements = AssignmentRepository(db).list_for_users([user.id])
+    clients = {a.id: p.name for a, p in placements}
+    touching = [(a, p) for a, p in placements if a.start_date <= last and (a.end_date is None or a.end_date >= first)]
+    parties = {p.id: p.name for p in PartyRepository(db).list()}
 
     buffer = io.BytesIO()
     missing: list[str] = []
@@ -143,6 +156,8 @@ def export_timesheets(db: Session, user_id: int, first: date, last: date) -> Exp
             ["Date", "Day", "Week starting (Sunday)", "Hours", "Assignment", "Type", "Note", "Status",
              "Submission ID"],
             _daily_rows(entries, by_id, clients)))
+        zf.writestr("assignments.csv", _csv(
+            ["Client", "Engagement type", "Pay-to party", "Start", "End"], _assignment_rows(touching, parties)))
         zf.writestr("submissions.csv", _csv(
             ["Submission ID", "Week starting (Sunday)", "First day", "Last day", "Days worked", "Total hours",
              "Regular hours", "Overtime hours", "Hourly rate", "Overtime rate", "Regular pay", "Overtime pay",
@@ -163,6 +178,7 @@ def export_timesheets(db: Session, user_id: int, first: date, last: date) -> Exp
             "",
             f"daily-hours.csv  {len(entries)} entr{'y' if len(entries) == 1 else 'ies'} logged in the period, "
             "with client, type, notes and status.",
+            f"assignments.csv  {len(touching)} assignment(s) in the period: client, engagement type, pay-to party.",
             f"submissions.csv  {len(subs)} submission(s) covering days in the period. Hours and pay are",
             "                 as submitted; a submission may include days just outside the period.",
             "attachments/     the files attached to each submission (screenshots, PDFs, Word documents).",

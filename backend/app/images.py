@@ -73,6 +73,14 @@ def check_receipt_upload(data: bytes) -> tuple[str, str]:
     return kind
 
 
+def check_pdf_upload(data: bytes) -> None:
+    """Validate size and type of a document that must be a PDF (a purchase order)."""
+    _check_size(data)
+    kind = sniff_image(data)
+    if kind is None or kind[0] != PDF:
+        raise UnsupportedMedia("Upload the document as a PDF")
+
+
 def check_attachment_upload(data: bytes) -> tuple[str, str]:
     """Validate size and type of a timesheet attachment (image, PDF or Word document)."""
     _check_size(data)

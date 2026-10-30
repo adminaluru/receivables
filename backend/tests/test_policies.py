@@ -116,7 +116,7 @@ def test_the_most_specific_level_wins(client: TestClient, admin_headers: dict) -
     uid, _ = make_user(client, admin_headers, "jane@x.com")
     party = _party(client, admin_headers, "Contoso")
     a = client.post("/api/admin/assignments", headers=admin_headers,
-                    json={"user_id": uid, "party_id": party["id"], "start_date": "2026-01-01"}).json()
+                    json={"engagement_type": "w2", "user_id": uid, "party_id": party["id"], "start_date": "2026-01-01"}).json()
     company = _ok(_save(client, admin_headers, "company", "2026-01-01", {"overtime_weekly_threshold_hours": "37.5"}))
     p = _ok(_save(client, admin_headers, f"parties/{party['id']}", "2026-01-01",
                   {"overtime_multiplier": "1.75", "overtime_weekly_threshold_hours": "45"}))
@@ -185,7 +185,7 @@ def test_fields_are_set_only_at_their_levels(client: TestClient, admin_headers: 
     uid, _ = make_user(client, admin_headers, "jane@x.com")
     party = _party(client, admin_headers, "Contoso")
     a = client.post("/api/admin/assignments", headers=admin_headers,
-                    json={"user_id": uid, "party_id": party["id"], "start_date": "2026-01-01"}).json()
+                    json={"engagement_type": "w2", "user_id": uid, "party_id": party["id"], "start_date": "2026-01-01"}).json()
     assert _save(client, admin_headers, f"assignments/{a['id']}", "2026-01-01", {"payment_terms_days": 45}).status_code == 400
     assert _save(client, admin_headers, "company", "2026-01-01", {"overtime_multiplier": "2"}).status_code == 400
     assert _save(client, admin_headers, f"parties/{party['id']}", "2026-01-01",
@@ -195,7 +195,9 @@ def test_fields_are_set_only_at_their_levels(client: TestClient, admin_headers: 
 
 def test_the_registry_describes_every_field(client: TestClient, admin_headers: dict) -> None:
     fields = {f["name"]: f for f in client.get(f"{BASE}/fields", headers=admin_headers).json()}
-    assert len(fields) == 32
+    assert len(fields) == 33
+    assert fields["escalation_after_days"]["default"] == 2 and fields["escalation_after_days"]["levels"] == ["company", "party"]
+    assert fields["authorised_approvers"]["retired"] and not fields["payment_terms_days"]["retired"]
     assert fields["overtime_multiplier"]["levels"] == ["party", "assignment"]
     assert fields["unbilled_aging_alert_days"]["default"] == [30, 60, 90]
     assert fields["submission_window_days"]["nullable"] is True
@@ -247,7 +249,7 @@ def test_an_employee_with_policy_history_cant_be_deleted(client: TestClient, adm
     uid, _ = make_user(client, admin_headers, "jane@x.com")
     party = _party(client, admin_headers, "Contoso")
     a = client.post("/api/admin/assignments", headers=admin_headers,
-                    json={"user_id": uid, "party_id": party["id"], "start_date": "2026-01-01"}).json()
+                    json={"engagement_type": "w2", "user_id": uid, "party_id": party["id"], "start_date": "2026-01-01"}).json()
     _ok(_save(client, admin_headers, f"assignments/{a['id']}", "2026-01-01", {"overtime_billable": False}))
     assert client.patch(f"/api/admin/users/{uid}/active", headers=admin_headers,
                         json={"is_active": False}).status_code == 200
@@ -256,10 +258,10 @@ def test_an_employee_with_policy_history_cant_be_deleted(client: TestClient, adm
     # nor can the assignment move to another person or client
     other = _party(client, admin_headers, "Fabrikam")
     r = client.put(f"/api/admin/assignments/{a['id']}", headers=admin_headers,
-                   json={"user_id": uid, "party_id": other["id"], "start_date": "2026-01-01"})
+                   json={"engagement_type": "w2", "user_id": uid, "party_id": other["id"], "start_date": "2026-01-01"})
     assert r.status_code == 409
     r = client.put(f"/api/admin/assignments/{a['id']}", headers=admin_headers,  # ending it is fine
-                   json={"user_id": uid, "party_id": party["id"], "start_date": "2026-01-01", "end_date": "2026-10-31"})
+                   json={"engagement_type": "w2", "user_id": uid, "party_id": party["id"], "start_date": "2026-01-01", "end_date": "2026-10-31"})
     assert r.status_code == 200
 
 
@@ -268,7 +270,7 @@ def test_scopes_list_every_level_with_a_summary(client: TestClient, admin_header
     uid, _ = make_user(client, admin_headers, "jane@x.com")
     party = _party(client, admin_headers, "Contoso")
     a = client.post("/api/admin/assignments", headers=admin_headers,
-                    json={"user_id": uid, "party_id": party["id"], "start_date": "2026-01-01"}).json()
+                    json={"engagement_type": "w2", "user_id": uid, "party_id": party["id"], "start_date": "2026-01-01"}).json()
     _ok(_save(client, admin_headers, f"parties/{party['id']}", "2026-01-01",
               {"payment_terms_days": 45, "terms_counted_from": "receipt_date", "submission_window_days": 30,
                "missed_window_effect": "void"}))

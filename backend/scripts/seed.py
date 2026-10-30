@@ -15,6 +15,8 @@ What each company gets (about 8 weeks of history, ending today):
     * an advance in every state: requested, approved, rejected, paid (part repaid), settled
     * clients (one reached through a prime vendor) and assignments: one per employee, one employee
       on two clients at once, and an ended assignment for the deactivated employee
+    * engagement types W2, C2C (paid through a sub-vendor) and 1099, and one assignment with none set
+      yet; a bill rate on every assignment, a rate rise mid-history and a same-date correction
     * time entries linked to the assignment worked on: the employee on two clients splits each day
       between them (e.g. 4 h + 4 h) and has one day this week with no client yet (shown under
       Billing › Clients and assignments); the deactivated employee's later weeks are internal work
@@ -47,15 +49,19 @@ from sqlalchemy.orm import Session
 from app import images, storage
 from app.config import NotDevelopment, get_settings, require_development
 from app.db import admin_engine, session_factory, use_admin_login
-from app.models import (Assignment, AuditAction, Company, CompanyStatus, EntryType, Party, PartyType, PolicyScope, Receipt,
+from app.models import (Assignment, AuditAction, Company, CompanyStatus, EngagementType, EntryType, Party, PartyType,
+                        PolicyScope, Receipt,
                         ReceiptStatus, Role, TimesheetStatus, User)
 from app.money import week_start_sunday
 from app.repositories.advances import AdvanceRepository
 from app.repositories.timesheets import TimesheetRepository
-from app.schemas import (AdvancePaidIn, AdvanceRequestIn, Category, DraftLineItem, PolicyVersionIn, ProfileAssignmentIn,
-                         RateRequestIn, ReceiptConfirm, ReceiptDraft, RepaymentIn, TimeEntryIn, TimesheetWeekIn)
+from app.schemas import (AdvancePaidIn, AdvanceRequestIn, BillRateIn, Category, ClientEmailCreate, ContactIn,
+                         DraftLineItem, InternalBccIn, PoAmendIn, PoIn, PolicyVersionIn, ProfileAssignmentIn,
+                         RateRequestIn, ReceiptConfirm, ReceiptDraft, RecipientDefaultsIn, RecipientLine, RepaymentIn,
+                         TimeEntryIn, TimesheetWeekIn)
 from app.security import hash_password
-from app.services import advances, audit, policies, profiles, receipt_workflow, timesheets
+from app.services import (advances, audit, billing_hours, client_emails, clients, contacts, policies, profiles,
+                          purchase_orders, receipt_workflow, timesheets)
 from app.services import receipts as receipt_service
 from app.tenancy import scope_to_company
 
@@ -96,6 +102,7 @@ _CLIENTS = (("Contoso Health", "Patient portal"), ("Fabrikam Logistics", "Wareho
             ("Litware Bank", "Payments migration"), ("Tailspin Air", "Crew scheduling"))
 # The last client is reached through this prime vendor (a vendor chain).
 _PRIME_VENDOR = "Summit Talent Partners"
+_SUB_VENDOR = "Ridge Staffing"  # paid for the C2C assignment
 # Each company's own rules (set by the owner), then each client's (set by the admin), by client name.
 # The prime vendor has none: vendor chains are not followed until Phase 3.
 _COMPANY_POLICIES = {
@@ -107,8 +114,7 @@ _CLIENT_POLICIES = {
                        "approval_channel": "signed_timesheet", "require_timesheet_attachment": True},
     "Fabrikam Logistics": {"invoice_frequency": "monthly", "payment_terms_days": 45,
                            "terms_counted_from": "receipt_date", "approval_channel": "email"},
-    "Litware Bank": {"invoice_frequency": "semi_monthly", "overtime_billable": False, "approval_channel": "email",
-                     "authorised_approvers": ["Alex Morgan", "finance-approvals@litware.example"]},
+    "Litware Bank": {"invoice_frequency": "semi_monthly", "overtime_billable": False, "approval_channel": "email"},
     "Tailspin Air": {"invoice_frequency": "biweekly", "approval_channel": "portal", "submission_channel": "portal",
                      "portal_name": "Beeline"},
 }
@@ -130,8 +136,17 @@ _SHARED_RECEIPT = ("Metro Transit", (("Monthly transit pass", 12700, Category.TR
 # Deleted children first; every table here has company_id (the company-owned tables of migrations 0013, 0018, 0019).
 # Children before parents: time entries point at assignments (RESTRICT), assignments at parties.
 _COMPANY_TABLES = ("advance_repayments", "advances", "line_items", "receipts", "timesheet_attachments", "time_entries",
-                   "timesheet_submissions", "policy_versions", "assignments", "parties", "employee_profiles",
+                   "timesheet_submissions", "policy_versions", "assignment_bill_rates", "po_flag_resolutions",
+                   "purchase_order_assignments", "purchase_order_documents", "purchase_order_versions",
+                   "purchase_orders", "assignments",
+                   "client_email_actions", "client_emails", "party_recipient_defaults", "party_contacts", "parties",
+                   "employee_profiles", "company_internal_bcc",
                    "reminder_log", "activity_events", "email_outbox", "inquiries", "audit_log", "users")
+# Each client's manager (as named on the employee profiles), accounts payable and an escalation contact.
+_MANAGERS = ("Alex", "Jordan", "Sam", "Taylor")  # by position in _CLIENTS
+# Litware's approvers as the retired authorised_approvers field had them (migration 0023's result):
+# a shared mailbox, and a name with no email (inactive until one is added).
+_LITWARE_APPROVERS = (("finance-approvals@litware.example", "finance-approvals@litware.example"), ("Alex Morgan", ""))
 
 
 # ---------------------------------------------------------------- small helpers
@@ -142,6 +157,14 @@ def _email(first: str, last: str, domain: str) -> str:
 
 def _at(day: date, hour: int) -> datetime:
     return datetime.combine(day, time(hour), tzinfo=timezone.utc)
+
+
+def _sample_pdf(title: str, lines: list[str]) -> bytes:
+    """The sample document as a one-page PDF (a dummy PO)."""
+    img = Image.open(io.BytesIO(_sample_image(title, lines))).convert("RGB")
+    out = io.BytesIO()
+    img.save(out, format="PDF")
+    return out.getvalue()
 
 
 def _sample_image(title: str, lines: list[str]) -> bytes:
@@ -178,9 +201,13 @@ def _week_days(rng: random.Random, week_start: date, *, until: date | None = Non
 
 
 # ---------------------------------------------------------------- reset
-# Append-only tables (migrations 0004, 0019): (table, PostgreSQL row trigger, SQLite delete trigger).
+# Append-only tables (migrations 0004, 0019, 0022, 0024): (table, PostgreSQL row trigger, SQLite delete trigger).
 _GUARDED = (("audit_log", "audit_log_no_change", "audit_log_no_delete", "audit_log is append-only"),
-            ("policy_versions", "policy_versions_no_change", "policy_versions_no_delete", "policy_versions is append-only"))
+            ("policy_versions", "policy_versions_no_change", "policy_versions_no_delete", "policy_versions is append-only"),
+            ("assignment_bill_rates", "assignment_bill_rates_no_change", "assignment_bill_rates_no_delete",
+             "assignment_bill_rates is append-only"),
+            ("purchase_order_versions", "purchase_order_versions_no_change", "purchase_order_versions_no_delete",
+             "purchase_order_versions is append-only"))
 
 
 def delete_seed_companies() -> list[int]:
@@ -246,6 +273,7 @@ class _Seeder:
             self._timesheets(i, user)
             self._receipts(i, user)
         self._policies()
+        self._purchase_orders()  # after the timesheets are approved: one PO is set 2 h short of them
         self._advances()
         self._finish_edge_cases()
         db.commit()
@@ -264,7 +292,7 @@ class _Seeder:
 
     def _profile(self, i: int, user: User) -> None:
         client, project = _CLIENTS[i % len(_CLIENTS)]
-        manager_first = ("Alex", "Jordan", "Sam", "Taylor")[i % 4]
+        manager_first = _MANAGERS[i % len(_MANAGERS)]
         profiles.update_assignment(self.db, self.admin, user.id, ProfileAssignmentIn(
             employee_code=f"{self.spec.code_prefix}-{101 + i}", job_title=_TITLES[i % len(_TITLES)],
             department="Delivery", employment_type="Contract" if i % 3 == 2 else "Full-time",
@@ -425,7 +453,9 @@ class _Seeder:
     def _clients(self) -> None:
         vendor = Party(company_id=self.company.id, name=_PRIME_VENDOR, type=PartyType.PRIME_VENDOR,
                        legal_name=f"{_PRIME_VENDOR} LLC", address="200 Market St, Dallas, TX 75201")
-        self.db.add(vendor)
+        sub_vendor = Party(company_id=self.company.id, name=_SUB_VENDOR, type=PartyType.SUB_VENDOR,
+                           legal_name=f"{_SUB_VENDOR} LLC", address="9 Lake Rd, Plano, TX 75024")
+        self.db.add_all([vendor, sub_vendor])
         self.db.flush()
         parties = []
         for n, (name, _project) in enumerate(_CLIENTS):
@@ -442,15 +472,88 @@ class _Seeder:
             if i == NEW_HIRE:
                 continue  # not placed yet
             ended = start + timedelta(weeks=8) if i == DEACTIVATED else None
+            engagement = {WAITING: EngagementType.TEN99, RATES_PENDING: None}.get(i, EngagementType.W2)  # None: not set yet
             self.assignments.append(Assignment(company_id=self.company.id, user_id=user.id,
-                                               party_id=parties[i % len(parties)].id, start_date=start, end_date=ended))
-            if i == STEADY:  # on a second client at the same time
+                                               party_id=parties[i % len(parties)].id, start_date=start, end_date=ended,
+                                               engagement_type=engagement))
+            if i == STEADY:  # on a second client at the same time, C2C through the sub-vendor
                 self.second_assignment = Assignment(company_id=self.company.id, user_id=user.id,
-                                                    party_id=parties[-1].id, start_date=self.weeks[2], end_date=None)
+                                                    party_id=parties[-1].id, start_date=self.weeks[2], end_date=None,
+                                                    engagement_type=EngagementType.C2C, pay_to_party_id=sub_vendor.id)
                 self.assignments.append(self.second_assignment)
         self.db.add_all(self.assignments)
-        self.db.flush()
+        self.db.commit()
         self.parties = parties
+        self._bill_rates()
+        self._contacts()
+
+    def _bill_rates(self) -> None:
+        """A rate on every assignment from its start (no random draws, so the rest of the data is
+        unchanged); the first employee's rate rises mid-history, and the 1099 assignment has a
+        same-date correction of a typo."""
+        def add(a: Assignment, cents: int, on: date, reason: str) -> None:
+            clients.add_bill_rate(self.db, self.admin, a.id, BillRateIn(rate_cents=cents, effective_from=on, reason=reason))
+
+        for n, a in enumerate(self.assignments):
+            add(a, 6000 + 500 * n, a.start_date, "From the signed contract")
+        first, waiting = self.assignments[0], self.assignments[2]  # STEADY's first, WAITING's
+        add(first, 7000, self.weeks[4], "Annual rate review")
+        add(waiting, 7500 + 50, waiting.start_date, "Typo fix: the contract says $75.50")
+
+    def _contacts(self) -> None:
+        """Contacts and default recipients on every client; the admin is copied in BCC; one draft
+        invoice email."""
+        def add(party: Party, name: str, email: str, role: str, **flags: bool) -> int:
+            body = ContactIn(name=name, email=email, role=role, active=bool(email), **flags)
+            return contacts.add_contact(self.db, self.admin, party.id, body).id
+
+        for n, party in enumerate(self.parties):
+            domain = f"{party.name.split()[0].lower()}.example"
+            first = _MANAGERS[n]
+            manager = add(party, f"{first} Morgan", _email(first, "Morgan", domain), "Client manager", can_approve=True)
+            payable = add(party, "Accounts Payable", f"ap@{domain}", "Accounts payable")
+            director = add(party, "Riley Chen", _email("Riley", "Chen", domain), "Delivery director", is_escalation=True)
+            if party.name == "Litware Bank":
+                for name, email in _LITWARE_APPROVERS:
+                    add(party, name, email, "Approver", can_approve=True)
+            contacts.set_recipient_defaults(self.db, self.admin, party.id, RecipientDefaultsIn(defaults={
+                "approval_request": RecipientLine(to=[manager]),
+                "invoice_submission": RecipientLine(to=[payable], cc=[manager]),
+                "payment_reminder": RecipientLine(to=[payable]),
+                "po_request": RecipientLine(to=[director], cc=[manager]),
+            }))
+        contacts.set_internal_bcc(self.db, self.admin, InternalBccIn(emails=[self.admin.email]))
+        client_emails.create_draft(self.db, self.admin, self.parties[0].id, ClientEmailCreate(
+            message_type="invoice_submission", subject=f"Invoice for {self.parties[0].name}",
+            body="Hello,\n\nPlease find this period's invoice attached.\n\nThank you."))
+
+    def _purchase_orders(self) -> None:
+        """Dummy POs as Kalven described them (both addresses come from the parties): Contoso's is
+        shared by its two assignments, set 2 h short of their approved hours (2 h held), and prints
+        the first rate (a rate mismatch after the rate review); Fabrikam's prints Net 60 against a
+        Net 45 policy (a terms flag) and has an amendment extending it."""
+        contoso, fabrikam = self.parties[0], self.parties[1]
+        end = self.today + timedelta(days=120)
+
+        def linked(party: Party) -> list[Assignment]:
+            return [a for a in self.assignments if a.party_id == party.id]
+
+        def create(party: Party, number: str, cap_type: str, rate: int | None, terms: int, **caps: int) -> int:
+            body = PoIn(party_id=party.id, number=number, cap_type=cap_type, start_date=linked(party)[0].start_date,
+                        end_date=end, net_terms_days=terms, rate_cents=rate,
+                        assignment_ids=[a.id for a in linked(party)], **caps)
+            return purchase_orders.create_po(self.db, self.admin, body).id
+
+        start = linked(contoso)[0].start_date
+        approved = sum(p.minutes for p in billing_hours.approved_pieces(self.db, [a.id for a in linked(contoso)], start, end))
+        po = create(contoso, f"PO-{self.spec.code_prefix}-4500", "hours", 6000, 30, cap_minutes=max(approved - 120, 0))
+        pdf = _sample_pdf(f"Purchase order PO-{self.spec.code_prefix}-4500",
+                          [f"Bill to: {contoso.legal_name}", contoso.address, f"Vendor: {self.company.name}",
+                           f"Start: {start.isoformat()}", "Rate: $60.00 per hour", "Terms: Net 30"])
+        purchase_orders.add_document(self.db, self.admin, po, 1, pdf, "po-4500.pdf")
+        po = create(fabrikam, f"PO-{self.spec.code_prefix}-7710", "amount", None, 60, cap_cents=20_000_000)
+        purchase_orders.amend(self.db, self.admin, po, PoAmendIn(cap_cents=20_000_000, end_date=end + timedelta(days=90),
+                                                                net_terms_days=60, reason="Extended for phase 2"))
 
     def _policies(self) -> None:
         """First versions start with the assignments (a scope's first version may be backdated), so

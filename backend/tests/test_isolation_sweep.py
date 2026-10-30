@@ -30,11 +30,13 @@ LIST_ROUTES = {
     "/api/admin/notifications", "/api/admin/inquiries", "/api/admin/pending", "/api/admin/activity",
     "/api/company/settings", "/api/company/logo", "/api/admin/parties", "/api/admin/assignments",
     "/api/admin/policies/fields", "/api/admin/policies/scopes", "/api/admin/policies/company",
-    "/api/me/assignments", "/api/admin/time-entries/unassigned",
+    "/api/me/assignments", "/api/admin/time-entries/unassigned", "/api/admin/internal-bcc",
+    "/api/admin/purchase-orders",
 }
 # Routes that take another record's id in the BODY or QUERY (swept like path ids).
 BODY_OR_QUERY_ID = {("POST", "/api/admin/advances"), ("GET", "/api/admin/advances"),
-                    ("POST", "/api/admin/parties"), ("POST", "/api/admin/assignments")}
+                    ("POST", "/api/admin/parties"), ("POST", "/api/admin/assignments"),
+                    ("POST", "/api/admin/purchase-orders")}
 # Routes that act only on the caller's own account or company, with no other record's id anywhere.
 OWN_DATA = {
     ("POST", "/api/auth/login"), ("POST", "/api/auth/change-password"), ("POST", "/api/receipts"),
@@ -49,6 +51,9 @@ OWN_DATA = {
     ("POST", "/api/leads"),  # landing-page leads: platform-level, no company at all
     ("POST", "/api/admin/policies/company/versions"),  # the caller's own company level
     ("POST", "/api/admin/policies/company/preview"),
+    # The caller's own company: staff accounts only (another company's account is "not an account of yours").
+    ("PUT", "/api/admin/internal-bcc"),
+    ("POST", "/api/admin/profile-clients/preview"), ("POST", "/api/admin/profile-clients/confirm"),
 }
 
 
@@ -82,7 +87,8 @@ class World:
 def world(client: TestClient, admin_headers: dict, monkeypatch: pytest.MonkeyPatch) -> World:
     from app import config
     from app.db import session_factory
-    from app.models import Advance, Assignment, Company, Inquiry, Party, Receipt, TimeEntry, TimesheetSubmission, User
+    from app.models import (Advance, Assignment, ClientEmail, Company, Inquiry, Party, PartyContact, PurchaseOrder,
+                            Receipt, TimeEntry, TimesheetSubmission, User)
     from scripts import seed
     monkeypatch.setenv("APP_ENV", "development")
     config.get_settings.cache_clear()
@@ -104,7 +110,10 @@ def world(client: TestClient, admin_headers: dict, monkeypatch: pytest.MonkeyPat
                "inquiry_id": db.scalar(select(Inquiry.id)),
                "party_id": db.scalar(select(Party.id).where(Party.company_id == bp, Party.parent_party_id.is_not(None))),
                "assignment_id": db.scalar(select(Assignment.id).where(Assignment.user_id == jose.id)),
-               "entry_id": db.scalar(select(TimeEntry.id).where(TimeEntry.user_id == jose.id).limit(1))}
+               "entry_id": db.scalar(select(TimeEntry.id).where(TimeEntry.user_id == jose.id).limit(1)),
+               "contact_id": db.scalar(select(PartyContact.id).where(PartyContact.company_id == bp).limit(1)),
+               "email_id": db.scalar(select(ClientEmail.id).where(ClientEmail.company_id == bp).limit(1)),
+               "po_id": db.scalar(select(PurchaseOrder.id).where(PurchaseOrder.company_id == bp).limit(1))}
         markers = ["bluepeak", "Bluepeak", ADMIN_EMAIL, "Kalven", "ada@example.com", "Ada Kalven-Lead",
                    *(u.full_name for u in bp_users), *(u.email for u in bp_users)]
     actors = {role: login(client, email, seed.SEED_PASSWORD) for role, email in (
@@ -127,9 +136,16 @@ def _company_fingerprint(company_id: int) -> list[tuple]:
               "timesheet_submissions": "id, status, admin_comment", "receipts": "id, status, total_cents, merchant",
               "advances": "id, status, amount_cents", "advance_repayments": "id, amount_cents",
               "employee_profiles": "user_id, employee_code, job_title", "timesheet_attachments": "id, image_path",
-              "parties": "id, name, type, parent_party_id", "assignments": "id, user_id, party_id, start_date, end_date",
+              "parties": "id, name, type, parent_party_id", "assignments": "id, user_id, party_id, start_date, end_date, engagement_type, pay_to_party_id",
               "policy_versions": "id, scope_key, version, effective_from",
-              "time_entries": "id, assignment_id, billable_override, minutes"}
+              "time_entries": "id, assignment_id, billable_override, minutes",
+              "assignment_bill_rates": "id, assignment_id, rate_cents, effective_from",
+              "party_contacts": "id, name, email, can_approve, is_escalation, active",
+              "party_recipient_defaults": "id, message_type, contact_id, slot", "company_internal_bcc": "id, user_id",
+              "client_emails": "id, status, subject, to_addresses",
+              "purchase_orders": "id, number, status", "purchase_order_versions": "id, version, cap_minutes, end_date",
+              "purchase_order_assignments": "id, assignment_id", "purchase_order_documents": "id, version, file_key",
+              "po_flag_resolutions": "id, kind, note"}
     with session_factory()() as db:
         return [(t, *row) for t, cols in tables.items()
                 for row in db.execute(text(f"SELECT {cols} FROM {t} WHERE company_id = :c ORDER BY 1"),
@@ -171,10 +187,22 @@ def _bodies(w: World) -> dict[str, dict]:
                             "category": "Other", "amount_cents": 100, "reason": "Hijacked"},
         # Bluepeak's party as the parent, Bluepeak's employee and party on the assignment.
         "PartyIn": {"name": "Hijacked", "type": "client", "parent_party_id": w.ids["party_id"]},
-        "AssignmentIn": {"user_id": w.ids["user_id"], "party_id": w.ids["party_id"], "start_date": today},
+        "AssignmentIn": {"engagement_type": "w2", "user_id": w.ids["user_id"], "party_id": w.ids["party_id"], "start_date": today},
         "PolicyVersionIn": {"effective_from": today, "reason": "Hijacked", "changes": {"payment_terms_days": 99}},
         "PolicyChangeIn": {"effective_from": today, "changes": {"payment_terms_days": 99}},
         "TimeEntryEdit": {"billable_override": False},
+        "BillRateIn": {"rate_cents": 1, "effective_from": today, "reason": "Hijacked"},
+        "ContactIn": {"name": "Hijacked", "email": "hijack@x.com"},
+        "RecipientDefaultsIn": {"defaults": {}},
+        "ClientEmailCreate": {"message_type": "invoice_submission", "subject": "Hijacked"},
+        "ClientEmailEdit": {"to": ["hijack@x.com"], "subject": "Hijacked", "body": "Hijacked"},
+        # Bluepeak's party and assignment on a new PO.
+        "PoIn": {"party_id": w.ids["party_id"], "number": "HIJACK", "cap_type": "hours", "cap_minutes": 60,
+                 "start_date": today, "end_date": today, "assignment_ids": [w.ids["assignment_id"]]},
+        "PoAmendIn": {"cap_minutes": 1, "end_date": today, "reason": "Hijacked"},
+        "PoAssignmentsIn": {"assignment_ids": [w.ids["assignment_id"]]},
+        "PoStatusIn": {"status": "closed"},
+        "PoFlagResolveIn": {"kind": "terms", "note": "Hijacked"},
     }
 
 
@@ -194,7 +222,7 @@ def _advance_for(method: str, path: str, w: World) -> int:
 
 
 def _call(client: TestClient, method: str, path: str, op: dict, w: World, headers: dict):
-    url = path.replace("{week_start}", str(w.ids["week_start"]))
+    url = path.replace("{week_start}", str(w.ids["week_start"])).replace("{version}", "1")
     for name in ID_PARAM.findall(path):
         value = _advance_for(method, path, w) if name == "advance_id" else w.ids[name]
         url = url.replace("{" + name + "}", str(value))
@@ -202,10 +230,13 @@ def _call(client: TestClient, method: str, path: str, op: dict, w: World, header
     ref = op.get("requestBody", {}).get("content", {}).get("application/json", {}).get("schema", {}).get("$ref")
     if ref:
         body = _bodies(w)[ref.split("/")[-1]]
+    files = None
+    if "multipart/form-data" in op.get("requestBody", {}).get("content", {}):
+        files = {"file": ("x.pdf", b"%PDF-1.4\n", "application/pdf")}  # a valid upload, aimed at another company
     params = _query(op, w)
     if (method, path) == ("GET", "/api/admin/advances"):
         params["user_id"] = str(w.ids["user_id"])  # another company's employee, in the query string
-    return client.request(method, url, headers=headers, json=body, params=params)
+    return client.request(method, url, headers=headers, json=body, params=params, files=files)
 
 
 @pytest.mark.parametrize("actor", ["owner", "admin", "user"])
