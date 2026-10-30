@@ -21,6 +21,16 @@ WEEKS = [SUNDAY - timedelta(days=7 * k) for k in range(5, -1, -1)]  # six past w
 PDF = b"%PDF-1.4\n%sample\n"
 
 
+def _client(client: TestClient, admin: dict, name: str, **policy) -> int:
+    """A client whose internally approved hours are billed as they are (no client approval step),
+    so these tests see PO usage straight from approved timesheets."""
+    party = _party(client, admin, name)["id"]
+    r = client.post(f"/api/admin/policies/parties/{party}/versions", headers=admin, json={
+        "effective_from": "2026-08-01", "reason": "MSA", "changes": {"require_client_approval": False, **policy}})
+    assert r.status_code == 201, r.text
+    return party
+
+
 def _assign(client: TestClient, admin: dict, uid: int, party: int, rate: int = 5000, start: str = "2026-08-01") -> int:
     r = client.post("/api/admin/assignments", headers=admin,
                     json={"engagement_type": "w2", "user_id": uid, "party_id": party, "start_date": start})
@@ -56,7 +66,7 @@ def _audit(client: TestClient, admin: dict, action: str) -> list[dict]:
 # ---------------------------------------------------------------- the worked example
 def test_162_hours_against_a_160_hour_cap_hold_2_until_the_po_is_amended(client: TestClient, admin_headers: dict) -> None:
     uid, h = make_worker(client, admin_headers, "u@x.com")
-    party = _party(client, admin_headers, "Contoso")["id"]
+    party = _client(client, admin_headers, "Contoso")
     a = _assign(client, admin_headers, uid, party, rate=5000)
     po = _po(client, admin_headers, party, [a]).json()["id"]
     for week in WEEKS[:4]:
@@ -80,9 +90,7 @@ def test_162_hours_against_a_160_hour_cap_hold_2_until_the_po_is_amended(client:
 # ---------------------------------------------------------------- block never stops pay
 def test_approval_for_pay_always_succeeds_beyond_a_blocked_cap(client: TestClient, admin_headers: dict) -> None:
     uid, h = make_worker(client, admin_headers, "u@x.com")
-    party = _party(client, admin_headers, "Contoso")["id"]
-    assert client.post(f"/api/admin/policies/parties/{party}/versions", headers=admin_headers, json={
-        "effective_from": "2026-08-01", "reason": "MSA", "changes": {"overrun_behavior": "block"}}).status_code == 201
+    party = _client(client, admin_headers, "Contoso", overrun_behavior="block")
     a = _assign(client, admin_headers, uid, party)
     po = _po(client, admin_headers, party, [a], cap_minutes=40 * H).json()["id"]
     first = _work(client, admin_headers, h, a, WEEKS[0], 8, 8, 8, 8, 8)
@@ -105,7 +113,7 @@ def test_approval_for_pay_always_succeeds_beyond_a_blocked_cap(client: TestClien
 
 # ---------------------------------------------------------------- the shared cap
 def test_one_cap_is_shared_in_date_order_and_a_day_can_split(client: TestClient, admin_headers: dict) -> None:
-    party = _party(client, admin_headers, "Contoso")["id"]
+    party = _client(client, admin_headers, "Contoso")
     first_uid, first = make_worker(client, admin_headers, "a@x.com")
     second_uid, second = make_worker(client, admin_headers, "b@x.com")
     a = _assign(client, admin_headers, first_uid, party)
@@ -122,7 +130,7 @@ def test_one_cap_is_shared_in_date_order_and_a_day_can_split(client: TestClient,
 
 def test_an_amount_cap_counts_labour_at_invoice_amounts_with_overtime(client: TestClient, admin_headers: dict) -> None:
     uid, h = make_worker(client, admin_headers, "u@x.com")
-    party = _party(client, admin_headers, "Contoso")["id"]
+    party = _client(client, admin_headers, "Contoso")
     a = _assign(client, admin_headers, uid, party, rate=5000)
     po = _po(client, admin_headers, party, [a], cap_type="amount", cap_minutes=None, cap_cents=210_000).json()["id"]
     _work(client, admin_headers, h, a, WEEKS[0], 10, 10, 10, 10, 4)  # 44 h: 40 regular + 4 overtime at 1.5×
@@ -136,7 +144,7 @@ def test_an_amount_cap_counts_labour_at_invoice_amounts_with_overtime(client: Te
 def test_amendments_are_immutable_versions_never_below_what_is_used(client: TestClient, admin_headers: dict) -> None:
     from app.db import admin_engine
     uid, h = make_worker(client, admin_headers, "u@x.com")
-    party = _party(client, admin_headers, "Contoso")["id"]
+    party = _client(client, admin_headers, "Contoso")
     a = _assign(client, admin_headers, uid, party)
     po = _po(client, admin_headers, party, [a], cap_minutes=100 * H).json()["id"]
     _work(client, admin_headers, h, a, WEEKS[3], 8, 8, 8, 8, 8)  # 40 h, the last on WEEKS[3] Friday
@@ -165,8 +173,8 @@ def test_amendments_are_immutable_versions_never_below_what_is_used(client: Test
 def test_numbers_are_unique_per_client_and_pos_of_one_assignment_never_overlap(client: TestClient,
                                                                                  admin_headers: dict) -> None:
     uid, _ = make_user(client, admin_headers, "u@x.com")
-    contoso = _party(client, admin_headers, "Contoso")["id"]
-    fabrikam = _party(client, admin_headers, "Fabrikam")["id"]
+    contoso = _client(client, admin_headers, "Contoso")
+    fabrikam = _client(client, admin_headers, "Fabrikam")
     a = _assign(client, admin_headers, uid, contoso)
     b = _assign(client, admin_headers, uid, fabrikam)
     assert _po(client, admin_headers, contoso, [a], end_date="2026-09-30").status_code == 201
@@ -186,7 +194,7 @@ def test_numbers_are_unique_per_client_and_pos_of_one_assignment_never_overlap(c
 # ---------------------------------------------------------------- mismatch flags
 def test_terms_and_rate_mismatches_are_flagged_until_resolved(client: TestClient, admin_headers: dict) -> None:
     uid, _ = make_user(client, admin_headers, "u@x.com")
-    party = _party(client, admin_headers, "Contoso")["id"]
+    party = _client(client, admin_headers, "Contoso")
     a = _assign(client, admin_headers, uid, party, rate=5000)
     r = _po(client, admin_headers, party, [a], net_terms_days=45, rate_cents=6000)  # policy: Net 30
     assert r.status_code == 201, r.text
@@ -214,7 +222,7 @@ def test_terms_and_rate_mismatches_are_flagged_until_resolved(client: TestClient
 def test_the_po_document_is_a_pdf_one_per_version(client: TestClient, admin_headers: dict) -> None:
     from tests.test_timesheet_approvals import PNG
     _, worker = make_user(client, admin_headers, "u@x.com")
-    party = _party(client, admin_headers, "Contoso")["id"]
+    party = _client(client, admin_headers, "Contoso")
     po = _po(client, admin_headers, party, []).json()["id"]
     url = f"{POS}/{po}/versions/1/document"
     assert client.post(url, headers=admin_headers, files={"file": ("po.png", PNG, "image/png")}).status_code == 415

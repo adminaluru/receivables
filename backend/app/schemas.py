@@ -1233,6 +1233,113 @@ class PoDetailOut(PoOut):
     flags: list[PoFlagOut]
 
 
+# ---------------------------------------------------------------- client approvals (Phase 3 Step 5)
+ApprovalChannelName = Literal["email", "signed_timesheet", "portal"]  # models.ApprovalChannel
+ApprovalStatusName = Literal["requested", "reminded", "received", "confirmed", "disputed", "withdrawn"]
+
+
+class ClientApprovalRequestIn(BaseModel):
+    """Ask the client to approve one assignment's hours over a range (a week by default). Email and
+    signed-timesheet requests are emailed to the default approval recipients; portal ones are not."""
+    assignment_id: int
+    start_date: date
+    end_date: date
+    channel: ApprovalChannelName | None = None  # None = the client's approval_channel policy (email if unset)
+
+
+class ClientApprovalReceivedIn(BaseModel):
+    """What the client approved, entered by an admin (any channel; evidence uploaded separately)."""
+    regular_minutes: int = Field(ge=0, le=24 * 60 * 31)
+    overtime_minutes: int = Field(default=0, ge=0, le=24 * 60 * 31)
+    approver_contact_id: int
+    note: str = Field(default="", max_length=2000)
+
+
+class ClientApprovalNoteIn(BaseModel):
+    note: str = Field(min_length=1, max_length=2000)
+
+
+class ApprovalDayOut(BaseModel):
+    work_date: date
+    regular_minutes: int
+    overtime_minutes: int
+
+
+class ApprovalEvidenceOut(BaseModel):
+    id: int
+    filename: str
+    mime_type: str
+    uploaded_by_email: str
+    created_at: datetime
+
+
+class ClientApprovalOut(BaseModel):
+    id: int
+    assignment_id: int
+    user_name: str
+    party_id: int
+    party_name: str
+    start_date: date
+    end_date: date
+    channel: ApprovalChannelName
+    status: ApprovalStatusName
+    internal_regular_minutes: int   # as shown to the client when requested
+    internal_overtime_minutes: int
+    current_regular_minutes: int    # internally approved now
+    current_overtime_minutes: int
+    client_regular_minutes: int | None
+    client_overtime_minutes: int | None
+    approver_name: str
+    approver_email: str
+    note: str
+    reminders_sent: int
+    requested_by_email: str
+    requested_at: datetime
+    received_at: datetime | None
+    confirmed_at: datetime | None
+    confirmed_by_email: str
+    problems: list[str]   # why it can't be confirmed (or no longer counts), in plain words
+    days: list[ApprovalDayOut]
+    evidence: list[ApprovalEvidenceOut]
+
+
+class ApprovalToRequestOut(BaseModel):
+    """A week of an assignment with internally approved hours and no client approval yet."""
+    assignment_id: int
+    user_name: str
+    party_name: str
+    start_date: date
+    end_date: date
+    regular_minutes: int
+    overtime_minutes: int
+    channel: ApprovalChannelName
+
+
+class PublicApprovalOut(BaseModel):
+    """What the one-click page shows: that timesheet only."""
+    company_name: str
+    person_name: str
+    client_name: str
+    start_date: date
+    end_date: date
+    days: list[ApprovalDayOut]
+    regular_minutes: int
+    overtime_minutes: int
+    po_numbers: list[str]
+    requested_by: str
+    expires_at: datetime
+    state: Literal["open", "approved", "changes_requested", "used", "expired"]
+
+
+class PublicApprovalIn(BaseModel):
+    name: PersonName = Field(min_length=1)
+    email: EmailStr
+
+
+class PublicChangesIn(PublicApprovalIn):
+    note: str = Field(min_length=1, max_length=2000)
+
+
 # ---------------------------------------------------------------- policies (Phase 2; app/policy)
 PolicyScopeName = Literal["company", "party", "assignment"]
 PolicySource = Literal["default", "company", "party", "assignment"]

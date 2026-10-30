@@ -31,12 +31,12 @@ LIST_ROUTES = {
     "/api/company/settings", "/api/company/logo", "/api/admin/parties", "/api/admin/assignments",
     "/api/admin/policies/fields", "/api/admin/policies/scopes", "/api/admin/policies/company",
     "/api/me/assignments", "/api/admin/time-entries/unassigned", "/api/admin/internal-bcc",
-    "/api/admin/purchase-orders",
+    "/api/admin/purchase-orders", "/api/admin/client-approvals", "/api/admin/client-approvals/to-request",
 }
 # Routes that take another record's id in the BODY or QUERY (swept like path ids).
 BODY_OR_QUERY_ID = {("POST", "/api/admin/advances"), ("GET", "/api/admin/advances"),
                     ("POST", "/api/admin/parties"), ("POST", "/api/admin/assignments"),
-                    ("POST", "/api/admin/purchase-orders")}
+                    ("POST", "/api/admin/purchase-orders"), ("POST", "/api/admin/client-approvals")}
 # Routes that act only on the caller's own account or company, with no other record's id anywhere.
 OWN_DATA = {
     ("POST", "/api/auth/login"), ("POST", "/api/auth/change-password"), ("POST", "/api/receipts"),
@@ -54,6 +54,9 @@ OWN_DATA = {
     # The caller's own company: staff accounts only (another company's account is "not an account of yours").
     ("PUT", "/api/admin/internal-bcc"),
     ("POST", "/api/admin/profile-clients/preview"), ("POST", "/api/admin/profile-clients/confirm"),
+    # The one-click approval page: no sign-in; the link's random token is the only key (unknown → 404).
+    ("GET", "/api/public/approvals/{token}"), ("POST", "/api/public/approvals/{token}/approve"),
+    ("POST", "/api/public/approvals/{token}/request-changes"),
 }
 
 
@@ -87,8 +90,8 @@ class World:
 def world(client: TestClient, admin_headers: dict, monkeypatch: pytest.MonkeyPatch) -> World:
     from app import config
     from app.db import session_factory
-    from app.models import (Advance, Assignment, ClientEmail, Company, Inquiry, Party, PartyContact, PurchaseOrder,
-                            Receipt, TimeEntry, TimesheetSubmission, User)
+    from app.models import (Advance, Assignment, ClientApproval, ClientApprovalEvidence, ClientEmail, Company, Inquiry,
+                            Party, PartyContact, PurchaseOrder, Receipt, TimeEntry, TimesheetSubmission, User)
     from scripts import seed
     monkeypatch.setenv("APP_ENV", "development")
     config.get_settings.cache_clear()
@@ -113,7 +116,12 @@ def world(client: TestClient, admin_headers: dict, monkeypatch: pytest.MonkeyPat
                "entry_id": db.scalar(select(TimeEntry.id).where(TimeEntry.user_id == jose.id).limit(1)),
                "contact_id": db.scalar(select(PartyContact.id).where(PartyContact.company_id == bp).limit(1)),
                "email_id": db.scalar(select(ClientEmail.id).where(ClientEmail.company_id == bp).limit(1)),
-               "po_id": db.scalar(select(PurchaseOrder.id).where(PurchaseOrder.company_id == bp).limit(1))}
+               "po_id": db.scalar(select(PurchaseOrder.id).where(PurchaseOrder.company_id == bp).limit(1)),
+               "approval_id": db.scalar(select(ClientApprovalEvidence.client_approval_id)
+                                        .where(ClientApprovalEvidence.company_id == bp).limit(1)),
+               "evidence_id": db.scalar(select(ClientApprovalEvidence.id)
+                                        .where(ClientApprovalEvidence.company_id == bp).limit(1))}
+        assert db.scalar(select(ClientApproval.id).where(ClientApproval.company_id == bp)) is not None
         markers = ["bluepeak", "Bluepeak", ADMIN_EMAIL, "Kalven", "ada@example.com", "Ada Kalven-Lead",
                    *(u.full_name for u in bp_users), *(u.email for u in bp_users)]
     actors = {role: login(client, email, seed.SEED_PASSWORD) for role, email in (
@@ -145,7 +153,9 @@ def _company_fingerprint(company_id: int) -> list[tuple]:
               "client_emails": "id, status, subject, to_addresses",
               "purchase_orders": "id, number, status", "purchase_order_versions": "id, version, cap_minutes, end_date",
               "purchase_order_assignments": "id, assignment_id", "purchase_order_documents": "id, version, file_key",
-              "po_flag_resolutions": "id, kind, note"}
+              "po_flag_resolutions": "id, kind, note",
+              "client_approvals": "id, status, client_regular_minutes, reminders_sent",
+              "client_approval_evidence": "id, file_key", "approval_links": "id, used_at, cancelled_at"}
     with session_factory()() as db:
         return [(t, *row) for t, cols in tables.items()
                 for row in db.execute(text(f"SELECT {cols} FROM {t} WHERE company_id = :c ORDER BY 1"),
@@ -203,6 +213,10 @@ def _bodies(w: World) -> dict[str, dict]:
         "PoAssignmentsIn": {"assignment_ids": [w.ids["assignment_id"]]},
         "PoStatusIn": {"status": "closed"},
         "PoFlagResolveIn": {"kind": "terms", "note": "Hijacked"},
+        # Bluepeak's assignment and contact.
+        "ClientApprovalRequestIn": {"assignment_id": w.ids["assignment_id"], "start_date": today, "end_date": today},
+        "ClientApprovalReceivedIn": {"regular_minutes": 60, "approver_contact_id": w.ids["contact_id"]},
+        "ClientApprovalNoteIn": {"note": "Hijacked"},
     }
 
 

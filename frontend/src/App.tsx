@@ -23,6 +23,7 @@ import { HomePage } from './pages/HomePage'
 import { SignInPage } from './pages/SignInPage'
 import { NotificationsPage } from './pages/NotificationsPage'
 import { ProfilePage } from './pages/ProfilePage'
+import { PublicApprovalPage } from './pages/PublicApprovalPage'
 import { ReceiptsPage } from './pages/ReceiptsPage'
 import { ReviewPage } from './pages/ReviewPage'
 import { TimesheetPage } from './pages/TimesheetPage'
@@ -92,6 +93,8 @@ export default function App() {
             <Route path="/welcome" element={<Redirect to={kalvenPath('/')} />} />
             {MOVED_SITE_PATHS.map((path) => <Route key={path} path={path} element={<Redirect to={kalvenPath(path)} />} />)}
 
+            {/* A client's one-click timesheet approval: no sign-in, the link is the key. */}
+            <Route path="/approve/:token" element={<PublicApprovalPage />} />
             <Route path="/signin" element={<SignInPage />} />
             <Route path="/login" element={<Redirect to="/signin" />} />
             <Route path="/change-password" element={<ChangePasswordPage />} />

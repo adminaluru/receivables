@@ -918,6 +918,98 @@ export interface PoDetailOut extends PoOut {
   flags: PoFlagOut[]
 }
 
+// ---------------------------------------------------------------- client approvals (Phase 3 Step 5)
+export type ApprovalChannel = 'email' | 'signed_timesheet' | 'portal'
+export type ApprovalStatus = 'requested' | 'reminded' | 'received' | 'confirmed' | 'disputed' | 'withdrawn'
+
+export interface ClientApprovalRequestIn {
+  assignment_id: number
+  start_date: string
+  end_date: string
+  /** null = the client's approval_channel policy (email if unset). */
+  channel: ApprovalChannel | null
+}
+
+export interface ClientApprovalReceivedIn {
+  regular_minutes: number
+  overtime_minutes: number
+  approver_contact_id: number
+  note: string
+}
+
+export interface ApprovalDayOut {
+  work_date: string
+  regular_minutes: number
+  overtime_minutes: number
+}
+
+export interface ApprovalEvidenceOut {
+  id: number
+  filename: string
+  mime_type: string
+  uploaded_by_email: string
+  created_at: string
+}
+
+export interface ClientApprovalOut {
+  id: number
+  assignment_id: number
+  user_name: string
+  party_id: number
+  party_name: string
+  start_date: string
+  end_date: string
+  channel: ApprovalChannel
+  status: ApprovalStatus
+  /** As shown to the client when requested. */
+  internal_regular_minutes: number
+  internal_overtime_minutes: number
+  /** Internally approved now. */
+  current_regular_minutes: number
+  current_overtime_minutes: number
+  client_regular_minutes: number | null
+  client_overtime_minutes: number | null
+  approver_name: string
+  approver_email: string
+  note: string
+  reminders_sent: number
+  requested_by_email: string
+  requested_at: string
+  received_at: string | null
+  confirmed_at: string | null
+  confirmed_by_email: string
+  /** Why it can't be confirmed (or no longer counts). */
+  problems: string[]
+  days: ApprovalDayOut[]
+  evidence: ApprovalEvidenceOut[]
+}
+
+export interface ApprovalToRequestOut {
+  assignment_id: number
+  user_name: string
+  party_name: string
+  start_date: string
+  end_date: string
+  regular_minutes: number
+  overtime_minutes: number
+  channel: ApprovalChannel
+}
+
+export interface PublicApprovalOut {
+  company_name: string
+  person_name: string
+  client_name: string
+  start_date: string
+  end_date: string
+  days: ApprovalDayOut[]
+  regular_minutes: number
+  overtime_minutes: number
+  po_numbers: string[]
+  requested_by: string
+  expires_at: string
+  state: 'open' | 'approved' | 'changes_requested' | 'used' | 'expired'
+}
+
 // ---------------------------------------------------------------- policies (Phase 2)
 export type PolicyScope = 'company' | 'party' | 'assignment'
 export type PolicySource = 'default' | PolicyScope

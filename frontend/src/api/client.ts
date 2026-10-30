@@ -13,8 +13,13 @@ import type {
   Assignment,
   AssignmentIn,
   AuditEntry,
+  ApprovalStatus,
+  ApprovalToRequestOut,
   BillRateIn,
   BillRateOut,
+  ClientApprovalOut,
+  ClientApprovalReceivedIn,
+  ClientApprovalRequestIn,
   ClientEmailCreate,
   ClientEmailEdit,
   ClientEmailOut,
@@ -47,6 +52,7 @@ import type {
   PolicyVersionIn,
   ProfileAssignmentIn,
   PoAmendIn,
+  PublicApprovalOut,
   PoDetailOut,
   PoIn,
   PoOut,
@@ -172,6 +178,7 @@ try {
 
 const json = (body: unknown) => JSON.stringify(body)
 const weekParam = (day?: string) => (day ? `?day=${encodeURIComponent(day)}` : '')
+const statusParam = (status?: string) => (status ? `?status_filter=${status}` : '')
 
 /** "company", "parties/3" or "assignments/7". */
 export const api = {
@@ -373,6 +380,32 @@ export const api = {
   },
   purchaseOrderDocument: (id: number, version: number) =>
     request<Blob>(`/api/admin/purchase-orders/${id}/versions/${version}/document`),
+  clientApprovals: (status?: ApprovalStatus) =>
+    request<ClientApprovalOut[]>(`/api/admin/client-approvals${statusParam(status)}`),
+  approvalWeeksToRequest: () => request<ApprovalToRequestOut[]>('/api/admin/client-approvals/to-request'),
+  requestClientApproval: (body: ClientApprovalRequestIn) =>
+    request<ClientApprovalOut>('/api/admin/client-approvals', { method: 'POST', body: json(body) }),
+  recordApprovalReceived: (id: number, body: ClientApprovalReceivedIn) =>
+    request<ClientApprovalOut>(`/api/admin/client-approvals/${id}/received`, { method: 'POST', body: json(body) }),
+  uploadApprovalEvidence: (id: number, file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return request<ClientApprovalOut>(`/api/admin/client-approvals/${id}/evidence`, { method: 'POST', body: form }, 60_000)
+  },
+  approvalEvidence: (id: number, evidenceId: number) =>
+    request<Blob>(`/api/admin/client-approvals/${id}/evidence/${evidenceId}`),
+  confirmClientApproval: (id: number) =>
+    request<ClientApprovalOut>(`/api/admin/client-approvals/${id}/confirm`, { method: 'POST' }),
+  disputeClientApproval: (id: number, note: string) =>
+    request<ClientApprovalOut>(`/api/admin/client-approvals/${id}/dispute`, { method: 'POST', body: json({ note }) }),
+  withdrawClientApproval: (id: number, note: string) =>
+    request<ClientApprovalOut>(`/api/admin/client-approvals/${id}/withdraw`, { method: 'POST', body: json({ note }) }),
+  publicApproval: (token: string) => request<PublicApprovalOut>(`/api/public/approvals/${token}`),
+  publicApprove: (token: string, name: string, email: string) =>
+    request<PublicApprovalOut>(`/api/public/approvals/${token}/approve`, { method: 'POST', body: json({ name, email }) }),
+  publicRequestChanges: (token: string, name: string, email: string, note: string) =>
+    request<PublicApprovalOut>(`/api/public/approvals/${token}/request-changes`,
+      { method: 'POST', body: json({ name, email, note }) }),
   previewProfileClients: () => request<ProfileClientsPreview>('/api/admin/profile-clients/preview', { method: 'POST' }),
   confirmProfileClients: (previewToken: string) =>
     request<ProfileClientsResult>('/api/admin/profile-clients/confirm',

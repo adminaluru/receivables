@@ -16,6 +16,7 @@ from app.errors import PayloadTooLarge, UnsupportedMedia
 PDF = "application/pdf"
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 DOC = "application/msword"
+EML = "message/rfc822"
 
 _SIGNATURES: list[tuple[bytes, int, str, str]] = [
     (b"\xff\xd8\xff", 0, "image/jpeg", ".jpg"),
@@ -23,7 +24,8 @@ _SIGNATURES: list[tuple[bytes, int, str, str]] = [
     (b"WEBP", 8, "image/webp", ".webp"),
     (b"%PDF-", 0, PDF, ".pdf"),
 ]
-_MIME_BY_EXT = {ext: mime for _, _, mime, ext in _SIGNATURES} | {".docx": DOCX, ".doc": DOC}
+_MIME_BY_EXT = {ext: mime for _, _, mime, ext in _SIGNATURES} | {".docx": DOCX, ".doc": DOC, ".eml": EML}
+_EML_HEADERS = ("from:", "to:", "subject:", "date:", "received:", "message-id:", "mime-version:", "return-path:")
 _ZIP_MAGIC = b"PK\x03\x04"
 _OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"  # legacy Office container (.doc, .xls, .ppt …)
 _WORD_STREAM = "WordDocument".encode("utf-16-le")  # the stream only a .doc file has
@@ -70,6 +72,28 @@ def check_receipt_upload(data: bytes) -> tuple[str, str]:
     kind = sniff_image(data)
     if kind is None:
         raise UnsupportedMedia("Upload a JPEG, PNG or WEBP image, or a PDF")
+    return kind
+
+
+def _sniff_eml(data: bytes) -> tuple[str, str] | None:
+    """A saved email (.eml): plain text that opens with mail headers, From: among them."""
+    head = data[:4096]
+    if b"\x00" in head:
+        return None
+    text = head.decode("utf-8", errors="replace").replace("\r\n", "\n")
+    lines = text.split("\n\n", 1)[0].split("\n")
+    names = {line.split(":", 1)[0].lower() + ":" for line in lines if ":" in line and not line[:1].isspace()}
+    if "from:" in names and len(names & set(_EML_HEADERS)) >= 2:
+        return EML, ".eml"
+    return None
+
+
+def check_evidence_upload(data: bytes) -> tuple[str, str]:
+    """Validate size and type of approval evidence: an image, a PDF, a Word document or a saved email."""
+    _check_size(data)
+    kind = sniff_image(data) or _sniff_word(data) or _sniff_eml(data)
+    if kind is None:
+        raise UnsupportedMedia("Upload an image, a PDF, a Word document or a saved email (.eml)")
     return kind
 
 

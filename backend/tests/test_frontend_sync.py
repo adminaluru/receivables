@@ -86,6 +86,12 @@ def _ts_fields(interface: str) -> set[str]:
     (schemas.PoAmendIn, "PoAmendIn"),
     (schemas.PoVersionOut, "PoVersionOut"),
     (schemas.PoFlagOut, "PoFlagOut"),
+    (schemas.ClientApprovalRequestIn, "ClientApprovalRequestIn"),
+    (schemas.ClientApprovalReceivedIn, "ClientApprovalReceivedIn"),
+    (schemas.ClientApprovalOut, "ClientApprovalOut"),
+    (schemas.ApprovalToRequestOut, "ApprovalToRequestOut"),
+    (schemas.ApprovalEvidenceOut, "ApprovalEvidenceOut"),
+    (schemas.PublicApprovalOut, "PublicApprovalOut"),
 ])
 def test_types_match_schemas(model, interface: str) -> None:
     assert _ts_fields(interface) == set(model.model_fields), interface

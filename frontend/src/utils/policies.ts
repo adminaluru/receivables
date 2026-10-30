@@ -32,6 +32,7 @@ const SHORT_LABEL: Record<string, string> = {
   holidays_billable: 'Holidays', time_off_billable: 'Time off',
   approval_channel: 'Approval', authorised_approvers: 'Approvers (retired)', approval_due_rule: 'Approval due',
   escalation_after_days: 'Escalate after',
+  require_client_approval: 'Client approval', approval_reminder_every_days: 'Remind every',
   po_required: 'PO required', po_cap_type: 'PO cap', overrun_behavior: 'Above the cap',
   expenses_billable: 'Billable', billable_expense_categories: 'Categories', receipt_required_above: 'Receipt above',
   expense_markup_pct: 'Markup', tax_applicable: 'Tax', unbilled_aging_alert_days: 'Unbilled alerts',

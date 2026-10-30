@@ -49,10 +49,11 @@ from sqlalchemy.orm import Session
 from app import images, storage
 from app.config import NotDevelopment, get_settings, require_development
 from app.db import admin_engine, session_factory, use_admin_login
-from app.models import (Assignment, AuditAction, Company, CompanyStatus, EngagementType, EntryType, Party, PartyType,
-                        PolicyScope, Receipt,
+from app.models import (ApprovalChannel, ApprovalStatus, Assignment, AuditAction, ClientApproval, ClientApprovalDay,
+                        ClientApprovalEvidence,
+                        Company, CompanyStatus, EngagementType, EntryType, Party, PartyType, PolicyScope, Receipt,
                         ReceiptStatus, Role, TimesheetStatus, User)
-from app.money import week_start_sunday
+from app.money import week_end_saturday, week_start_sunday
 from app.repositories.advances import AdvanceRepository
 from app.repositories.timesheets import TimesheetRepository
 from app.schemas import (AdvancePaidIn, AdvanceRequestIn, BillRateIn, Category, ClientEmailCreate, ContactIn,
@@ -60,8 +61,10 @@ from app.schemas import (AdvancePaidIn, AdvanceRequestIn, BillRateIn, Category, 
                          RateRequestIn, ReceiptConfirm, ReceiptDraft, RecipientDefaultsIn, RecipientLine, RepaymentIn,
                          TimeEntryIn, TimesheetWeekIn)
 from app.security import hash_password
-from app.services import (advances, audit, billing_hours, client_emails, clients, contacts, policies, profiles,
-                          purchase_orders, receipt_workflow, timesheets)
+from app.policy.resolve import resolve_policy
+from app.repositories.contacts import ContactRepository
+from app.services import (advances, audit, billing_hours, client_approvals, client_emails, clients, contacts, policies,
+                          profiles, purchase_orders, receipt_workflow, timesheets)
 from app.services import receipts as receipt_service
 from app.tenancy import scope_to_company
 
@@ -136,7 +139,8 @@ _SHARED_RECEIPT = ("Metro Transit", (("Monthly transit pass", 12700, Category.TR
 # Deleted children first; every table here has company_id (the company-owned tables of migrations 0013, 0018, 0019).
 # Children before parents: time entries point at assignments (RESTRICT), assignments at parties.
 _COMPANY_TABLES = ("advance_repayments", "advances", "line_items", "receipts", "timesheet_attachments", "time_entries",
-                   "timesheet_submissions", "policy_versions", "assignment_bill_rates", "po_flag_resolutions",
+                   "timesheet_submissions", "policy_versions", "assignment_bill_rates", "approval_links",
+                   "client_approval_evidence", "client_approval_days", "client_approvals", "po_flag_resolutions",
                    "purchase_order_assignments", "purchase_order_documents", "purchase_order_versions",
                    "purchase_orders", "assignments",
                    "client_email_actions", "client_emails", "party_recipient_defaults", "party_contacts", "parties",
@@ -273,7 +277,8 @@ class _Seeder:
             self._timesheets(i, user)
             self._receipts(i, user)
         self._policies()
-        self._purchase_orders()  # after the timesheets are approved: one PO is set 2 h short of them
+        self._client_approvals()  # after the policies (each client's channel), before the POs
+        self._purchase_orders()  # after the confirmations: one PO is set 2 h short of them
         self._advances()
         self._finish_edge_cases()
         db.commit()
@@ -526,6 +531,60 @@ class _Seeder:
         client_emails.create_draft(self.db, self.admin, self.parties[0].id, ClientEmailCreate(
             message_type="invoice_submission", subject=f"Invoice for {self.parties[0].name}",
             body="Hello,\n\nPlease find this period's invoice attached.\n\nThank you."))
+
+    def _client_approvals(self) -> None:
+        """Every approved week of every assignment gets a client approval on its client's channel
+        (Contoso signed timesheets, Fabrikam and Litware email, Tailspin the Beeline portal). Older
+        weeks are confirmed by the client manager; each assignment's latest week shows another
+        state: requested, received with hours that differ, disputed, or waiting for the portal.
+        Rows are written directly: the seed sends no email."""
+        latest_state = {0: ApprovalStatus.REQUESTED, 1: ApprovalStatus.RECEIVED, 2: ApprovalStatus.DISPUTED,
+                        3: ApprovalStatus.REQUESTED}
+        managers = {p.id: next(c for c in ContactRepository(self.db).for_party(p.id) if c.can_approve and c.email)
+                    for p in self.parties}
+        evidence: ClientApproval | None = None
+        for a in self.assignments:
+            if a.party_id not in managers:
+                continue
+            n = next(i for i, p in enumerate(self.parties) if p.id == a.party_id)
+            pieces = billing_hours.approved_pieces(self.db, [a.id], a.start_date, a.end_date or self.today,
+                                                   basis="internal")
+            weeks = sorted({week_start_sunday(p.work_date) for p in pieces})
+            channel = str(resolve_policy(self.db, assignment_id=a.id, as_of=self.today).get("approval_channel") or "email")
+            channel = channel if channel in ApprovalChannel.ALL else ApprovalChannel.EMAIL
+            for k, week in enumerate(weeks):
+                first, last = max(week, a.start_date), week_end_saturday(week)
+                inside = [p for p in pieces if first <= p.work_date <= last]
+                regular, overtime = billing_hours.regular_and_overtime(inside)
+                status = ApprovalStatus.CONFIRMED if k < len(weeks) - 1 else latest_state[n]
+                manager = managers[a.party_id]
+                answered = status in (ApprovalStatus.CONFIRMED, ApprovalStatus.RECEIVED, ApprovalStatus.DISPUTED)
+                approval = ClientApproval(
+                    company_id=self.company.id, assignment_id=a.id, start_date=first, end_date=last, channel=channel,
+                    status=status, internal_regular_minutes=regular, internal_overtime_minutes=overtime,
+                    client_regular_minutes=(regular - 60 if status == ApprovalStatus.RECEIVED else regular) if answered else None,
+                    client_overtime_minutes=overtime if answered else None,
+                    approver_contact_id=manager.id if answered else None,
+                    approver_name=manager.name if answered else "", approver_email=manager.email if answered else "",
+                    note="Thursday looks too high: please check" if status == ApprovalStatus.DISPUTED else "",
+                    requested_by_email=self.admin.email, requested_at=_at(last + timedelta(days=1), 15),
+                    received_at=_at(last + timedelta(days=3), 10) if answered else None,
+                    confirmed_at=_at(last + timedelta(days=3), 11) if status == ApprovalStatus.CONFIRMED else None,
+                    confirmed_by_email=self.admin.email if status == ApprovalStatus.CONFIRMED else "")
+                self.db.add(approval)
+                self.db.flush()
+                for d in client_approvals.day_rows(inside):
+                    self.db.add(ClientApprovalDay(company_id=self.company.id, client_approval_id=approval.id,
+                                                  work_date=d.work_date, regular_minutes=d.regular_minutes,
+                                                  overtime_minutes=d.overtime_minutes))
+                if evidence is None and status == ApprovalStatus.CONFIRMED and channel == ApprovalChannel.SIGNED_TIMESHEET:
+                    evidence = approval  # the first signed week: its scan is attached
+                    pdf = _sample_pdf("Signed timesheet", [f"Week of {first.isoformat()}", f"Approved by {manager.name}"])
+                    key = storage.save_company_file(self.company.id, f"client-approvals/{approval.id}/signed.pdf", pdf)
+                    self.db.add(ClientApprovalEvidence(company_id=self.company.id, client_approval_id=approval.id,
+                                                       file_key=key, filename="signed-timesheet.pdf",
+                                                       mime_type="application/pdf", uploaded_by_email=self.admin.email))
+        self.db.commit()
 
     def _purchase_orders(self) -> None:
         """Dummy POs as Kalven described them (both addresses come from the parties): Contoso's is

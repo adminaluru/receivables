@@ -8,7 +8,7 @@ import threading
 from zoneinfo import ZoneInfo
 
 from app.config import get_settings
-from app.services import admin_digest, email_outbox, reminders
+from app.services import admin_digest, approval_reminders, email_outbox, reminders
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +27,10 @@ def _tick() -> None:
         admin_digest.send_if_due()
     except Exception:
         logger.exception("Admin summary check failed")
+    try:
+        approval_reminders.send_due()
+    except Exception:
+        logger.exception("Client approval reminder check failed")
     try:
         email_outbox.deliver_due()
     except Exception:

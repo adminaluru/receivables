@@ -89,15 +89,39 @@ def send(db: Session, actor: User, email_id: int) -> ClientEmailOut:
     if not email.subject.strip() or not email.body.strip():
         raise InvalidInput("Add a subject and a message before sending")
     contacts.check_bcc(db, list(email.bcc_addresses))
+    _queue(db, email, actor.email)
+    activity.record(actor.id, "client_email_sent", party_id=email.party_id, client_email_id=email.id)
+    return _out(email)
+
+
+def require_mail() -> None:
     if not mailer.is_configured():
         raise Conflict("Email isn't set up on this server yet, so nothing can be sent")
+
+
+def _queue(db: Session, email: ClientEmail, sender: str) -> None:
+    """Queue the email through the outbox and mark it sent (commits), then try to deliver it."""
+    require_mail()
     outbox_id = email_outbox.queue(list(email.to_addresses), email.subject, email.body, f"client_{email.message_type}",
                                    company_id=email.company_id, cc=list(email.cc_addresses),
                                    bcc=list(email.bcc_addresses))
     email.status, email.outbox_id = ClientEmailStatus.SENT, outbox_id
-    email.sent_by_email, email.sent_at = actor.email, datetime.now(timezone.utc)
+    email.sent_by_email, email.sent_at = sender, datetime.now(timezone.utc)
     ClientEmailRepository(db).save(email)
     if outbox_id is not None:
         email_outbox.deliver(outbox_id)
-    activity.record(actor.id, "client_email_sent", party_id=email.party_id, client_email_id=email.id)
-    return _out(email)
+
+
+def send_now(db: Session, sender: str, party_id: int, message_type: str, to: list[str], cc: list[str], bcc: list[str],
+             subject: str, body: str, related_kind: str = "", related_id: int | None = None) -> ClientEmail:
+    """An email that goes out without a draft (approval requests and reminders: Step 5). Kept in
+    client_emails like any other client email, so its actions can be tracked. BCC is checked."""
+    require_mail()
+    bcc = _addresses(bcc)
+    contacts.check_bcc(db, bcc)
+    email = ClientEmailRepository(db).add(ClientEmail(
+        party_id=party_id, message_type=message_type, to_addresses=_addresses(to), cc_addresses=_addresses(cc),
+        bcc_addresses=bcc, subject=subject, body=body, status=ClientEmailStatus.DRAFT, related_kind=related_kind,
+        related_id=related_id, created_by_email=sender))
+    _queue(db, email, sender)
+    return email

@@ -1,10 +1,11 @@
-// Admin's approvals: pay rate requests, then the timesheet queue across all users, one row per
-// submission: waiting (oldest first), approved, sent back.
+// Admin's approvals: pay rate requests, client approvals (Phase 3 Step 5), then the timesheet queue
+// across all users, one row per submission: waiting (oldest first), approved, sent back.
 import { useEffect, useState } from 'react'
 import { Alert, Button, Card, CardContent, LinearProgress, Stack, Tab, Tabs } from '@mui/material'
 import { Link as RouterLink } from 'react-router-dom'
 import { api } from '../api/client'
 import type { TimesheetReview, TimesheetStatus } from '../api/types'
+import { ClientApprovalsCard } from '../components/ClientApprovalsCard'
 import { PageHeader } from '../components/PageHeader'
 import { RateRequestsCard } from '../components/RateRequestsCard'
 import { TimesheetSubmissionsTable } from '../components/TimesheetSubmissionsTable'
@@ -30,6 +31,7 @@ export function AdminApprovalsPage() {
     <Stack spacing={2}>
       <PageHeader title="Approvals" subtitle="Pay rate requests, and timesheets: each row is one submission. Compare the hours with the attached timesheet, then approve or send back. Within a week, decide submissions oldest first." />
       <RateRequestsCard />
+      <ClientApprovalsCard />
       <Tabs value={status} onChange={(_, v: QueueStatus) => setStatus(v)}>
         <Tab value="submitted" label="Waiting" />
         <Tab value="approved" label="Approved" />

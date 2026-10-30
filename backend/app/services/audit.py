@@ -48,12 +48,16 @@ def _out(e: AuditEntry) -> AuditEntryOut:
                          target_role=e.target_role, changes=changes)
 
 
-def record_policy(db: Session, actor: User, action: str, label: str, version_id: int | None, changes: dict) -> None:
+def record_policy(db: Session, actor: User | str, action: str, label: str, version_id: int | None, changes: dict,
+                  company_id: int | None = None) -> None:
     """Stage a policy change (the caller commits). The target is a policy scope, not an account:
     target_role is AUDIT_POLICY_TARGET, target_email holds the scope's label (e.g. "Client: Contoso")
-    and target_id the new version's id."""
+    and target_id the new version's id. `actor` may be a label (e.g. a client approving through a
+    one-click link); then `company_id` says whose trail it goes in."""
     AuditRepository(db).add(AuditEntry(
-        company_id=actor.company_id, actor_id=actor.id, actor_email=actor.email, action=action,
+        company_id=actor.company_id if isinstance(actor, User) else company_id,
+        actor_id=actor.id if isinstance(actor, User) else None,
+        actor_email=actor.email if isinstance(actor, User) else actor, action=action,
         target_id=version_id, target_email=label[:255], target_role=AUDIT_POLICY_TARGET,
         changes=json.dumps(changes, default=str),
     ))

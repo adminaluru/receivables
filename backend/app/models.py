@@ -340,6 +340,9 @@ class AuditAction:
     PO_STATUS_SET = "po_status_set"
     PO_DOCUMENT_ADDED = "po_document_added"
     PO_FLAG_RESOLVED = "po_flag_resolved"                    # a terms or rate mismatch resolved by a person
+    CLIENT_APPROVAL_CONFIRMED = "client_approval_confirmed"  # target_role "policy": client approvals (Step 5)
+    CLIENT_APPROVAL_DISPUTED = "client_approval_disputed"
+    CLIENT_APPROVAL_WITHDRAWN = "client_approval_withdrawn"
 
 
 # audit_log.target_role of policy changes: the target is a policy scope (labelled in target_email), not an account.
@@ -909,6 +912,108 @@ class PoFlagResolution(CompanyOwned, Base):
     other_value: Mapped[int] = mapped_column(Integer)  # the policy's terms, or the bill rate
     note: Mapped[str] = mapped_column(Text)
     resolved_by_email: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class ApprovalChannel:
+    EMAIL = "email"
+    SIGNED_TIMESHEET = "signed_timesheet"
+    PORTAL = "portal"  # e.g. Beeline: nothing is emailed; an admin records what the portal shows
+    ALL = (EMAIL, SIGNED_TIMESHEET, PORTAL)
+
+
+class ApprovalStatus:
+    REQUESTED = "requested"
+    REMINDED = "reminded"
+    RECEIVED = "received"    # the client answered; confirmed once the hours match and the approver may approve
+    CONFIRMED = "confirmed"  # these hours count as client-confirmed for POs and invoices
+    DISPUTED = "disputed"    # the client asked for changes, or the hours differ
+    WITHDRAWN = "withdrawn"  # set aside (e.g. the timesheet is being fixed) so a new request can cover the dates
+    OPEN = (REQUESTED, REMINDED, RECEIVED, DISPUTED)
+    ALL = (REQUESTED, REMINDED, RECEIVED, CONFIRMED, DISPUTED, WITHDRAWN)
+
+
+class ClientApproval(CompanyOwned, Base):
+    """A client's approval of one assignment's hours over a date range (a Sunday→Saturday week by
+    default; Phase 3 Step 5). The internal figures are what was internally approved when the request
+    went out (per day in client_approval_days); the client figures are what the client approved.
+    It can only be confirmed while both match the hours internally approved now. Ranges of one
+    assignment never overlap, withdrawn records aside (services/client_approvals.py)."""
+    __tablename__ = "client_approvals"
+    __table_args__ = (
+        CheckConstraint("end_date >= start_date", name="ck_client_approval_dates"),
+        CheckConstraint("channel IN ('email', 'signed_timesheet', 'portal')", name="ck_client_approval_channel"),
+        CheckConstraint("status IN ('requested', 'reminded', 'received', 'confirmed', 'disputed', 'withdrawn')",
+                        name="ck_client_approval_status"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    assignment_id: Mapped[int] = mapped_column(ForeignKey("assignments.id", ondelete="RESTRICT"), index=True)
+    start_date: Mapped[date] = mapped_column(Date)
+    end_date: Mapped[date] = mapped_column(Date)
+    channel: Mapped[str] = mapped_column(String(20))
+    status: Mapped[str] = mapped_column(String(20), default=ApprovalStatus.REQUESTED, index=True)
+    internal_regular_minutes: Mapped[int] = mapped_column(Integer, default=0)
+    internal_overtime_minutes: Mapped[int] = mapped_column(Integer, default=0)
+    client_regular_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    client_overtime_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Who approved: a contact of the party (manual entry), or as typed on the one-click page.
+    approver_contact_id: Mapped[int | None] = mapped_column(
+        ForeignKey("party_contacts.id", ondelete="RESTRICT"), nullable=True)
+    approver_name: Mapped[str] = mapped_column(String(200), default="")
+    approver_email: Mapped[str] = mapped_column(String(255), default="")
+    note: Mapped[str] = mapped_column(Text, default="")  # the client's change request, or the admin's note
+    requested_by_email: Mapped[str] = mapped_column(String(255), default="")
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    reminders_sent: Mapped[int] = mapped_column(Integer, default=0)
+    first_reminder_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    last_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    confirmed_by_email: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
+
+
+class ClientApprovalDay(CompanyOwned, Base):
+    """The billable minutes of one day as internally approved when the request went out: what the
+    client was shown."""
+    __tablename__ = "client_approval_days"
+    __table_args__ = (UniqueConstraint("client_approval_id", "work_date", name="uq_client_approval_day"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    client_approval_id: Mapped[int] = mapped_column(ForeignKey("client_approvals.id", ondelete="CASCADE"), index=True)
+    work_date: Mapped[date] = mapped_column(Date)
+    regular_minutes: Mapped[int] = mapped_column(Integer, default=0)
+    overtime_minutes: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class ClientApprovalEvidence(CompanyOwned, Base):
+    """A file backing an approval: a signed timesheet, a portal screenshot, the client's email."""
+    __tablename__ = "client_approval_evidence"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    client_approval_id: Mapped[int] = mapped_column(ForeignKey("client_approvals.id", ondelete="RESTRICT"), index=True)
+    file_key: Mapped[str] = mapped_column(String(500))
+    filename: Mapped[str] = mapped_column(String(255), default="")
+    mime_type: Mapped[str] = mapped_column(String(100))
+    uploaded_by_email: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class ApprovalLink(CompanyOwned, Base):
+    """A one-click approval link (5b): single use, expiring, for one approval. Only the token's
+    SHA-256 is stored. A newer link (each reminder sends one) cancels the older ones."""
+    __tablename__ = "approval_links"
+    __table_args__ = (UniqueConstraint("token_hash", name="uq_approval_link_token"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    client_approval_id: Mapped[int] = mapped_column(ForeignKey("client_approvals.id", ondelete="RESTRICT"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64))
+    client_email_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # the email that carried it
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
 

@@ -32,7 +32,7 @@ from app.schemas import (
     PoAmendIn, PoAssignmentOut, PoDetailOut, PoFlagOut, PoFlagResolveIn, PoIn, PoOut, PoOverDayOut, PoVersionOut,
 )
 from app.services import audit, billing_rates
-from app.services.billing_hours import approved_pieces
+from app.services.billing_hours import Basis, approved_pieces
 from app.services.po_usage import Usage, consume
 from app.services.policies import company_today
 from app.timeutil import as_utc
@@ -72,8 +72,12 @@ def _label(po: PurchaseOrder, party: Party) -> str:
 
 # ---------------------------------------------------------------- usage and flags
 def usage(db: Session, po: PurchaseOrder, version: PurchaseOrderVersion, assignment_ids: list[int],
-          also_submission_ids: tuple[int, ...] = ()) -> Usage:
-    pieces = approved_pieces(db, assignment_ids, version.start_date, version.end_date, also_submission_ids)
+          also_submission_ids: tuple[int, ...] = (), *, basis: Basis = "billing",
+          also_confirmed: tuple[int, ...] = ()) -> Usage:
+    """Billing basis: client-confirmed hours where the client's approval is required (Step 5),
+    else internally approved ones. Internal basis: every internally approved hour."""
+    pieces = approved_pieces(db, assignment_ids, version.start_date, version.end_date, also_submission_ids,
+                             basis=basis, also_confirmed=also_confirmed)
     return consume(pieces, version.cap_minutes, version.cap_cents)
 
 
@@ -268,7 +272,7 @@ def amend(db: Session, actor: User, po_id: int, body: PoAmendIn) -> PoDetailOut:
         raise InvalidInput(f"Approved hours already use {money(used.total.used_cents)} of this PO: "
                            "the cap can't go below that")
     if body.end_date < current.end_date:
-        covered = approved_pieces(db, linked, body.end_date + timedelta(days=1), current.end_date)
+        covered = approved_pieces(db, linked, body.end_date + timedelta(days=1), current.end_date, basis="internal")
         if covered:
             raise InvalidInput(f"There are approved hours on this PO after {body.end_date.isoformat()} "
                                f"(from {covered[0].work_date.isoformat()}): it can't end before them")
@@ -379,7 +383,8 @@ def approval_warnings(db: Session, submission_id: int, pending: bool, first: dat
         if version.end_date < first or version.start_date > last:
             continue
         linked = repo.assignment_ids([po.id])[po.id]
-        used = usage(db, po, version, linked, (submission_id,) if pending else ())
+        # Internal basis: what these hours will do once the client confirms them.
+        used = usage(db, po, version, linked, (submission_id,) if pending else (), basis="internal")
         over = sum(t.over_minutes for (day, a), t in used.over_days.items()
                    if a in assignment_ids and first <= day <= last)
         if not over:

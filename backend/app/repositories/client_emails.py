@@ -3,7 +3,7 @@ client_email_actions."""
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import ClientEmail
+from app.models import ClientEmail, ClientEmailAction
 
 
 class ClientEmailRepository:
@@ -23,6 +23,17 @@ class ClientEmailRepository:
         self.db.commit()
         self.db.refresh(email)
         return email
+
+    def latest_related(self, related_kind: str, related_id: int) -> ClientEmail | None:
+        """The last email sent about this record (e.g. a client approval)."""
+        return self.db.scalar(select(ClientEmail).where(ClientEmail.related_kind == related_kind,
+                                                        ClientEmail.related_id == related_id)
+                              .order_by(ClientEmail.id.desc()).limit(1))
+
+    def add_action(self, action: ClientEmailAction) -> None:
+        """Stages the row; the caller commits."""
+        self.db.add(action)
+        self.db.flush()
 
     def save(self, email: ClientEmail) -> None:
         self.db.commit()
