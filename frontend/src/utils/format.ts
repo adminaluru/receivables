@@ -11,6 +11,10 @@ export const formatCents = (cents: number): string => usd.format(cents / 100)
 export const formatMoney = (cents: number, currency: string): string =>
   new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(cents / 100)
 
+/** A rounded amount for summaries (UI spec 3), e.g. '$14,400'. */
+export const formatMoneyShort = (cents: number, currency = 'USD'): string =>
+  new Intl.NumberFormat('en-US', { style: 'currency', currency, minimumFractionDigits: 0, maximumFractionDigits: 0 }).format(Math.round(cents / 100))
+
 export const centsToInput = (cents: number): string => (cents / 100).toFixed(2)
 
 /** Pay that may be unknown (a pay rate is not set): null → '—'. */
@@ -87,6 +91,10 @@ export function toIsoDay(d: Date): string {
   const dd = String(d.getDate()).padStart(2, '0')
   return `${d.getFullYear()}-${mm}-${dd}`
 }
+
+/** Calendar days from `from` to `to` (negative when `to` is earlier). */
+export const daysBetween = (from: string, to: string): number =>
+  Math.round((parseDay(to).getTime() - parseDay(from).getTime()) / 86_400_000)
 
 export const addDays = (iso: string, days: number): string => {
   const d = parseDay(iso)

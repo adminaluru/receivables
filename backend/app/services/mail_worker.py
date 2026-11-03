@@ -5,10 +5,11 @@
 """
 import logging
 import threading
+import time
 from zoneinfo import ZoneInfo
 
 from app.config import get_settings
-from app.services import admin_digest, approval_reminders, email_outbox, reminders
+from app.services import admin_digest, approval_reminders, email_outbox, invoices, reminders
 
 logger = logging.getLogger(__name__)
 
@@ -16,6 +17,8 @@ _CHECK_EVERY_SECONDS = 60
 
 _worker: threading.Thread | None = None
 _stopping = threading.Event()
+EXPIRY_CHECK_SECONDS = 15 * 60  # invoices past their client's window are recorded as expired this often
+_expiries_checked = float("-inf")
 
 
 def _tick() -> None:
@@ -35,6 +38,13 @@ def _tick() -> None:
         email_outbox.deliver_due()
     except Exception:
         logger.exception("Email retry check failed")
+    global _expiries_checked
+    if time.monotonic() - _expiries_checked >= EXPIRY_CHECK_SECONDS:
+        _expiries_checked = time.monotonic()
+        try:
+            invoices.record_expiries()
+        except Exception:
+            logger.exception("Invoice expiry check failed")
 
 
 def _run() -> None:

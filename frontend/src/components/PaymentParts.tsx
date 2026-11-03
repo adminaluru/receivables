@@ -8,7 +8,8 @@ import {
 } from '@mui/material'
 import { api } from '../api/client'
 import type { AgingOut, InvoiceOut, ClientPaymentMethod, Party, PaymentOut } from '../api/types'
-import { centsToInput, formatMinutes, formatMoney, inputToCents, toIsoDay } from '../utils/format'
+import { centsToInput, formatMinutes, formatMoney, formatMoneyShort, inputToCents, toIsoDay } from '../utils/format'
+import { agingRamp, font } from '../tokens'
 import { PAYMENT_METHOD, invoiceName, message, payable } from '../utils/invoices'
 
 export function PaymentStatusChip({ payment }: { payment: PaymentOut }) {
@@ -231,5 +232,38 @@ export function AgingTable({ aging, unbilled = false }: { aging: AgingOut, unbil
         </TableBody>
       </Table>
     </TableContainer>
+  )
+}
+
+/** Receivables aging as one stacked bar (UI spec 4.8) with a legend of every bucket and its amount.
+ *  One currency per bar: the first total's (a second currency gets its own bar). */
+export function AgingBar({ aging }: { aging: AgingOut }) {
+  if (aging.totals.length === 0) return <Typography color="text.secondary">Nothing outstanding.</Typography>
+  return (
+    <Stack spacing={2.5}>
+      {aging.totals.map((t) => {
+        const parts = t.cents.map((c, n) => ({ c, n, label: aging.labels[n] })).filter((p) => p.c > 0)
+        return (
+          <Box key={t.currency}>
+            <Box sx={{ display: 'flex', gap: '2px', height: 16, borderRadius: 2, overflow: 'hidden' }} role="img"
+              aria-label={parts.map((p) => `${p.label}: ${formatMoney(p.c, t.currency)}`).join(', ')}>
+              {parts.map((p) => (
+                <Box key={p.n} title={`${p.label}: ${formatMoney(p.c, t.currency)}`}
+                  sx={{ flex: `${p.c} 0 0`, minWidth: 4, bgcolor: agingRamp[p.n] ?? agingRamp[agingRamp.length - 1] }} />
+              ))}
+            </Box>
+            <Stack spacing={0.75} sx={{ mt: 1.5 }}>
+              {parts.map((p) => (
+                <Stack key={p.n} direction="row" spacing={1.25} sx={{ alignItems: 'center' }}>
+                  <Box sx={{ width: 12, height: 12, borderRadius: 0.75, flexShrink: 0, bgcolor: agingRamp[p.n] ?? agingRamp[agingRamp.length - 1] }} />
+                  <Typography variant="body2" sx={{ flex: 1 }}>{p.n >= 2 ? `${p.label} overdue` : p.label}</Typography>
+                  <Typography variant="body2" sx={{ fontFamily: font.mono, fontWeight: 600 }}>{formatMoneyShort(p.c, t.currency)}</Typography>
+                </Stack>
+              ))}
+            </Stack>
+          </Box>
+        )
+      })}
+    </Stack>
   )
 }

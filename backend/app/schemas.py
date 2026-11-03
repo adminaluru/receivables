@@ -1560,6 +1560,7 @@ class PeriodToBuildOut(BaseModel):
     period_start: date
     period_end: date
     minutes: int          # confirmed hours not billed yet (inside PO caps)
+    people: list[str]     # whose work it is (from each piece's assignment), by name
     amount_cents: int     # their amount (days with a bill rate)
     expense_cents: int    # billable expenses not billed yet, markup included
     complete: bool        # every day approved and, where required, client-confirmed
@@ -1633,6 +1634,9 @@ class InvoiceOut(BaseModel):
     invoice_date: date | None
     due_date: date | None
     received_on: date | None          # the client received it ("from receipt" terms: sets the due date)
+    expired_at: datetime | None = None  # its client's submission window closed before it was submitted
+    expired_on: date | None = None    # that day, in the company's time zone (for "this year")
+    people: list[str] = []            # the consultants on its lines, by name
     paid_cents: int                   # confirmed payments allocated to it
     balance_cents: int
     submission_deadline: date | None

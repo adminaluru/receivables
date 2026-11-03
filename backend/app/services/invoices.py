@@ -26,11 +26,13 @@ the client's invoice recipients carries that file (services/client_emails.py).
 """
 import hashlib
 import re
-from datetime import date, datetime, timezone
+from datetime import date, datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session
 
 from app import storage
+from app.db import session_factory
 from app.errors import Conflict, InvalidInput, NotFound
 from app.images import mime_for
 from app.models import (
@@ -51,8 +53,12 @@ from app.schemas import (
     InvoiceSubmissionOut, InvoiceSubmitIn, PaymentReminderOut, ReceiptDateIn,
 )
 from app.services import audit, bank_details, client_emails, invoice_balance, invoice_pdf, purchase_orders
-from app.services.invoice_build import event, label, party_or_404, plan
+from app.services.invoice_build import consultant_names, event, label, party_or_404, plan
 from app.services.policies import company_today
+from app.tenancy import scope_to_company
+from app.timeutil import as_utc
+
+SYSTEM = "System"  # the actor of what nobody did by hand (an invoice expiring)
 
 _TOKEN = re.compile(r"\{(YYYY|seq|seq:[1-8])\}")
 
@@ -86,6 +92,39 @@ def expired(db: Session, invoice: Invoice, today: date) -> bool:
     last = deadline(db, invoice)
     return (last is not None and today > last
             and _policy(db, invoice, invoice.period_end).get("missed_window_effect") == "void")
+
+
+def record_expiry(db: Session, invoice: Invoice, today: date) -> bool:
+    """The first time an invoice is seen expired, record when: the start of the day after its
+    deadline, in the company's time zone. Kept when the invoice is later voided or rebuilt, so the
+    invoices lost to missed deadlines can be counted. Staged with a timeline event and an audit
+    entry; the caller commits. Returns whether it was recorded now."""
+    if invoice.expired_at is not None or not expired(db, invoice, today):
+        return False
+    last = deadline(db, invoice)
+    zone = ZoneInfo(_company(db, invoice.company_id).time_zone)
+    invoice.expired_at = datetime.combine(last + timedelta(days=1), time(), tzinfo=zone).astimezone(timezone.utc)
+    event(db, invoice, SYSTEM, f"Expired: the client's submission window closed on {last.isoformat()}")
+    audit.record_policy(db, SYSTEM, AuditAction.INVOICE_EXPIRED, label(invoice, party_or_404(db, invoice.party_id)),
+                        invoice.id, {"deadline": last.isoformat()}, company_id=invoice.company_id)
+    return True
+
+
+def record_expiries() -> int:
+    """Record every expiry that is due, company by company (the mail worker runs this), so an
+    expiry is kept even if nobody opens the invoice before it is voided. Returns how many."""
+    with session_factory()() as db:  # a system session: every company's open invoices
+        open_ = [(i.id, i.company_id) for i in InvoiceRepository(db).all() if i.status in InvoiceStatus.OPEN]
+    done = 0
+    for company_id in sorted({c for _, c in open_}):
+        with session_factory()() as db:
+            scope_to_company(db, company_id)
+            today = company_today(db, company_id)
+            repo = InvoiceRepository(db)
+            found = [i for i in (repo.get(n) for n, c in open_ if c == company_id) if i is not None]
+            done += sum(record_expiry(db, i, today) for i in found)
+            repo.save()
+    return done
 
 
 # ---------------------------------------------------------------- checks
@@ -154,7 +193,20 @@ def _po_number(db: Session, invoice: Invoice) -> str:
     return po.number if po else ""
 
 
-def to_out(db: Session, invoice: Invoice, today: date, party: Party | None = None, paid: int | None = None) -> InvoiceOut:
+def _expired_on(db: Session, invoice: Invoice) -> date | None:
+    if invoice.expired_at is None:
+        return None
+    return as_utc(invoice.expired_at).astimezone(ZoneInfo(_company(db, invoice.company_id).time_zone)).date()
+
+
+def _people(db: Session, invoice: Invoice, names: dict[int, str] | None = None) -> list[str]:
+    """The consultants on the invoice's lines, by name (`names`: {assignment id: name}, cached)."""
+    names = names if names is not None else consultant_names(db, invoice.party_id)
+    return sorted({names[line.assignment_id] for line in invoice.lines if line.assignment_id in names})
+
+
+def to_out(db: Session, invoice: Invoice, today: date, party: Party | None = None, paid: int | None = None,
+           names: dict[int, str] | None = None) -> InvoiceOut:
     party = party or party_or_404(db, invoice.party_id)
     found = problems(db, invoice, today) if invoice.status in InvoiceStatus.OPEN else []
     paid = invoice_balance.paid_cents(db, invoice.id) if paid is None else paid
@@ -165,7 +217,7 @@ def to_out(db: Session, invoice: Invoice, today: date, party: Party | None = Non
         display_status=_display_status(db, invoice, today, found, paid), total_cents=invoice.total_cents,
         held_cents=sum(line.amount_cents for line in invoice.lines if line.held), currency=invoice.currency,
         invoice_date=invoice.invoice_date, due_date=invoice.due_date, received_on=invoice.received_on,
-        paid_cents=paid, balance_cents=invoice.total_cents - paid, submission_deadline=deadline(db, invoice),
+        expired_at=invoice.expired_at, expired_on=_expired_on(db, invoice), people=_people(db, invoice, names), paid_cents=paid, balance_cents=invoice.total_cents - paid, submission_deadline=deadline(db, invoice),
         supplements_invoice_id=invoice.supplements_invoice_id, partial=invoice.partial,
         partial_reason=invoice.partial_reason, prepared_by_email=invoice.prepared_by_email, problems=found)
 
@@ -173,11 +225,18 @@ def to_out(db: Session, invoice: Invoice, today: date, party: Party | None = Non
 def list_invoices(db: Session, actor: User) -> list[InvoiceOut]:
     today = company_today(db, actor.company_id)
     parties: dict[int, Party] = {}
+    names: dict[int, dict[int, str]] = {}
     paid = PaymentRepository(db).paid_by_invoice()
+    repo = InvoiceRepository(db)
+    invoices = repo.all()
+    if sum(record_expiry(db, i, today) for i in invoices):  # seen expired now: kept from here on
+        repo.save()
     out = []
-    for invoice in InvoiceRepository(db).all():
+    for invoice in invoices:
         party = parties.setdefault(invoice.party_id, party_or_404(db, invoice.party_id))
-        out.append(to_out(db, invoice, today, party, paid.get(invoice.id, 0)))
+        if invoice.party_id not in names:
+            names[invoice.party_id] = consultant_names(db, invoice.party_id)
+        out.append(to_out(db, invoice, today, party, paid.get(invoice.id, 0), names[invoice.party_id]))
     return out
 
 
@@ -218,6 +277,8 @@ def detail(db: Session, actor: User, invoice_id: int) -> InvoiceDetailOut:
     invoice = _invoice(db, invoice_id)
     today = company_today(db, actor.company_id)
     repo = InvoiceRepository(db)
+    if record_expiry(db, invoice, today):
+        repo.save()
     receipts = ReceiptRepository(db)
     emails = ClientEmailRepository(db)
     company = _company(db, invoice.company_id)
@@ -481,6 +542,7 @@ def void(db: Session, actor: User, invoice_id: int, body: InvoiceReasonIn) -> In
     if invoice.status not in InvoiceStatus.OPEN:
         raise Conflict("Only a draft or Ready invoice can be voided")
     party = party_or_404(db, invoice.party_id)
+    record_expiry(db, invoice, company_today(db, actor.company_id))  # an expired invoice stays counted as lost
     invoice.status = InvoiceStatus.VOID
     event(db, invoice, actor, f"Voided: {body.reason.strip()}")
     audit.record_policy(db, actor, AuditAction.INVOICE_VOIDED, label(invoice, party), invoice.id,

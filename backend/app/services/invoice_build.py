@@ -171,6 +171,12 @@ def _name(people_by_id: dict[int, tuple[Assignment, User]], assignment_id: int) 
     return u.full_name or u.email
 
 
+def consultant_names(db: Session, party_id: int) -> dict[int, str]:
+    """{assignment id: the consultant's name} of the party's assignments."""
+    by_id = people(db, party_id)
+    return {a: _name(by_id, a) for a in by_id}
+
+
 def _expense_lines(people_by_id: dict[int, tuple[Assignment, User]], expenses: list[BillableExpenseOut]) -> list[InvoiceLine]:
     return [InvoiceLine(kind=InvoiceLineKind.EXPENSE, assignment_id=x.assignment_id, minutes=0, rate_cents=None,
                         amount_cents=x.billed_cents, held=False, receipt_id=x.receipt_id, cost_cents=x.cost_cents,
@@ -250,6 +256,10 @@ def build(db: Session, actor: User, party_id: int, period_start: date, partial: 
             **({"partial": invoice.partial_reason} if invoice.partial else {})})
         built.append(invoice)
     voided = [i for i in open_invoices if i not in built]
+    if voided:
+        from app.services.invoices import record_expiry  # invoices imports this module
+        for invoice in voided:  # an expiry is kept, even once voided
+            record_expiry(db, invoice, company_today(db, actor.company_id))
     for invoice in voided:  # nothing of its group is left to bill
             invoice.status = InvoiceStatus.VOID
             event(db, invoice, actor, "Voided: nothing of its group is left to bill")
@@ -282,11 +292,16 @@ def to_build(db: Session, actor: User) -> list[PeriodToBuildOut]:
         if first > last:
             continue
         periods: set[Period] = set()
+        whose: dict[Period, set[int]] = defaultdict(set)  # assignment ids with something unbilled
         billed = InvoiceRepository(db).billed_minutes(sorted(by_id), first, last)
         for p in approved_pieces(db, sorted(by_id), first, last, basis="internal"):
             if p.minutes > billed.get((p.assignment_id, p.work_date, p.kind), 0):
-                periods.add(billing_period(db, party.id, p.work_date))
-        periods |= {Period(x.period_start, x.period_end) for x in billable_expenses.unbilled(db, party.id)}
+                period = billing_period(db, party.id, p.work_date)
+                periods.add(period)
+                whose[period].add(p.assignment_id)
+        for x in billable_expenses.unbilled(db, party.id):
+            periods.add(Period(x.period_start, x.period_end))
+            whose[Period(x.period_start, x.period_end)].add(x.assignment_id)
         for period in sorted(periods, key=lambda x: x.start):
             if not can_raise_invoice(period.end, today):
                 continue
@@ -297,6 +312,7 @@ def to_build(db: Session, actor: User) -> list[PeriodToBuildOut]:
             out.append(PeriodToBuildOut(
                 party_id=party.id, client_name=party.name, period_start=period.start, period_end=period.end,
                 minutes=sum(m for p in plans for _, m in p.billable),
+                people=sorted({_name(by_id, a) for a in whose[period] if a in by_id}),
                 amount_cents=sum(line_amount(m, x.rate) for p in plans for x, m in p.billable if x.rate is not None),
                 expense_cents=sum(x.billed_cents for p in plans for x in p.expenses),
                 complete=not gaps, missing=gaps))

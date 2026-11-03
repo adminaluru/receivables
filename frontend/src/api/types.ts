@@ -1230,6 +1230,8 @@ export interface PeriodToBuildOut {
   period_start: string
   period_end: string
   minutes: number
+  /** Whose work it is, by name. */
+  people: string[]
   amount_cents: number
   expense_cents: number
   /** Every day approved and, where required, client-confirmed. */
@@ -1266,6 +1268,12 @@ export interface InvoiceOut {
   due_date: string | null
   /** The client received it ("from receipt" terms: sets the due date). */
   received_on: string | null
+  /** When its client's submission window closed before it was submitted (kept once voided). */
+  expired_at: string | null
+  /** That day, in the company's time zone. */
+  expired_on: string | null
+  /** The consultants on its lines, by name. */
+  people: string[]
   /** Confirmed payments allocated to it. */
   paid_cents: number
   balance_cents: number

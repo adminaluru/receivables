@@ -1,5 +1,6 @@
-// The invoice record (Phase 3 Step 7, simple screen; Step 9 brings it to board 4.7, without the
-// agent parts). Shows the checks, the lines (held lines tinted; every expense line with its receipt,
+// The invoice record (UI spec 4.7, Phase 3 Step 9; the agent parts come in Phase 6): title with the
+// status and the total, the header facts, the lines, the rules applied, then payments, reminders and
+// submissions; on the right, the activity on this invoice, newest first. Shows the checks, the lines (held lines tinted; every expense line with its receipt,
 // to review before Ready), the rules applied, each submission with its PDF exactly as sent and its
 // email draft, and the timeline. Actions follow the lifecycle:
 // Draft → Ready → Submitted → Accepted | Rejected (back to Draft) → Paid; open ones can be voided.
@@ -23,7 +24,8 @@ import { RecordPaymentDialog } from '../components/PaymentParts'
 import { PAYMENT_METHOD, PAYMENT_STATE, invoiceName, message, period } from '../utils/invoices'
 import { AuthFile } from '../components/common'
 import { PageHeader } from '../components/PageHeader'
-import { formatDay, formatMinutes, formatMoney, formatWhen, toIsoDay } from '../utils/format'
+import { formatDay, formatMoney, formatWhen, toIsoDay } from '../utils/format'
+import { font } from '../tokens'
 
 const KIND: Record<string, string> = { regular: 'Regular', overtime: 'Overtime', holiday: 'Holiday', time_off: 'Time off', expense: 'Expense' }
 const day = (iso: string | null) => (iso ? formatDay(iso, { month: 'short', day: 'numeric', year: 'numeric' }) : '—')
@@ -40,12 +42,35 @@ function saveBlob(blob: Blob, name: string) {
 
 const pdfName = (number: string) => `${number.replace(/[^A-Za-z0-9._-]+/g, '_')}.pdf`
 
+const hours = (minutes: number) => (minutes / 60).toFixed(1)
+const HEAD_SX = { '& th': { textTransform: 'uppercase', fontSize: 13, letterSpacing: '0.06em', color: 'text.secondary' } }
+
 function Fact({ label, children }: { label: string, children: ReactNode }) {
   return (
     <Box>
-      <Typography variant="caption" color="text.secondary" sx={{ textTransform: 'uppercase', letterSpacing: 0.5 }}>{label}</Typography>
-      <Typography variant="body2">{children}</Typography>
+      <Typography variant="overline" color="text.secondary">{label}</Typography>
+      <Typography sx={{ fontWeight: 700 }}>{children}</Typography>
     </Box>
+  )
+}
+
+/** One timeline entry: date (mono), who (small caps; the system in teal), what happened. */
+function TimelineEntry({ at, actor, text }: { at: string, actor: string, text: string }) {
+  const person = actor.includes('@')
+  return (
+    <Stack direction="row" spacing={2} sx={{ py: 1.5, borderTop: 1, borderColor: 'divider' }}>
+      <Typography variant="body2" color="text.secondary" sx={{ fontFamily: font.mono, minWidth: 64, whiteSpace: 'nowrap' }}
+        title={formatWhen(at)}>
+        {formatDay(toIsoDay(new Date(at)))}
+      </Typography>
+      <Box sx={{ minWidth: 0 }}>
+        <Typography variant="caption" sx={{ display: 'block', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 700,
+          color: person ? 'text.primary' : 'primary.main', overflowWrap: 'anywhere' }}>
+          {actor || 'System'}
+        </Typography>
+        <Typography variant="body2">{text}</Typography>
+      </Box>
+    </Stack>
   )
 }
 
@@ -53,10 +78,14 @@ function LineRow({ invoice, line }: { invoice: InvoiceDetailOut, line: InvoiceLi
   const money = (cents: number) => formatMoney(cents, invoice.currency)
   const expense = line.kind === 'expense'
   return (
-    <TableRow sx={line.held ? { bgcolor: (t) => alpha(t.palette.warning.main, 0.08), '& td': { color: 'text.secondary' } } : undefined}>
+    <TableRow sx={line.held ? { bgcolor: (t) => alpha(t.palette.error.main, 0.06) } : undefined}>
       <TableCell>
         {line.description}
-        {line.held && <Chip size="small" color="warning" label="Held: above PO cap (awaiting amendment)" sx={{ ml: 1 }} />}
+        {line.held && (
+          <Typography variant="caption" color="error.main" sx={{ display: 'block', fontWeight: 600 }}>
+            Held: above PO cap (awaiting amendment)
+          </Typography>
+        )}
         {expense && (
           <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
             Cost {money(line.cost_cents)}{line.markup_pct && line.markup_pct !== '0' ? ` + ${line.markup_pct}% markup` : ''}
@@ -72,10 +101,10 @@ function LineRow({ invoice, line }: { invoice: InvoiceDetailOut, line: InvoiceLi
           </Box>
         )}
       </TableCell>
-      <TableCell>{KIND[line.kind] ?? line.kind}</TableCell>
-      <TableCell align="right">{expense ? '' : formatMinutes(line.minutes)}</TableCell>
-      <TableCell align="right">{line.rate_cents === null ? (expense ? '' : 'No rate') : money(Number(line.rate_cents))}</TableCell>
-      <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{money(line.amount_cents)}</TableCell>
+      <TableCell sx={{ color: 'text.secondary' }}>{KIND[line.kind] ?? line.kind}</TableCell>
+      <TableCell align="right" sx={{ fontFamily: font.mono }}>{expense ? '' : hours(line.minutes)}</TableCell>
+      <TableCell align="right" sx={{ fontFamily: font.mono }}>{line.rate_cents === null ? (expense ? '' : 'No rate') : money(Number(line.rate_cents))}</TableCell>
+      <TableCell align="right" sx={{ fontFamily: font.mono, whiteSpace: 'nowrap' }}>{money(line.amount_cents)}</TableCell>
     </TableRow>
   )
 }
@@ -407,16 +436,17 @@ export function AdminInvoicePage() {
   const overdue = invoice.display_status === 'overdue'
   return (
     <Stack spacing={3}>
-      <PageHeader title={`${invoiceName(invoice)} · ${invoice.client_name}`} badge={<InvoiceStatusChip invoice={invoice} />}
-        subtitle={(
+      <PageHeader kicker={<>Billing › <Link component={RouterLink} to="/admin/invoices">Invoices</Link> › <b>{invoiceName(invoice)}</b></>}
+        title={`${invoiceName(invoice)} · ${invoice.client_name}`} badge={<InvoiceStatusChip invoice={invoice} />}
+        subtitle={(sent || invoice.held_cents > 0) && (
           <>
-            Total <b>{money(invoice.total_cents)}</b>
-            {sent && <> · paid {money(invoice.paid_cents)} · balance <b>{money(invoice.balance_cents)}</b></>}
-            {invoice.held_cents > 0 && ` · ${money(invoice.held_cents)} held above the PO cap`}
+            {sent && <>Paid {money(invoice.paid_cents)} · balance <b>{money(invoice.balance_cents)}</b></>}
+            {sent && invoice.held_cents > 0 && ' · '}
+            {invoice.held_cents > 0 && `${money(invoice.held_cents)} held above the PO cap`}
           </>
         )}
-        actions={(
-          <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap' }}>
+        actions={<Typography variant="h4" component="p" sx={{ fontFamily: font.mono, fontWeight: 600 }}>{money(invoice.total_cents)}</Typography>} />
+      <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
             {status === 'draft' && (
               <Button variant="contained" disabled={busy || invoice.problems.length > 0}
                 onClick={() => void run(() => api.markInvoiceReady(id), 'Marked Ready: every check passed.')}>
@@ -440,8 +470,7 @@ export function AdminInvoicePage() {
             )}
             {open && <Button disabled={busy} onClick={() => void rebuild()}>Rebuild</Button>}
             {open && <Button color="error" disabled={busy} onClick={() => setDialog('void')}>Void…</Button>}
-          </Stack>
-        )} />
+      </Stack>
       {busy && <LinearProgress />}
       {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
       {notice && <Alert severity="success" onClose={() => setNotice('')}>{notice}</Alert>}
@@ -468,7 +497,7 @@ export function AdminInvoicePage() {
           <Stack spacing={3}>
             <Card>
               <CardContent>
-                <Grid container spacing={2} sx={{ mb: 2 }}>
+                <Grid container spacing={2}>
                   <Grid size={{ xs: 6, sm: 4 }}><Fact label="Bill to">{invoice.client_name}</Fact></Grid>
                   <Grid size={{ xs: 6, sm: 4 }}><Fact label="Period">{period(invoice.period_start, invoice.period_end)}</Fact></Grid>
                   <Grid size={{ xs: 6, sm: 4 }}><Fact label="Purchase order">{invoice.po_number || 'None'}</Fact></Grid>
@@ -495,11 +524,16 @@ export function AdminInvoicePage() {
                   )}
                 </Grid>
                 {invoice.partial && (
-                  <Alert severity="info" sx={{ mb: 2 }}>Built before every day was confirmed: {invoice.partial_reason}</Alert>
+                  <Alert severity="info" sx={{ mt: 2 }}>Built before every day was confirmed: {invoice.partial_reason}</Alert>
                 )}
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardContent>
                 <Typography variant="h6" sx={{ mb: 1 }}>Lines</Typography>
                 <TableContainer>
-                  <Table size="small">
+                  <Table size="small" sx={HEAD_SX}>
                     <TableHead>
                       <TableRow>
                         <TableCell>Description</TableCell>
@@ -512,8 +546,8 @@ export function AdminInvoicePage() {
                     <TableBody>
                       {invoice.lines.map((line) => <LineRow key={line.id} invoice={invoice} line={line} />)}
                       <TableRow>
-                        <TableCell colSpan={4} align="right" sx={{ fontWeight: 600 }}>Total</TableCell>
-                        <TableCell align="right" sx={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{money(invoice.total_cents)}</TableCell>
+                        <TableCell colSpan={4} align="right" sx={{ fontWeight: 700 }}>Total</TableCell>
+                        <TableCell align="right" sx={{ fontFamily: font.mono, fontWeight: 700, whiteSpace: 'nowrap' }}>{money(invoice.total_cents)}</TableCell>
                       </TableRow>
                     </TableBody>
                   </Table>
@@ -524,9 +558,7 @@ export function AdminInvoicePage() {
             <Card>
               <CardContent>
                 <Typography variant="h6" sx={{ mb: 1 }}>Rules applied</Typography>
-                <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
-                  {invoice.rules.map((r) => <Typography component="li" variant="body2" key={r}>{r}</Typography>)}
-                </Box>
+                <Typography color="text.secondary">{invoice.rules.join(' · ')}</Typography>
               </CardContent>
             </Card>
 
@@ -624,18 +656,12 @@ export function AdminInvoicePage() {
         </Grid>
 
         <Grid size={{ xs: 12, lg: 4 }}>
-          <Card>
+          <Card sx={{ position: { lg: 'sticky' }, top: { lg: 16 } }}>
             <CardContent>
               <Typography variant="h6" sx={{ mb: 1 }}>Activity on this invoice</Typography>
-              <Stack spacing={1.5}>
-                {invoice.events.map((e, n) => (
-                  <Box key={n}>
-                    <Typography variant="caption" color="text.secondary" sx={{ fontFamily: 'monospace' }}>{formatWhen(e.at)}</Typography>
-                    <Typography variant="caption" sx={{ display: 'block', textTransform: 'uppercase', letterSpacing: 0.5 }}>{e.actor_email}</Typography>
-                    <Typography variant="body2">{e.text}</Typography>
-                  </Box>
-                ))}
-              </Stack>
+              {invoice.events.length === 0
+                ? <Typography color="text.secondary">Nothing yet.</Typography>
+                : invoice.events.map((e, n) => <TimelineEntry key={n} at={e.at} actor={e.actor_email} text={e.text} />)}
             </CardContent>
           </Card>
         </Grid>

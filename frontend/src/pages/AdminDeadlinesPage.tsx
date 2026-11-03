@@ -1,160 +1,270 @@
-// Billing › Deadlines (Phase 3 Step 7, simple screen; Step 9 brings it to board 4.8 with aging lanes
-// and countdown rings): how many ended periods are ready to build, open invoices against their
-// client's submission window, submitted invoices past their due date, and (Step 8) unbilled work
-// by age in the company's alert buckets.
+// Billing › Deadlines (UI spec 4.8, Phase 3 Step 9). The title states how much unbilled work needs
+// attention. Four tiles: unbilled work (the unbilled aging total), needs attention (periods with
+// something missing and blocked drafts), overdue receivables, and expected this week (the balance
+// of invoices due in the next 7 days). Then unbilled work by age in lanes from the company's aging
+// thresholds: each ended period not yet invoiced, and each invoice not yet sent, with a chip saying
+// what is missing. Client deadlines as countdown rings (only invoices whose client sets a
+// submission window), receivables aging as one stacked bar, and the overdue invoices.
 import { useEffect, useState } from 'react'
 import {
-  Alert, Button, Card, CardContent, Chip, Grid, LinearProgress, Link, Stack, Table, TableBody, TableCell, TableContainer,
-  TableHead, TableRow, Typography,
+  Alert, Box, Card, CardContent, Chip, Grid, LinearProgress, Link, Stack, Table, TableBody, TableCell, TableContainer,
+  TableRow, Typography,
 } from '@mui/material'
 import { Link as RouterLink } from 'react-router-dom'
 import { api } from '../api/client'
 import type { AgingOut, InvoiceOut, PeriodToBuildOut } from '../api/types'
+import { SummaryTile, UsageRing } from '../components/BoardParts'
+import type { Tone } from '../components/BoardParts'
 import { InvoiceStatusChip } from '../components/InvoiceParts'
-import { AgingTable } from '../components/PaymentParts'
-import { invoiceName, message } from '../utils/invoices'
+import { AgingBar } from '../components/PaymentParts'
 import { PageHeader } from '../components/PageHeader'
-import { formatCents, formatDay, formatMoney, parseDay, toIsoDay } from '../utils/format'
+import { addDays, daysBetween, formatDay, formatMoney, formatMoneyShort, parseDay } from '../utils/format'
+import { invoiceName, message } from '../utils/invoices'
+import { font } from '../tokens'
 
-const daysUntil = (iso: string) => Math.round((parseDay(iso).getTime() - parseDay(toIsoDay(new Date())).getTime()) / 86_400_000)
+/** One piece of unbilled work in a lane: an ended period not built yet, or an invoice not sent yet. */
+interface Item {
+  key: string
+  client: string
+  cents: number
+  currency: string
+  periodEnd: string
+  line: string
+  chip: { label: string, tone: Tone }
+  attention: boolean
+  to: string
+}
 
-function Tile({ label, value, detail, tone }: { label: string, value: number, detail: string, tone?: 'warning' | 'error' }) {
+const monthOrRange = (start: string, end: string) => {
+  const s = parseDay(start)
+  const e = parseDay(end)
+  const wholeMonth = s.getDate() === 1 && new Date(e.getFullYear(), e.getMonth(), e.getDate() + 1).getDate() === 1
+    && s.getMonth() === e.getMonth()
+  return wholeMonth ? s.toLocaleDateString('en-US', { month: 'long' }) : `${formatDay(start)} – ${formatDay(end)}`
+}
+const hours = (minutes: number) => `${(minutes / 60).toFixed(1)} h`
+
+function periodItem(p: PeriodToBuildOut): Item {
+  const missing = p.missing.length
+  return {
+    key: `p-${p.party_id}-${p.period_start}`, client: p.client_name, cents: p.amount_cents + p.expense_cents, currency: 'USD',
+    periodEnd: p.period_end, line: [monthOrRange(p.period_start, p.period_end), p.people.join(', '), hours(p.minutes)].filter(Boolean).join(' · '),
+    chip: p.complete ? { label: 'Ready to invoice', tone: 'success' }
+      : { label: missing > 1 ? `${p.missing[0]} (+${missing - 1} more)` : p.missing[0] ?? 'Not every day confirmed', tone: 'warning' },
+    attention: !p.complete, to: '/admin/invoices',
+  }
+}
+
+function invoiceItem(i: InvoiceOut): Item {
+  const blocked = i.problems.length > 0
+  return {
+    key: `i-${i.id}`, client: i.client_name, cents: i.total_cents, currency: i.currency, periodEnd: i.period_end,
+    line: [monthOrRange(i.period_start, i.period_end), i.people.join(', '), invoiceName(i)].filter(Boolean).join(' · '),
+    chip: blocked ? { label: i.problems[0], tone: 'error' }
+      : i.status === 'ready' ? { label: 'Ready to submit', tone: 'success' } : { label: 'Draft: check and mark Ready', tone: 'default' },
+    attention: blocked, to: `/admin/invoices/${i.id}`,
+  }
+}
+
+function chipSx(tone: Tone) {
+  if (tone === 'default') return { fontWeight: 600 }
+  return { bgcolor: `${tone}.light`, color: `${tone}.main`, fontWeight: 700 }
+}
+
+/** The lane thresholds from the unbilled aging labels ("Under 30 days", "30–59 days", …, "90+ days"). */
+const thresholds = (labels: string[]) => labels.slice(1).map((l) => parseInt(l, 10)).filter((n) => Number.isFinite(n))
+const laneTitle = (t: number[], n: number) => {
+  if (t.length === 0) return 'Unbilled'
+  if (n === 0) return `0–${t[0]} days`
+  return n === t.length ? `Over ${t[n - 1]} days` : `${t[n - 1] + 1}–${t[n]} days`
+}
+
+function Lane({ title, items }: { title: string, items: Item[] }) {
+  const total = items.reduce((s, i) => s + i.cents, 0)
   return (
-    <Card sx={{ height: '100%' }}>
+    <Card sx={{ height: '100%', bgcolor: 'background.default', boxShadow: 'none', border: 1, borderColor: 'divider' }}>
       <CardContent>
-        <Typography variant="body2" color="text.secondary">{label}</Typography>
-        <Typography variant="h4" color={value > 0 && tone ? `${tone}.main` : 'text.primary'}>{value}</Typography>
-        <Typography variant="caption" color="text.secondary">{detail}</Typography>
+        <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'baseline', mb: 1.5 }}>
+          <Typography sx={{ fontWeight: 700 }}>{title}</Typography>
+          {items.length > 0 && (
+            <Typography variant="caption" color="text.secondary">
+              {items.length} item{items.length === 1 ? '' : 's'} · {formatMoneyShort(total)}
+            </Typography>
+          )}
+        </Stack>
+        {items.length === 0
+          ? (
+            <Box sx={{ border: '1px dashed', borderColor: 'divider', borderRadius: 3, py: 2.5, textAlign: 'center' }}>
+              <Typography color="text.secondary">Nothing here</Typography>
+            </Box>
+          )
+          : (
+            <Stack spacing={1.5}>
+              {items.map((i) => (
+                <Card key={i.key} sx={{ borderRadius: 3 }}>
+                  <CardContent sx={{ '&:last-child': { pb: 2 } }}>
+                    <Stack direction="row" spacing={1} sx={{ justifyContent: 'space-between' }}>
+                      <Link component={RouterLink} to={i.to} underline="hover" sx={{ fontWeight: 700, color: 'text.primary' }}>{i.client}</Link>
+                      <Typography sx={{ fontFamily: font.mono, fontWeight: 600 }}>{formatMoneyShort(i.cents, i.currency)}</Typography>
+                    </Stack>
+                    <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>{i.line}</Typography>
+                    <Chip size="small" label={i.chip.label} sx={{ ...chipSx(i.chip.tone), maxWidth: '100%' }} />
+                  </CardContent>
+                </Card>
+              ))}
+            </Stack>
+          )}
       </CardContent>
     </Card>
   )
 }
 
-function Countdown({ days }: { days: number }) {
-  if (days < 0) return <Chip size="small" color="error" label={`Closed ${-days} day${days === -1 ? '' : 's'} ago`} />
-  return <Chip size="small" color={days <= 3 ? 'warning' : 'default'} label={days === 0 ? 'Closes today' : `${days} day${days === 1 ? '' : 's'} left`} />
+function DeadlineRing({ invoice, today }: { invoice: InvoiceOut, today: string }) {
+  const deadline = invoice.submission_deadline as string
+  const left = daysBetween(today, deadline)
+  const windowDays = Math.max(1, daysBetween(invoice.period_end, deadline))
+  const tone: Tone = left <= 7 ? 'error' : left <= 14 ? 'warning' : 'success'
+  return (
+    <Stack direction="row" spacing={2.5} sx={{ alignItems: 'center' }}>
+      <UsageRing percent={left < 0 ? 100 : (left / windowDays) * 100} tone={tone} size={84} label={(
+        <Box>
+          <Typography sx={{ fontFamily: font.mono, fontWeight: 700, fontSize: 20, lineHeight: 1 }}>{Math.max(0, left)}</Typography>
+          <Typography variant="caption" color="text.secondary">{left < 0 ? 'closed' : left === 1 ? 'day left' : 'days left'}</Typography>
+        </Box>
+      )} />
+      <Box>
+        <Typography sx={{ fontWeight: 700 }}>
+          {invoice.client_name} · <Link component={RouterLink} to={`/admin/invoices/${invoice.id}`}>{invoiceName(invoice)}</Link>
+        </Typography>
+        <Typography color="text.secondary">
+          {left < 0
+            ? `${monthOrRange(invoice.period_start, invoice.period_end)} had to be invoiced by ${formatDay(deadline)}.`
+            : `${monthOrRange(invoice.period_start, invoice.period_end)} must be invoiced by ${formatDay(deadline)}.`}
+        </Typography>
+      </Box>
+    </Stack>
+  )
 }
 
 export function AdminDeadlinesPage() {
   const [periods, setPeriods] = useState<PeriodToBuildOut[] | null>(null)
   const [invoices, setInvoices] = useState<InvoiceOut[] | null>(null)
   const [unbilled, setUnbilled] = useState<AgingOut | null>(null)
+  const [receivables, setReceivables] = useState<AgingOut | null>(null)
   const [error, setError] = useState('')
 
   useEffect(() => {
-    Promise.all([api.periodsToBuild(), api.invoices(), api.unbilledAging()])
-      .then(([p, i, u]) => { setPeriods(p); setInvoices(i); setUnbilled(u) })
+    Promise.all([api.periodsToBuild(), api.invoices(), api.unbilledAging(), api.receivablesAging()])
+      .then(([p, i, u, r]) => { setPeriods(p); setInvoices(i); setUnbilled(u); setReceivables(r) })
       .catch((e) => setError(message(e, 'Could not load the deadlines')))
   }, [])
 
   if (error) return <Alert severity="error">{error}</Alert>
-  if (!periods || !invoices || !unbilled) return <LinearProgress />
-  const ready = periods.filter((p) => p.complete)
-  const waiting = periods.filter((p) => !p.complete)
+  if (!periods || !invoices || !unbilled || !receivables) return <LinearProgress />
+  const today = unbilled.as_of  // the company's today, from the server
+
+  const items = [
+    ...periods.map(periodItem),
+    ...invoices.filter((i) => i.status === 'draft' || i.status === 'ready').map(invoiceItem),
+  ].sort((a, b) => a.periodEnd.localeCompare(b.periodEnd))
+  const t = thresholds(unbilled.labels)
+  const lanes = Array.from({ length: t.length + 1 }, (_, n) => items.filter((i) => {
+    const age = Math.max(0, daysBetween(i.periodEnd, today))
+    return t.filter((x) => age > x).length === n
+  }))
+
+  const unbilledCents = unbilled.totals.reduce((s, r) => s + r.total_cents, 0)
+  const attention = items.filter((i) => i.attention)
+  const attentionCents = attention.reduce((s, i) => s + i.cents, 0)
+  const outstanding = invoices.filter((i) => (i.status === 'submitted' || i.status === 'accepted') && i.balance_cents > 0)
+  const outstandingCents = outstanding.reduce((s, i) => s + i.balance_cents, 0)
+  const overdue = outstanding.filter((i) => i.display_status === 'overdue')
+  const overdueCents = overdue.reduce((s, i) => s + i.balance_cents, 0)
+  const weekEnd = addDays(today, 6)
+  const expected = outstanding.filter((i) => i.due_date && i.due_date >= today && i.due_date <= weekEnd)
+  const expectedCents = expected.reduce((s, i) => s + i.balance_cents, 0)
+  const clients = new Set(items.map((i) => i.client)).size
   const windows = invoices
     .filter((i) => i.submission_deadline && ['draft', 'blocked', 'ready', 'expired'].includes(i.display_status))
     .sort((a, b) => (a.submission_deadline as string).localeCompare(b.submission_deadline as string))
-  const overdue = invoices.filter((i) => i.display_status === 'overdue')
-  const closingSoon = windows.filter((i) => daysUntil(i.submission_deadline as string) <= 7).length
+  const late = overdue.map((i) => daysBetween(i.due_date as string, today)).sort((a, b) => a - b)
 
   return (
     <Stack spacing={3}>
-      <PageHeader title="Deadlines" subtitle="What is ready to bill, which client windows are closing, and what is overdue." />
+      <PageHeader
+        title={attentionCents > 0 ? `${formatMoneyShort(attentionCents)} of unbilled work needs attention` : 'Nothing unbilled needs attention'}
+        subtitle="Aging is counted from the end of each billing period. Client deadlines appear only where a contract sets one." />
       <Grid container spacing={2}>
-        <Grid size={{ xs: 6, md: 3 }}>
-          <Tile label="Periods ready to build" value={ready.length}
-            detail={`${formatCents(ready.reduce((s, p) => s + p.amount_cents + p.expense_cents, 0))} to invoice`} />
+        <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+          <SummaryTile label="Unbilled work" value={formatMoneyShort(unbilledCents)} mono fraction={unbilledCents ? 1 : 0} tone="success"
+            detail={`${items.length} item${items.length === 1 ? '' : 's'} across ${clients} client${clients === 1 ? '' : 's'}`} />
         </Grid>
-        <Grid size={{ xs: 6, md: 3 }}>
-          <Tile label="Waiting for confirmation" value={waiting.length} tone="warning" detail="Ended, not every day confirmed" />
+        <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+          <SummaryTile label="Needs attention" value={formatMoneyShort(attentionCents)} mono tone={attentionCents ? 'error' : 'default'}
+            fraction={unbilledCents ? attentionCents / unbilledCents : 0}
+            detail={attention.length ? 'Confirmations, a PO amendment or a failed check' : 'Nothing missing'} />
         </Grid>
-        <Grid size={{ xs: 6, md: 3 }}>
-          <Tile label="Client windows closing" value={closingSoon} tone="warning" detail="Open invoices due to submit within 7 days" />
+        <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+          <SummaryTile label="Overdue receivables" value={formatMoneyShort(overdueCents)} mono tone={overdueCents ? 'warning' : 'default'}
+            fraction={outstandingCents ? overdueCents / outstandingCents : 0}
+            detail={overdue.length ? `${overdue.length} invoice${overdue.length === 1 ? '' : 's'} · ${late.join(' and ')} days` : 'Nothing overdue'} />
         </Grid>
-        <Grid size={{ xs: 6, md: 3 }}>
-          <Tile label="Overdue invoices" value={overdue.length} tone="error" detail="Submitted, past the due date" />
+        <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+          <SummaryTile label="Expected this week" value={formatMoneyShort(expectedCents)} mono tone="success"
+            fraction={outstandingCents ? expectedCents / outstandingCents : 0}
+            detail={expected.length
+              ? expected.slice(0, 2).map((i) => `${i.client_name} · due ${formatDay(i.due_date as string)}`).join(', ') + (expected.length > 2 ? ` +${expected.length - 2}` : '')
+              : 'Nothing due in the next 7 days'} />
         </Grid>
       </Grid>
 
-      <Card>
-        <CardContent>
-          <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center', mb: 1 }}>
-            <Typography variant="h6">Ready to build</Typography>
-            <Button component={RouterLink} to="/admin/invoices" size="small">Go to Invoices</Button>
-          </Stack>
-          {periods.length === 0
-            ? <Typography color="text.secondary">Nothing left to bill for ended periods.</Typography>
-            : (
-              <Typography variant="body2">
-                {ready.length} period{ready.length === 1 ? ' is' : 's are'} fully confirmed and ready to build
-                {waiting.length > 0 && `; ${waiting.length} more ${waiting.length === 1 ? 'has' : 'have'} days still waiting for confirmation`}.
-              </Typography>
-            )}
-        </CardContent>
-      </Card>
+      <Box>
+        <Typography variant="overline" color="text.secondary">Unbilled work by age</Typography>
+        <Grid container spacing={2} sx={{ mt: 0.5 }}>
+          {lanes.map((laneItems, n) => (
+            <Grid key={n} size={{ xs: 12, sm: 6, md: 12 / lanes.length }}>
+              <Lane title={laneTitle(t, n)} items={laneItems} />
+            </Grid>
+          ))}
+        </Grid>
+      </Box>
 
-      <Card>
-        <CardContent>
-          <Typography variant="h6" sx={{ mb: 1 }}>Client submission windows</Typography>
-          {windows.length === 0
-            ? <Typography color="text.secondary">No open invoice has a client deadline.</Typography>
-            : (
-              <TableContainer>
-                <Table size="small">
-                  <TableHead>
-                    <TableRow>
-                      <TableCell>Client</TableCell>
-                      <TableCell>Invoice</TableCell>
-                      <TableCell>Submit by</TableCell>
-                      <TableCell />
-                      <TableCell>Status</TableCell>
-                    </TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {windows.map((i) => (
-                      <TableRow key={i.id}>
-                        <TableCell>{i.client_name}</TableCell>
-                        <TableCell sx={{ fontFamily: 'monospace' }}>
-                          <Link component={RouterLink} to={`/admin/invoices/${i.id}`}>{invoiceName(i)}</Link>
-                        </TableCell>
-                        <TableCell>{formatDay(i.submission_deadline as string)}</TableCell>
-                        <TableCell><Countdown days={daysUntil(i.submission_deadline as string)} /></TableCell>
-                        <TableCell><InvoiceStatusChip invoice={i} /></TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </TableContainer>
-            )}
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardContent>
-          <Typography variant="h6" sx={{ mb: 1 }}>Unbilled work</Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-            Approved hours and billable expenses not yet on an invoice sent to the client, by days since their billing
-            period ended. Drafts still count as unbilled.
-          </Typography>
-          <AgingTable aging={unbilled} unbilled />
-        </CardContent>
-      </Card>
+      <Grid container spacing={2}>
+        <Grid size={{ xs: 12, md: 6 }}>
+          <Card sx={{ height: '100%' }}>
+            <CardContent>
+              <Typography variant="h6" sx={{ mb: 2 }}>Client deadlines</Typography>
+              {windows.length === 0
+                ? <Typography color="text.secondary">No invoice waiting to go out has a client deadline.</Typography>
+                : <Stack spacing={2.5}>{windows.map((i) => <DeadlineRing key={i.id} invoice={i} today={today} />)}</Stack>}
+            </CardContent>
+          </Card>
+        </Grid>
+        <Grid size={{ xs: 12, md: 6 }}>
+          <Card sx={{ height: '100%' }}>
+            <CardContent>
+              <Typography variant="h6" sx={{ mb: 2 }}>Receivables aging</Typography>
+              <AgingBar aging={receivables} />
+            </CardContent>
+          </Card>
+        </Grid>
+      </Grid>
 
       {overdue.length > 0 && (
         <Card>
           <CardContent>
-            <Typography variant="h6" sx={{ mb: 1 }}>Overdue</Typography>
+            <Typography variant="h6" sx={{ mb: 1 }}>Overdue invoices</Typography>
             <TableContainer>
               <Table size="small">
                 <TableBody>
                   {overdue.map((i) => (
                     <TableRow key={i.id}>
-                      <TableCell>{i.client_name}</TableCell>
-                      <TableCell sx={{ fontFamily: 'monospace' }}>
+                      <TableCell sx={{ fontWeight: 600 }}>{i.client_name}</TableCell>
+                      <TableCell sx={{ fontFamily: font.mono }}>
                         <Link component={RouterLink} to={`/admin/invoices/${i.id}`}>{invoiceName(i)}</Link>
                       </TableCell>
                       <TableCell>Due {formatDay(i.due_date as string)}</TableCell>
-                      <TableCell align="right">{formatMoney(i.balance_cents, i.currency)}</TableCell>
+                      <TableCell align="right" sx={{ fontFamily: font.mono }}>{formatMoney(i.balance_cents, i.currency)}</TableCell>
                       <TableCell><InvoiceStatusChip invoice={i} /></TableCell>
                     </TableRow>
                   ))}

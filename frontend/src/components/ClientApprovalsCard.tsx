@@ -1,4 +1,4 @@
-// Client approvals (Phase 3 Step 5): a simple working screen; Step 9 brings it to the board design.
+// Client approvals (Phase 3 Step 5), shown as the "Waiting on clients" column of Work › Approvals (Step 9).
 // Weeks with internally approved hours wait to be requested; a request goes to the client's
 // default approval recipients with a one-click link (portal clients get no email). Reminders are
 // automatic. An admin records what came back (with evidence), then confirms: refused while the
@@ -6,12 +6,13 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
-  Alert, Box, Button, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle, LinearProgress,
-  MenuItem, Stack, Tab, Table, TableBody, TableCell, TableHead, TableRow, Tabs, TextField, Typography,
+  Alert, Box, Button, Card, CardActionArea, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle, LinearProgress,
+  MenuItem, Stack, Table, TableBody, TableCell, TableRow, TextField, Typography,
 } from '@mui/material'
 import { api } from '../api/client'
 import type { ApprovalChannel, ApprovalToRequestOut, ClientApprovalOut, ContactOut } from '../api/types'
-import { formatDay, formatWhen } from '../utils/format'
+import { daysBetween, formatDay, formatWhen, toIsoDay } from '../utils/format'
+import { FilterChips } from './BoardParts'
 
 const message = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback)
 const hours = (minutes: number) => `${Number((minutes / 60).toFixed(2))} h`
@@ -22,16 +23,50 @@ const STATUS_COLOR = {
   requested: 'info', reminded: 'info', received: 'warning', confirmed: 'success', disputed: 'error', withdrawn: 'default',
 } as const
 
-type View = 'to_request' | 'open' | 'confirmed' | 'all'
+type View = 'open' | 'confirmed' | 'all'
+const WAIT_ALERT_DAYS = 7
 
+/** The 3-step bar: requested → reminded or received → confirmed. */
+function Steps({ a, late }: { a: ClientApprovalOut, late: boolean }) {
+  const reached = a.status === 'confirmed' ? 3 : a.status === 'received' || a.status === 'reminded' || a.status === 'disputed' ? 2 : 1
+  const color = (n: number) => {
+    if (n > reached) return 'divider'
+    if (n === 2 && (late || a.status === 'disputed')) return a.status === 'disputed' ? 'error.main' : 'warning.main'
+    return 'primary.main'
+  }
+  return (
+    <Stack direction="row" spacing={0.5} sx={{ my: 1.5 }} aria-label={`Step ${reached} of 3`}>
+      {[1, 2, 3].map((n) => <Box key={n} sx={{ flex: 1, height: 6, borderRadius: 3, bgcolor: color(n) }} />)}
+    </Stack>
+  )
+}
+
+function statusLine(a: ClientApprovalOut, today: string): { text: string, tone: 'default' | 'success' | 'warning' | 'error' } {
+  const waited = daysBetween(a.requested_at.slice(0, 10), today)
+  switch (a.status) {
+    case 'confirmed': return { text: `Confirmed${a.confirmed_at ? ` ${formatDay(a.confirmed_at.slice(0, 10))}` : ''}${a.approver_name ? ` · ${a.approver_name}` : ''}`, tone: 'success' }
+    case 'received': return { text: `Received${a.received_at ? ` ${formatDay(a.received_at.slice(0, 10))}` : ''} · open it to confirm`, tone: 'success' }
+    case 'disputed': return { text: 'The client disputes these hours', tone: 'error' }
+    case 'withdrawn': return { text: 'Withdrawn', tone: 'default' }
+    default: {
+      const reminders = a.reminders_sent ? ` · ${a.reminders_sent} reminder${a.reminders_sent > 1 ? 's' : ''} sent` : ''
+      return waited > WAIT_ALERT_DAYS
+        ? { text: `Waiting ${waited} days${reminders}`, tone: 'error' }
+        : { text: `Request sent ${formatDay(a.requested_at.slice(0, 10))}${reminders}`, tone: 'default' }
+    }
+  }
+}
+
+/** Work › Approvals, right column (UI spec 4.3): weeks to request, then one card per client approval. */
 export function ClientApprovalsCard() {
-  const [view, setView] = useState<View>('to_request')
+  const [view, setView] = useState<View>('open')
   const [weeks, setWeeks] = useState<ApprovalToRequestOut[] | null>(null)
   const [approvals, setApprovals] = useState<ClientApprovalOut[] | null>(null)
   const [open, setOpen] = useState<ClientApprovalOut | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
+  const [today] = useState(() => toIsoDay(new Date()))
 
   const load = useCallback(() => {
     Promise.all([api.approvalWeeksToRequest(), api.clientApprovals()])
@@ -57,80 +92,76 @@ export function ClientApprovalsCard() {
     }
   }
 
-  const shown = (approvals ?? []).filter((a) => view === 'all'
-    || (view === 'confirmed' ? a.status === 'confirmed' : !['confirmed', 'withdrawn'].includes(a.status)))
+  const isOpen = (a: ClientApprovalOut) => !['confirmed', 'withdrawn'].includes(a.status)
+  const list = approvals ?? []
+  const shown = list.filter((a) => view === 'all' || (view === 'confirmed' ? a.status === 'confirmed' : isOpen(a)))
   return (
-    <Card>
-      <CardContent>
-        <Typography variant="h6">Client approvals</Typography>
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-          Clients confirm the hours you approved. Confirmed hours are what POs and invoices count.
-        </Typography>
-        <Tabs value={view} onChange={(_, v: View) => setView(v)} sx={{ mb: 1.5 }}>
-          <Tab value="to_request" label={`To request${weeks ? ` (${weeks.length})` : ''}`} />
-          <Tab value="open" label="Waiting" />
-          <Tab value="confirmed" label="Confirmed" />
-          <Tab value="all" label="All" />
-        </Tabs>
-        {error && <Alert severity="error" sx={{ mb: 1.5 }} onClose={() => setError('')}>{error}</Alert>}
-        {notice && <Alert severity="success" sx={{ mb: 1.5 }} onClose={() => setNotice('')}>{notice}</Alert>}
-        {(weeks === null || approvals === null) && !error && <LinearProgress />}
-        {view === 'to_request' && weeks && (weeks.length === 0
-          ? <Typography color="text.secondary">Nothing to request: every approved week has a client approval.</Typography>
-          : (
-            <Table size="small">
-              <TableHead>
-                <TableRow><TableCell>Person</TableCell><TableCell>Client</TableCell><TableCell>Week</TableCell>
-                  <TableCell align="right">Hours</TableCell><TableCell>Channel</TableCell><TableCell /></TableRow>
-              </TableHead>
-              <TableBody>
-                {weeks.map((w) => (
-                  <TableRow key={`${w.assignment_id}-${w.start_date}`}>
-                    <TableCell>{w.user_name}</TableCell>
-                    <TableCell>{w.party_name}</TableCell>
-                    <TableCell sx={{ whiteSpace: 'nowrap' }}>{range(w)}</TableCell>
-                    <TableCell align="right" sx={{ fontFamily: 'monospace' }}>{both(w.regular_minutes, w.overtime_minutes)}</TableCell>
-                    <TableCell>{CHANNELS[w.channel]}</TableCell>
-                    <TableCell align="right">
-                      <Button size="small" variant="outlined" disabled={busy} onClick={() => void requestWeek(w)}>
-                        {w.channel === 'portal' ? 'Track' : 'Send request'}
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          ))}
-        {view !== 'to_request' && approvals && (shown.length === 0
-          ? <Typography color="text.secondary">None.</Typography>
-          : (
-            <Table size="small">
-              <TableHead>
-                <TableRow><TableCell>Person</TableCell><TableCell>Client</TableCell><TableCell>Week</TableCell>
-                  <TableCell align="right">Hours</TableCell><TableCell>Status</TableCell></TableRow>
-              </TableHead>
-              <TableBody>
-                {shown.map((a) => (
-                  <TableRow key={a.id} hover sx={{ cursor: 'pointer' }} onClick={() => setOpen(a)}>
-                    <TableCell>{a.user_name}</TableCell>
-                    <TableCell>{a.party_name}<Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>{CHANNELS[a.channel]}</Typography></TableCell>
-                    <TableCell sx={{ whiteSpace: 'nowrap' }}>{range(a)}</TableCell>
-                    <TableCell align="right" sx={{ fontFamily: 'monospace' }}>{both(a.internal_regular_minutes, a.internal_overtime_minutes)}</TableCell>
-                    <TableCell>
-                      <Stack direction="row" spacing={0.5} sx={{ flexWrap: 'wrap', rowGap: 0.5 }}>
-                        <Chip size="small" color={STATUS_COLOR[a.status]} label={a.status} />
-                        {a.reminders_sent > 0 && <Chip size="small" variant="outlined" label={`${a.reminders_sent} reminder${a.reminders_sent > 1 ? 's' : ''}`} />}
-                        {a.problems.length > 0 && a.client_regular_minutes !== null && <Chip size="small" color="warning" label="Check" />}
-                      </Stack>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          ))}
-      </CardContent>
+    <Stack spacing={1.5}>
+      <Typography variant="overline" color="text.secondary">Waiting on clients</Typography>
+      {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
+      {notice && <Alert severity="success" onClose={() => setNotice('')}>{notice}</Alert>}
+      {(weeks === null || approvals === null) && !error && <LinearProgress />}
+
+      {weeks && weeks.length > 0 && (
+        <Card>
+          <CardContent>
+            <Typography sx={{ fontWeight: 700, mb: 1 }}>To request ({weeks.length})</Typography>
+            <Stack spacing={1}>
+              {weeks.map((w) => (
+                <Stack key={`${w.assignment_id}-${w.start_date}`} direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+                  <Box sx={{ flex: 1, minWidth: 0 }}>
+                    <Typography variant="body2" sx={{ fontWeight: 600 }}>{w.party_name} · {CHANNELS[w.channel]}</Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      {w.user_name} · {range(w)} · {both(w.regular_minutes, w.overtime_minutes)}
+                    </Typography>
+                  </Box>
+                  <Button size="small" variant="outlined" disabled={busy} onClick={() => void requestWeek(w)}>
+                    {w.channel === 'portal' ? 'Track' : 'Send request'}
+                  </Button>
+                </Stack>
+              ))}
+            </Stack>
+          </CardContent>
+        </Card>
+      )}
+
+      {approvals && (
+        <FilterChips value={view} onChange={setView} options={[
+          { key: 'open', label: 'Waiting', count: list.filter(isOpen).length },
+          { key: 'confirmed', label: 'Confirmed', count: list.filter((a) => a.status === 'confirmed').length },
+          { key: 'all', label: 'All', count: list.length },
+        ]} />
+      )}
+      {approvals && shown.length === 0 && (
+        <Typography color="text.secondary">{view === 'open' ? 'Nothing waiting on clients.' : 'None.'}</Typography>
+      )}
+      {shown.map((a) => {
+        const line = statusLine(a, today)
+        const late = line.tone === 'error' && a.status !== 'disputed'
+        return (
+          <Card key={a.id}>
+            <CardActionArea onClick={() => setOpen(a)}>
+              <CardContent>
+                <Stack direction="row" spacing={1} sx={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                  <Typography variant="h6">{a.party_name}</Typography>
+                  <Chip size="small" label={CHANNELS[a.channel]} />
+                </Stack>
+                <Typography color="text.secondary">
+                  {a.user_name} · {range(a)} · {both(a.internal_regular_minutes, a.internal_overtime_minutes)}
+                </Typography>
+                <Steps a={a} late={late} />
+                <Typography variant="body2" sx={{ fontWeight: 600,
+                  color: line.tone === 'error' ? 'error.main' : line.tone === 'success' ? 'success.main' : 'text.secondary' }}>
+                  {line.text}
+                  {a.problems.length > 0 && a.client_regular_minutes !== null && ' · check the hours'}
+                </Typography>
+              </CardContent>
+            </CardActionArea>
+          </Card>
+        )
+      })}
       {open && <ApprovalDialog approval={open} onClose={() => setOpen(null)} onChanged={(a) => { setOpen(a); load() }} />}
-    </Card>
+    </Stack>
   )
 }
 

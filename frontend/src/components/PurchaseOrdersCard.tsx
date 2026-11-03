@@ -1,4 +1,4 @@
-// Purchase orders (Phase 3 Step 4): a simple working screen; Step 9 brings it to the board design.
+// Purchase orders (Phase 3 Step 4), under the assignment cards and on each client page (Step 9).
 // A PO has one cap shared by its assignments, used up in date order by approved hours; what lies
 // beyond it is held (or blocked, by the client's policy) until the PO is amended. Amendments are
 // new versions with visible history. The net terms and rate printed on the PO are compared with the
@@ -41,15 +41,20 @@ const hoursToMinutes = (value: string): number | null => {
   return value.trim() !== '' && Number.isFinite(n) && n >= 0 ? Math.round(n * 60) : null
 }
 
-export function PurchaseOrdersCard({ parties, assignments }: { parties: Party[], assignments: Assignment[] }) {
-  const [pos, setPos] = useState<PoOut[] | null>(null)
+/** Every PO, or one client's (`partyId`). `onLoaded` gets every PO each time they load (the cards use them). */
+export function PurchaseOrdersCard({ parties, assignments, partyId, onLoaded }: {
+  parties: Party[], assignments: Assignment[], partyId?: number, onLoaded?: (pos: PoOut[]) => void
+}) {
+  const [all, setPos] = useState<PoOut[] | null>(null)
+  const pos = all && partyId !== undefined ? all.filter((p) => p.party_id === partyId) : all
   const [error, setError] = useState('')
   const [adding, setAdding] = useState(false)
   const [open, setOpen] = useState<number | null>(null)
 
   const load = useCallback(() => {
-    api.purchaseOrders().then(setPos).catch((e) => setError(message(e, 'Could not load the purchase orders')))
-  }, [])
+    api.purchaseOrders().then((p) => { setPos(p); onLoaded?.(p) })
+      .catch((e) => setError(message(e, 'Could not load the purchase orders')))
+  }, [onLoaded])
   useEffect(() => { load() }, [load])
 
   return (
@@ -115,7 +120,7 @@ export function PurchaseOrdersCard({ parties, assignments }: { parties: Party[],
         )}
       </CardContent>
       {adding && (
-        <NewPoDialog parties={parties} assignments={assignments} onClose={() => setAdding(false)}
+        <NewPoDialog parties={parties} assignments={assignments} partyId={partyId} onClose={() => setAdding(false)}
           onSaved={(po) => { setAdding(false); load(); setOpen(po.id) }} />
       )}
       {open !== null && (
@@ -145,10 +150,10 @@ function AssignmentPicker({ value, options, onChange }: {
   )
 }
 
-function NewPoDialog({ parties, assignments, onClose, onSaved }: {
-  parties: Party[], assignments: Assignment[], onClose: () => void, onSaved: (po: PoDetailOut) => void
+function NewPoDialog({ parties, assignments, partyId: preset, onClose, onSaved }: {
+  parties: Party[], assignments: Assignment[], partyId?: number, onClose: () => void, onSaved: (po: PoDetailOut) => void
 }) {
-  const [partyId, setPartyId] = useState(0)
+  const [partyId, setPartyId] = useState(preset ?? 0)
   const [number, setNumber] = useState('')
   const [capType, setCapType] = useState<CapType>('hours')
   const [capHours, setCapHours] = useState('')

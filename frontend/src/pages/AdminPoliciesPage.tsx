@@ -102,7 +102,7 @@ function ScopeList({ scopes, selected, openParty, onSelect }: {
         CLIENTS
       </Typography>
       {scopes.parties.length === 0 && (
-        <Typography variant="body2" color="text.secondary">No clients yet. Add them under Billing › Clients and assignments.</Typography>
+        <Typography variant="body2" color="text.secondary">No clients yet. Add them under Billing › Assignments and POs.</Typography>
       )}
       {scopes.parties.map((p) => (
         <Stack key={p.scope_id} spacing={1}>

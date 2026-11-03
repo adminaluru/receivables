@@ -37,7 +37,7 @@ OPEN_ITEM_DAYS = 120
 MAX_LISTED = 200
 APPROXIMATE_NOTE = ("Approximate: some hours have no client yet and the person is on overlapping assignments, so "
                     "they can't be split between clients. Those items are marked and left out of the totals. "
-                    "Assign the hours under Billing › Clients and assignments.")
+                    "Assign the hours under Billing › Assignments and POs.")
 _LONGEST_PERIOD = 31  # days: periods that ended in the window started at most this long before it
 _BIG = 10_000         # impact of a date appearing or disappearing (e.g. "no deadline" → a date)
 _KINDS = ("regular", "overtime", "holiday", "time_off")

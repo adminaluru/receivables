@@ -127,7 +127,7 @@ export function ProfileAssignmentForm({ userId }: { userId: number }) {
             {readOnly && (
               <Alert severity="info">
                 Client details come from the employee’s assignment and the client’s contacts. Change them on the
-                Clients and assignments page.
+                Assignments and POs page (under Billing).
               </Alert>
             )}
             <Group title="Client assignment">

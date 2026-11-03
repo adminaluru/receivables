@@ -1,7 +1,9 @@
 // Home after sign-in (/home), for every role. Real data only. Consultants get the "This week" home
 // (UI spec 4.1) with this month's overview under it; admins and the owner see what is waiting for them
-// and recent activity (4.2, until the agent inbox), plus payments awaiting their second-person check
-// by someone other than whoever recorded them (Phase 3 Step 8). Panels for features that don't exist
+// and recent activity (4.2, until the agent inbox), "At a glance" (Phase 3 Step 9: unbilled work at
+// risk, overdue receivables, client approvals waiting, invoices lost to missed deadlines this year,
+// the pilot's key metric P5-03), plus payments awaiting their second-person
+// check by someone other than whoever recorded them (Phase 3 Step 8). Panels for features that don't exist
 // yet are left out rather than shown with made-up numbers.
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
@@ -9,7 +11,7 @@ import { Alert, Box, Button, Card, CardContent, LinearProgress, Skeleton, Stack,
 import { Link as RouterLink } from 'react-router-dom'
 import { api } from '../api/client'
 import type {
-  ActivityEvent, AdvanceSummary, FeedItem, PaymentOut, PendingCounts, ReceiptOut, TimesheetDay, TimesheetStatus, TimesheetWeek,
+  ActivityEvent, AdvanceSummary, AgingOut, FeedItem, PaymentOut, PendingCounts, ReceiptOut, TimesheetDay, TimesheetStatus, TimesheetWeek,
   UserOut,
 } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
@@ -18,8 +20,9 @@ import { StatusChip, SubmittedChip, TimesheetStatusChip } from '../components/co
 import { MonthlyOverviewView } from '../components/MonthlyOverviewView'
 import { activityLabel } from '../utils/activity'
 import {
-  addDays, ENTRY_TYPE_LABEL, formatCents, formatDay, formatMoney, formatWhen, parseDay, toIsoDay, weekdayShort,
+  addDays, ENTRY_TYPE_LABEL, formatCents, formatDay, formatMoney, formatMoneyShort, formatWhen, parseDay, toIsoDay, weekdayShort,
 } from '../utils/format'
+import { font } from '../tokens'
 
 const RECENT = 6
 
@@ -236,6 +239,54 @@ function EmployeeHome({ onWaiting }: { onWaiting: (n: number) => void }) {
 }
 
 // ---------------------------------------------------------------- admins
+/** Sum of the aging cells from bucket `from` on, per currency, rounded ("$22,800 + €1,200"). */
+function agingFrom(aging: AgingOut, from: number): { text: string, any: boolean } {
+  const parts = aging.totals.map((t) => ({ c: t.cents.slice(from).reduce((s, x) => s + x, 0), currency: t.currency })).filter((x) => x.c > 0)
+  return { text: parts.length ? parts.map((x) => formatMoneyShort(x.c, x.currency)).join(' + ') : formatMoneyShort(0), any: parts.length > 0 }
+}
+
+/** "At a glance" (UI spec 4.2): a few company figures, each linking to its page. */
+function AtAGlance() {
+  const [rows, setRows] = useState<{ label: string, value: string, tone: 'error' | 'warning' | 'default', to: string }[] | null>(null)
+  useEffect(() => {
+    Promise.all([api.unbilledAging(), api.receivablesAging(), api.clientApprovals(), api.invoices()])
+      .then(([unbilled, receivables, approvals, invoices]) => {
+      // At risk: unbilled past the first aging threshold. Overdue: past the due date (after "No due date yet" and "Not yet due").
+      const risk = agingFrom(unbilled, 1)
+      const overdue = agingFrom(receivables, 2)
+      const waiting = approvals.filter((a) => !['confirmed', 'withdrawn'].includes(a.status)).length
+      // Only invoices that reached Expired (the client's window closed before submission), this
+      // calendar year in the company's time zone; voids for corrections or resubmission don't count.
+      const year = unbilled.as_of.slice(0, 4)
+      const lost = invoices.filter((i) => i.expired_on?.startsWith(year)).length
+      setRows([
+        { label: 'Unbilled work at risk', value: risk.text, tone: risk.any ? 'error' : 'default', to: '/admin/deadlines' },
+        { label: 'Overdue receivables', value: overdue.text, tone: overdue.any ? 'warning' : 'default', to: '/admin/payments' },
+        { label: 'Client approvals waiting', value: String(waiting), tone: 'default', to: '/admin/approvals' },
+        { label: 'Invoices lost to missed deadlines this year', value: String(lost), tone: lost ? 'error' : 'default', to: '/admin/invoices' },
+      ])
+      }).catch(() => setRows([]))
+  }, [])
+  if (rows !== null && rows.length === 0) return null
+  return (
+    <Panel title="At a glance">
+      {!rows ? <Loading /> : (
+        <Stack spacing={1.25}>
+          {rows.map((r) => (
+            <Stack key={r.label} component={RouterLink} to={r.to} direction="row"
+              sx={{ justifyContent: 'space-between', textDecoration: 'none', color: 'text.secondary', '&:hover': { color: 'text.primary' } }}>
+              <Typography>{r.label}</Typography>
+              <Typography sx={{ fontFamily: font.mono, fontWeight: 600, color: r.tone === 'default' ? 'text.primary' : `${r.tone}.main` }}>
+                {r.value}
+              </Typography>
+            </Stack>
+          ))}
+        </Stack>
+      )}
+    </Panel>
+  )
+}
+
 function AdminHome() {
   const [pending, setPending] = useState<PendingCounts | null>(null)
   const [recent, setRecent] = useState<ActivityEvent[] | null>(null)
@@ -272,6 +323,7 @@ function AdminHome() {
           </Panel>
         </Box>
       )}
+      <AtAGlance />
       <Panel title="Waiting for you">
         {!pending ? <Loading /> : (
           <>

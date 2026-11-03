@@ -1,4 +1,4 @@
-// "Billable expenses" on Billing › Clients and assignments: submitted expenses billed to a client and
+// "Billable expenses" on Billing › Assignments and POs: submitted expenses billed to a client and
 // not invoiced yet, by client and billing period, with the client's part, markup and billed amount.
 // Each opens its receipt, where an admin can change the tag. Invoices (Phase 3 Step 7) take them in.
 import { useEffect, useState } from 'react'

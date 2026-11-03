@@ -380,6 +380,7 @@ class AuditAction:
     INVOICE_ACCEPTED = "invoice_accepted"
     INVOICE_REJECTED = "invoice_rejected"
     INVOICE_VOIDED = "invoice_voided"
+    INVOICE_EXPIRED = "invoice_expired"
     COMPANY_BILLING_SET = "company_billing_set"              # legal name, address, second-person check
     BANK_DETAILS_CHANGED = "bank_details_changed"
     INVOICE_RECEIPT_DATE_SET = "invoice_receipt_date_set"    # target_role "policy": payments (Step 8)
@@ -1118,6 +1119,7 @@ class Invoice(CompanyOwned, Base):
     invoice_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     due_date: Mapped[date | None] = mapped_column(Date, nullable=True)  # None while "from receipt" terms wait
     received_on: Mapped[date | None] = mapped_column(Date, nullable=True)  # the client received it (Step 8)
+    expired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # window missed (Step 9)
     currency: Mapped[str] = mapped_column(String(3), default="USD")
     total_cents: Mapped[int] = mapped_column(Integer, default=0)
     supplements_invoice_id: Mapped[int | None] = mapped_column(

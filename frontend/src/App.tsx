@@ -8,6 +8,7 @@ import { AdminAdvancesPage } from './pages/AdminAdvancesPage'
 import { AdminApprovalsPage } from './pages/AdminApprovalsPage'
 import { AdminAuditPage } from './pages/AdminAuditPage'
 import { AdminClientsPage } from './pages/AdminClientsPage'
+import { AdminClientPage } from './pages/AdminClientPage'
 import { AdminPoliciesPage } from './pages/AdminPoliciesPage'
 import { AdminCompanyPage } from './pages/AdminCompanyPage'
 import { AdminDeadlinesPage } from './pages/AdminDeadlinesPage'
@@ -129,6 +130,7 @@ export default function App() {
               <Route path="/admin/approvals" element={<AdminApprovalsPage />} />
               <Route path="/admin/advances" element={<AdminAdvancesPage />} />
               <Route path="/admin/clients" element={<AdminClientsPage />} />
+              <Route path="/admin/clients/:id" element={<AdminClientPage />} />
               <Route path="/admin/invoices" element={<AdminInvoicesPage />} />
               <Route path="/admin/invoices/:id" element={<AdminInvoicePage />} />
               <Route path="/admin/deadlines" element={<AdminDeadlinesPage />} />

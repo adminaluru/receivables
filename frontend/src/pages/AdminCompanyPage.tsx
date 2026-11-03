@@ -165,7 +165,7 @@ export function AdminCompanyPage() {
                   )} />
                 <TextField label="Hours need a client from" type="date" value={cutoff} required
                   onChange={(e) => setCutoff(e.target.value)} slotProps={{ inputLabel: { shrink: true } }}
-                  helperText="From this date, work hours need a client. Hours without one are listed under Billing › Clients and assignments. Earlier days are left as they are." />
+                  helperText="From this date, work hours need a client. Hours without one are listed under Billing › Assignments and POs. Earlier days are left as they are." />
                 <Box>
                   <Button type="submit" variant="contained"
                     disabled={busy || !colorValid || tooLight || !displayName.trim() || !timeZone || !cutoff}>

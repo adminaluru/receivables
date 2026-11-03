@@ -1,11 +1,12 @@
-// Billing › Payments (Phase 3 Step 8, simple screen; Step 9 brings it to UI spec 4.9): a summary
-// strip, receivables aging, and every payment with its allocations. A payment is recorded and
+// Billing › Payments (UI spec 4.9, Phase 3 Steps 8–9): the Invoices pattern, a summary strip that
+// filters the table (all, received this month, awaiting check, unapplied, void), receivables aging,
+// and every payment with its allocations. A payment is recorded and
 // allocated here (or from an invoice); it is never edited: allocations can be removed, the payment
 // voided and recorded again. With the second-person check on, what someone else asked for is
 // confirmed or declined here.
 import { useCallback, useEffect, useState } from 'react'
 import {
-  Alert, Box, Button, Card, CardContent, Collapse, Dialog, DialogActions, DialogContent, DialogTitle, Grid, IconButton,
+  Alert, Box, Button, Card, CardContent, Collapse, Dialog, DialogActions, DialogContent, DialogTitle, IconButton,
   LinearProgress, Link, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography,
 } from '@mui/material'
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
@@ -15,28 +16,22 @@ import { api } from '../api/client'
 import type { AgingOut, AllocationOut, InvoiceOut, PaymentOut } from '../api/types'
 import { AgingTable, PaymentStatusChip, RecordPaymentDialog } from '../components/PaymentParts'
 import { PageHeader } from '../components/PageHeader'
-import { centsToInput, formatDay, formatMoney, formatWhen, inputToCents } from '../utils/format'
+import { StageStrip } from '../components/BoardParts'
+import { centsToInput, formatDay, formatMoney, formatMoneyShort, formatWhen, inputToCents } from '../utils/format'
 import { PAYMENT_METHOD, invoiceName, message, payable } from '../utils/invoices'
+import { font } from '../tokens'
 
-/** Totals per currency, e.g. "USD 1,200.00 + EUR 50.00". */
-function sum(rows: { cents: number, currency: string }[]): string {
+type Filter = 'all' | 'month' | 'waiting' | 'unapplied' | 'void'
+
+/** Totals per currency, e.g. "$1,200.00 + €50.00" (`short`: rounded, for the strip). */
+function sum(rows: { cents: number, currency: string }[], short = false): string {
   const by = new Map<string, number>()
   rows.forEach((r) => by.set(r.currency, (by.get(r.currency) ?? 0) + r.cents))
-  const parts = [...by].filter(([, c]) => c).map(([currency, c]) => formatMoney(c, currency))
-  return parts.length ? parts.join(' + ') : formatMoney(0, 'USD')
+  const fmt = short ? formatMoneyShort : formatMoney
+  const parts = [...by].filter(([, c]) => c).map(([currency, c]) => fmt(c, currency))
+  return parts.length ? parts.join(' + ') : fmt(0, 'USD')
 }
-
-function Tile({ label, value, detail }: { label: string, value: string, detail: string }) {
-  return (
-    <Card sx={{ height: '100%' }}>
-      <CardContent>
-        <Typography variant="body2" color="text.secondary">{label}</Typography>
-        <Typography variant="h5">{value}</Typography>
-        <Typography variant="caption" color="text.secondary">{detail}</Typography>
-      </CardContent>
-    </Card>
-  )
-}
+const sumShort = (rows: { cents: number, currency: string }[]) => sum(rows, true)
 
 function ReasonDialog({ title, action, open, onClose, onConfirm }: {
   title: string, action: string, open: boolean, onClose: () => void, onConfirm: (reason: string) => void
@@ -160,8 +155,8 @@ function PaymentRow({ p, onChanged, onRecordAgain }: { p: PaymentOut, onChanged:
           </IconButton>
         </TableCell>
         <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDay(p.received_on, { month: 'short', day: 'numeric', year: 'numeric' })}</TableCell>
-        <TableCell>{p.client_name}</TableCell>
-        <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{formatMoney(p.amount_cents, p.currency)}</TableCell>
+        <TableCell sx={{ fontWeight: 600 }}>{p.client_name}</TableCell>
+        <TableCell align="right" sx={{ fontFamily: font.mono, fontWeight: 600, whiteSpace: 'nowrap' }}>{formatMoney(p.amount_cents, p.currency)}</TableCell>
         <TableCell>
           {p.allocations.filter((a) => a.status !== 'removed').map((a) => a.invoice_number ?? `#${a.invoice_id}`).join(', ') || '—'}
           {live && p.unapplied_cents > 0 && (
@@ -242,6 +237,7 @@ export function AdminPaymentsPage() {
   const [payments, setPayments] = useState<PaymentOut[] | null>(null)
   const [aging, setAging] = useState<AgingOut | null>(null)
   const [recording, setRecording] = useState<{ replaces: PaymentOut | null } | null>(null)
+  const [filter, setFilter] = useState<Filter>('all')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
@@ -258,30 +254,41 @@ export function AdminPaymentsPage() {
   const live = payments.filter((p) => p.status !== 'void')
   const thisMonth = live.filter((p) => p.received_on.startsWith(month))
   const overdueIdx = aging.labels.findIndex((l) => l.startsWith('1–'))
+  const overdue = sum(aging.totals.map((t) => ({ cents: t.cents.slice(overdueIdx).reduce((s, c) => s + c, 0), currency: t.currency })))
+  const rows: Record<Filter, PaymentOut[]> = {
+    all: payments,
+    month: thisMonth,
+    waiting: live.filter((p) => p.waiting_for_check.length > 0),
+    unapplied: live.filter((p) => p.unapplied_cents > 0),
+    void: payments.filter((p) => p.status === 'void'),
+  }
+  const total = (list: PaymentOut[], cents: (p: PaymentOut) => number) =>
+    list.length ? sumShort(list.map((p) => ({ cents: cents(p), currency: p.currency }))) : formatMoneyShort(0)
+  const shown = rows[filter]
   return (
     <Stack spacing={3}>
       <PageHeader title="Payments" subtitle="Money received from clients, applied to their invoices. Payments are never edited: void and record again."
         actions={<Button variant="contained" onClick={() => setRecording({ replaces: null })}>Record payment</Button>} />
       {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
       {notice && <Alert severity="success" onClose={() => setNotice('')}>{notice}</Alert>}
-      <Grid container spacing={2}>
-        <Grid size={{ xs: 12, sm: 4 }}>
-          <Tile label="Received this month" value={sum(thisMonth.map((p) => ({ cents: p.amount_cents, currency: p.currency })))}
-            detail={`${thisMonth.length} payment${thisMonth.length === 1 ? '' : 's'}`} />
-        </Grid>
-        <Grid size={{ xs: 12, sm: 4 }}>
-          <Tile label="Unapplied" value={sum(live.map((p) => ({ cents: p.unapplied_cents, currency: p.currency })))}
-            detail="Received, not yet allocated to an invoice" />
-        </Grid>
-        <Grid size={{ xs: 12, sm: 4 }}>
-          <Tile label="Overdue" detail="Past the due date, not paid"
-            value={sum(aging.totals.map((t) => ({ cents: t.cents.slice(overdueIdx).reduce((s, c) => s + c, 0), currency: t.currency })))} />
-        </Grid>
-      </Grid>
+      <StageStrip value={filter} onChange={setFilter} stages={[
+        { key: 'all', label: 'All', count: rows.all.length, detail: total(rows.all.filter((p) => p.status !== 'void'), (p) => p.amount_cents) },
+        { key: 'month', label: 'Received this month', count: rows.month.length, detail: total(rows.month, (p) => p.amount_cents) },
+        { key: 'waiting', label: 'Awaiting check', count: rows.waiting.length, tone: 'warning',
+          detail: total(rows.waiting, (p) => p.amount_cents) },
+        { key: 'unapplied', label: 'Unapplied', count: rows.unapplied.length, tone: 'warning',
+          detail: `${total(rows.unapplied, (p) => p.unapplied_cents)} to allocate` },
+        { key: 'void', label: 'Void', count: rows.void.length, detail: total(rows.void, (p) => p.amount_cents) },
+      ]} />
 
       <Card>
         <CardContent>
-          <Typography variant="h6" sx={{ mb: 1 }}>Receivables aging</Typography>
+          <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'baseline', mb: 1, flexWrap: 'wrap' }}>
+            <Typography variant="h6">Receivables aging</Typography>
+            <Typography variant="body2" color={overdue === formatMoney(0, 'USD') ? 'text.secondary' : 'warning.main'}>
+              Overdue: <Box component="span" sx={{ fontFamily: font.mono, fontWeight: 600 }}>{overdue}</Box>
+            </Typography>
+          </Stack>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
             What is left to pay on submitted invoices, by days past the due date (as of {formatDay(aging.as_of)}).
           </Typography>
@@ -291,10 +298,10 @@ export function AdminPaymentsPage() {
 
       <Card>
         <CardContent>
-          <Typography variant="h6" sx={{ mb: 1 }}>All payments</Typography>
-          {payments.length === 0 ? <Typography color="text.secondary">No payments recorded yet.</Typography> : (
+          {payments.length === 0 ? <Typography color="text.secondary">No payments recorded yet.</Typography>
+            : shown.length === 0 ? <Typography color="text.secondary">Nothing here.</Typography> : (
             <TableContainer>
-              <Table size="small">
+              <Table size="small" sx={{ '& thead th': { textTransform: 'uppercase', fontSize: 13, letterSpacing: '0.06em', color: 'text.secondary' } }}>
                 <TableHead>
                   <TableRow>
                     <TableCell padding="checkbox" />
@@ -307,7 +314,7 @@ export function AdminPaymentsPage() {
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {payments.map((p) => (
+                  {shown.map((p) => (
                     <PaymentRow key={p.id} p={p} onRecordAgain={(x) => setRecording({ replaces: x })}
                       onChanged={(x, note) => { setNotice(note); setPayments((all) => all && all.map((y) => (y.id === x.id ? x : y))); load() }} />
                   ))}

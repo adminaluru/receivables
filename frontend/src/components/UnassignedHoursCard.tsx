@@ -1,4 +1,4 @@
-// "Hours without a client" on Billing › Clients and assignments: work hours since the company's
+// "Hours without a client" on Billing › Assignments and POs: work hours since the company's
 // cutoff date with no client and not marked internal, on days the person had an assignment. An
 // admin picks which assignment each one was, or marks it internal. Changes billing only (pay is unchanged), works on submitted hours too, and is audited.
 // Hidden when there is nothing to assign.

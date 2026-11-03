@@ -1,4 +1,4 @@
-// A client's contacts, default recipients and emails (Phase 3 Step 3, P3-16). Contacts are never
+// A client's contacts, default recipients and emails (Phase 3 Step 3, P3-16), on the client page (Step 9). Contacts are never
 // deleted, only made inactive; one with no email (an approver carried over from the retired policy
 // field) is flagged "needs an email". Default recipients: To and CC per message type, from active
 // contacts with an email; BCC is always the company's internal list. Emails open as drafts with
@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import {
-  Alert, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Divider, FormControlLabel,
+  Alert, Box, Button, Card, CardContent, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Divider, FormControlLabel,
   LinearProgress, ListItemText, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography,
 } from '@mui/material'
 import AddIcon from '@mui/icons-material/Add'
@@ -28,7 +28,7 @@ const MESSAGE_TYPES: Record<MessageType, string> = {
 const message = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback)
 const EMPTY: ContactIn = { name: '', email: '', role: '', phone: '', can_approve: false, is_escalation: false, active: true }
 
-export function ClientContactsDialog({ party, onClose }: { party: Party, onClose: () => void }) {
+export function ClientContactsPanel({ party }: { party: Party }) {
   const [contacts, setContacts] = useState<ContactOut[] | null>(null)
   const [defaults, setDefaults] = useState<RecipientDefaultsOut | null>(null)
   const [emails, setEmails] = useState<ClientEmailOut[]>([])
@@ -60,9 +60,8 @@ export function ClientContactsDialog({ party, onClose }: { party: Party, onClose
   }
 
   return (
-    <Dialog open onClose={onClose} fullWidth maxWidth="md">
-      <DialogTitle>Contacts and email · {party.name}</DialogTitle>
-      <DialogContent>
+    <Card>
+      <CardContent>
         <Stack spacing={3}>
           {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
           {contacts === null && !error && <LinearProgress />}
@@ -131,13 +130,12 @@ export function ClientContactsDialog({ party, onClose }: { party: Party, onClose
             </>
           )}
         </Stack>
-      </DialogContent>
-      <DialogActions><Button onClick={onClose}>Close</Button></DialogActions>
+      </CardContent>
       {editing !== null && (
         <ContactDialog partyId={party.id} contact={editing === 'new' ? null : editing} onClose={() => setEditing(null)}
           onSaved={() => { setEditing(null); void load() }} />
       )}
-    </Dialog>
+    </Card>
   )
 }
 
