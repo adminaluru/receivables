@@ -68,8 +68,14 @@ def reminder_block(db: Session, invoice: Invoice, today: date) -> str:
     zone = ZoneInfo(company.time_zone if company else "UTC")
     for a in allocations:
         p = a.payment
-        if p.status == PaymentStatus.VOID and a.status == AllocationStatus.ACTIVE and p.voided_at is not None \
-                and as_utc(p.voided_at).astimezone(zone).date() == today:
+        if p.status != PaymentStatus.VOID or p.voided_at is None:
+            continue
+        # What the void itself undid: active allocations, or pending ones it removed (a payment voided
+        # before its check). One removed on its own before the void doesn't pause reminders.
+        undone = a.status == AllocationStatus.ACTIVE or (
+            a.status == AllocationStatus.REMOVED and a.removed_at is not None
+            and as_utc(a.removed_at) >= as_utc(p.voided_at))
+        if undone and as_utc(p.voided_at).astimezone(zone).date() == today:
             return (f"Payment #{p.id} for this invoice was voided today. Reminders resume tomorrow "
                     "unless a replacement payment is waiting for its check")
     return ""

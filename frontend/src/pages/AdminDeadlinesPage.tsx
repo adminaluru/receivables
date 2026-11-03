@@ -119,7 +119,7 @@ export function AdminDeadlinesPage() {
                         </TableCell>
                         <TableCell>{formatDay(i.submission_deadline as string)}</TableCell>
                         <TableCell><Countdown days={daysUntil(i.submission_deadline as string)} /></TableCell>
-                        <TableCell><InvoiceStatusChip status={i.display_status} /></TableCell>
+                        <TableCell><InvoiceStatusChip invoice={i} /></TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
@@ -155,6 +155,7 @@ export function AdminDeadlinesPage() {
                       </TableCell>
                       <TableCell>Due {formatDay(i.due_date as string)}</TableCell>
                       <TableCell align="right">{formatMoney(i.balance_cents, i.currency)}</TableCell>
+                      <TableCell><InvoiceStatusChip invoice={i} /></TableCell>
                     </TableRow>
                   ))}
                 </TableBody>

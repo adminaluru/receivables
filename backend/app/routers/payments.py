@@ -1,12 +1,12 @@
 """HTTP layer for payments and aging (Phase 3 Step 8): admins and the owner only."""
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, BackgroundTasks, Depends, status
 from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.models import User
 from app.schemas import AgingOut, AllocationsIn, PaymentIn, PaymentOut, PaymentReasonIn
 from app.security import require_admin
-from app.services import aging, payments
+from app.services import aging, notifications, payments
 
 router = APIRouter(prefix="/api/admin", tags=["payments"], dependencies=[Depends(require_admin)])
 
@@ -45,10 +45,13 @@ def remove_allocation(payment_id: int, allocation_id: int, body: PaymentReasonIn
 
 
 @router.post("/payments/{payment_id}/void", response_model=PaymentOut)
-def void_payment(payment_id: int, body: PaymentReasonIn, admin: User = Depends(require_admin),
-                 db: Session = Depends(get_db)) -> PaymentOut:
-    """Void it with a reason (record it again if needed). With the check on, a void waits for another admin."""
-    payments.void(db, admin, payment_id, body)
+def void_payment(payment_id: int, body: PaymentReasonIn, background: BackgroundTasks,
+                 admin: User = Depends(require_admin), db: Session = Depends(get_db)) -> PaymentOut:
+    """Void it with a reason (record it again if needed). With the check on, a void waits for another admin.
+    A payment awaiting its check that someone else withdraws: its recorder is emailed."""
+    _, tell_recorder = payments.void(db, admin, payment_id, body)
+    if tell_recorder:
+        background.add_task(notifications.payment_withdrawn, admin.id, payment_id)
     return payments.get(db, admin, payment_id)
 
 

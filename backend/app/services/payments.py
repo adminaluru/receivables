@@ -246,15 +246,17 @@ def _void(db: Session, actor: User, payment: Payment, reason: str) -> None:
             _settle(db, actor, invoice)
 
 
-def void(db: Session, actor: User, payment_id: int, body: PaymentReasonIn) -> Payment:
+def void(db: Session, actor: User, payment_id: int, body: PaymentReasonIn) -> tuple[Payment, bool]:
     """Void a payment with a reason. One that counts waits for a second admin when the check is on;
-    one still awaiting its own check is simply withdrawn."""
+    one still awaiting its own check is simply withdrawn. Also says whether the person who recorded
+    it should be told: a payment awaiting its check, withdrawn by someone else."""
     payment = _payment(db, payment_id)
     if payment.status == PaymentStatus.VOID:
         raise Conflict("This payment is already void")
     if payment.void_requested_at is not None:
         raise Conflict("A void of this payment is already waiting for its check")
     reason = body.reason.strip()
+    tell_recorder = payment.status == PaymentStatus.AWAITING_CHECK and payment.recorded_by_id != actor.id
     waits = payment.status == PaymentStatus.CONFIRMED and _check_on(db, actor.company_id)
     if waits:
         payment.void_requested_by_id, payment.void_requested_by_email = actor.id, actor.email
@@ -269,7 +271,7 @@ def void(db: Session, actor: User, payment_id: int, body: PaymentReasonIn) -> Pa
     audit.record_policy(db, actor, AuditAction.PAYMENT_VOID_REQUESTED if waits else AuditAction.PAYMENT_VOIDED,
                         _label(payment, party), payment.id, {"reason": reason, "amount_cents": payment.amount_cents})
     PaymentRepository(db).save()
-    return payment
+    return payment, tell_recorder
 
 
 # ---------------------------------------------------------------- the second person's check

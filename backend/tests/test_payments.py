@@ -4,7 +4,8 @@ with its balance; the second-person check (payments, allocations, removals and v
 different admin); never edited, voided and recorded again with a link; the receipt date for "from
 receipt" terms; payment reminders as drafts (paused while a payment awaits its check or after a
 same-day void, with the facts and the PDF as sent, each send on the timeline, escalation when the
-last one went unanswered)."""
+last one went unanswered, or a promised payment date passed unpaid); the recorder told when someone
+else voids their payment before its check."""
 from datetime import date, timedelta
 
 from fastapi.testclient import TestClient
@@ -323,6 +324,89 @@ def test_an_unanswered_reminder_copies_in_the_escalation_contact_next_time(clien
     draft_id = client.post(f"{INV}/{inv['id']}/payment-reminder", headers=admin_headers).json()["id"]
     r = client.post(f"{INV}/{inv['id']}/payment-reminders/{draft_id}/reply", headers=admin_headers, json={"note": "x"})
     assert r.status_code == 409  # not sent yet
+
+
+def test_a_missed_promised_payment_date_escalates_the_next_reminder(client: TestClient, admin_headers: dict) -> None:
+    s = _setup(client, admin_headers)
+    payable = _contact(client, admin_headers, s["party"], "Accounts Payable", "ap@contoso.example")
+    _contact(client, admin_headers, s["party"], "Dana Boss", "dana@contoso.example", is_escalation=True)
+    client.put(f"/api/admin/parties/{s['party']}/recipients", headers=admin_headers, json={"defaults": {
+        "payment_reminder": {"to": [payable["id"]]}}})
+    [inv] = _build(client, admin_headers, s["party"]).json()
+    _ready_and_submit(client, admin_headers, inv["id"])
+    _overdue(inv["id"], 20)
+
+    def next_cc() -> list[str]:
+        """The CC of a fresh draft (thrown away again, so the next call builds a new one)."""
+        r = client.post(f"{INV}/{inv['id']}/payment-reminder", headers=admin_headers)
+        assert r.status_code == 200, r.text
+        _sql("DELETE FROM client_emails WHERE id = :id", id=r.json()["id"])
+        return r.json()["cc"]
+
+    mail = client.post(f"{INV}/{inv['id']}/payment-reminder", headers=admin_headers).json()
+    with capture_mail():
+        assert client.post(f"/api/admin/client-emails/{mail['id']}/send", headers=admin_headers).status_code == 200
+    _sql("UPDATE client_emails SET sent_at = sent_at - interval '3 days' WHERE id = :id", id=mail["id"])
+    reply = f"{INV}/{inv['id']}/payment-reminders/{mail['id']}/reply"
+
+    early = (date.today() - timedelta(days=4)).isoformat()
+    r = client.post(reply, headers=admin_headers, json={"note": "Next week", "promised_on": early})
+    assert r.status_code == 400 and "before the reminder was sent" in r.json()["detail"]
+    promised = date.today() + timedelta(days=5)
+    r = client.post(reply, headers=admin_headers, json={"note": "Paying next week", "promised_on": promised.isoformat()})
+    assert r.status_code == 200, r.text
+    assert r.json()["reminders"][0]["promised_on"] == promised.isoformat()
+    assert any(e.startswith("The client replied to the payment reminder: Paying next week (promised payment by ")
+               for e in _events(client, admin_headers, inv["id"]))
+    assert next_cc() == []                                   # the promise hasn't passed yet
+
+    _sql("UPDATE client_email_actions SET promised_on = :d WHERE client_email_id = :id",
+         d=date.today() - timedelta(days=1), id=mail["id"])
+    assert next_cc() == ["dana@contoso.example"]             # passed with no payment: escalated
+    _sql("UPDATE client_email_actions SET promised_on = :d WHERE client_email_id = :id", d=date.today(), id=mail["id"])
+    assert next_cc() == []                                   # the promised day itself hasn't passed
+
+    _sql("UPDATE client_email_actions SET promised_on = :d WHERE client_email_id = :id",
+         d=date.today() - timedelta(days=1), id=mail["id"])
+    assert _pay(client, admin_headers, s["party"], 100_000, (inv["id"], 100_000)).status_code == 201
+    assert next_cc() == []                                   # a payment came in after the reply
+
+
+def test_overdue_and_partially_paid_counts_only_the_remaining_balance(client: TestClient, admin_headers: dict) -> None:
+    s, sept, _ = _two_invoices(client, admin_headers)
+    _overdue(sept["id"], 40)
+    assert _pay(client, admin_headers, s["party"], 150_000, (sept["id"], 150_000)).status_code == 201
+    got = _get(client, admin_headers, sept["id"])
+    assert (got["display_status"], got["paid_cents"], got["balance_cents"]) == ("overdue", 150_000, 450_000)
+    [row] = client.get("/api/admin/aging/receivables", headers=admin_headers).json()["rows"]
+    assert row["cents"][3] == 450_000                        # 31–60 days: the balance, not the total
+    mail = client.post(f"{INV}/{sept['id']}/payment-reminder", headers=admin_headers).json()
+    assert "Amount due: USD 4,500.00 (of USD 6,000.00; 1,500.00 received)" in mail["body"]
+
+
+def test_voiding_a_payment_awaiting_its_check_is_immediate_and_tells_the_recorder(
+        client: TestClient, admin_headers: dict) -> None:
+    s, sept, _ = _two_invoices(client, admin_headers)
+    _overdue(sept["id"])
+    other = _checker(client, admin_headers)
+    pay = _pay(client, admin_headers, s["party"], 100_000, (sept["id"], 100_000)).json()
+    assert pay["status"] == "awaiting_check"
+    assert client.post(f"{PAY}/{pay['id']}/void", headers=other, json={"reason": ""}).status_code == 422
+
+    with capture_mail() as sent:
+        r = client.post(f"{PAY}/{pay['id']}/void", headers=other, json={"reason": "Entered twice"})
+    assert r.status_code == 200 and r.json()["status"] == "void"      # no second check
+    [mail] = sent
+    assert mail["to"] == [ADMIN_EMAIL] and mail["subject"].startswith(f"Payment #{pay['id']} you recorded was voided by ")
+    assert "Reason:      Entered twice" in mail["body"] and "USD 1,000.00" in mail["body"]
+    [entry] = _audit(client, admin_headers, "payment_voided")
+    assert "Entered twice" in str(entry)
+    assert "voided today" in _get(client, admin_headers, sept["id"])["reminder_block"]  # the usual pause
+
+    mine = _pay(client, other, s["party"], 100_000, (sept["id"], 100_000)).json()
+    with capture_mail() as sent:
+        assert client.post(f"{PAY}/{mine['id']}/void", headers=other, json={"reason": "My mistake"}).status_code == 200
+    assert sent == []                                        # voided by the recorder: nobody to tell
 
 
 # ---------------------------------------------------------------- receipt date ("from receipt" terms)

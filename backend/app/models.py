@@ -853,6 +853,7 @@ class ClientEmailAction(CompanyOwned, Base):
     action: Mapped[str] = mapped_column(String(30))
     note: Mapped[str] = mapped_column(Text, default="")
     actor_email: Mapped[str] = mapped_column(String(255), default="")  # who recorded it; empty for a link click
+    promised_on: Mapped[date | None] = mapped_column(Date, nullable=True)  # a reply's promised payment date
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
 

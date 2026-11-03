@@ -218,6 +218,36 @@ function ReceiptDateDialog({ invoice, open, onClose, onSaved }: {
   )
 }
 
+/** The client's answer to a payment reminder, with the date they promised to pay (optional). If that
+ * date passes with no payment, the next reminder copies in the escalation contact. */
+function ReplyDialog({ open, onClose, onConfirm }: {
+  open: boolean, onClose: () => void, onConfirm: (note: string, promisedOn: string | null) => void
+}) {
+  const [note, setNote] = useState('')
+  const [promised, setPromised] = useState('')
+  useEffect(() => {
+    if (open) { setNote(''); setPromised('') }
+  }, [open])
+  return (
+    <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
+      <DialogTitle>The client replied to the reminder</DialogTitle>
+      <DialogContent>
+        <Stack spacing={2} sx={{ pt: 1 }}>
+          <TextField label="What they said" value={note} multiline minRows={2} autoFocus
+            slotProps={{ htmlInput: { maxLength: 2000 } }} onChange={(e) => setNote(e.target.value)} />
+          <TextField type="date" label="Promised payment date (optional)" value={promised}
+            slotProps={{ inputLabel: { shrink: true } }} onChange={(e) => setPromised(e.target.value)}
+            helperText="If it passes with no payment, the next reminder copies in the escalation contact." />
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose}>Cancel</Button>
+        <Button variant="contained" disabled={!note.trim()} onClick={() => onConfirm(note.trim(), promised || null)}>Record reply</Button>
+      </DialogActions>
+    </Dialog>
+  )
+}
+
 /** A client email of this invoice (its submission email or a payment reminder), in the draft editor (read-only once sent). */
 function EmailDialog({ partyId, emailId, onClose }: { partyId: number, emailId: number | null, onClose: () => void }) {
   const [email, setEmail] = useState<ClientEmailOut | null>(null)
@@ -377,7 +407,7 @@ export function AdminInvoicePage() {
   const overdue = invoice.display_status === 'overdue'
   return (
     <Stack spacing={3}>
-      <PageHeader title={`${invoiceName(invoice)} · ${invoice.client_name}`} badge={<InvoiceStatusChip status={invoice.display_status} />}
+      <PageHeader title={`${invoiceName(invoice)} · ${invoice.client_name}`} badge={<InvoiceStatusChip invoice={invoice} />}
         subtitle={(
           <>
             Total <b>{money(invoice.total_cents)}</b>
@@ -553,6 +583,7 @@ export function AdminInvoicePage() {
                           {r.sent_at ? `${formatWhen(r.sent_at)} by ${r.sent_by_email}` : `Prepared by ${r.created_by_email}`}
                           {' · to '}{r.to.join(', ') || '—'}{r.cc.length ? ` · cc ${r.cc.join(', ')}` : ''}
                           {r.replied && ' · client replied'}
+                          {r.promised_on && `, promised payment by ${day(r.promised_on)}`}
                         </Typography>
                         <Button size="small" onClick={() => setEmailId(r.email_id)}>{r.status === 'sent' ? 'View' : 'Open draft'}</Button>
                         {r.status === 'sent' && !r.replied && (
@@ -629,10 +660,10 @@ export function AdminInvoicePage() {
             : `Payment #${p.id} recorded.`)
           load()
         }} />
-      <ReasonDialog open={typeof dialog === 'object' && dialog !== null} title="The client replied to the reminder"
-        label="What they said" action="Record reply" onClose={() => setDialog(null)}
-        onConfirm={(note) => typeof dialog === 'object' && dialog !== null
-          && void run(() => api.reminderReply(id, dialog.reply, note), 'Reply recorded.')} />
+      <ReplyDialog open={typeof dialog === 'object' && dialog !== null} onClose={() => setDialog(null)}
+        onConfirm={(note, promisedOn) => typeof dialog === 'object' && dialog !== null
+          && void run(() => api.reminderReply(id, dialog.reply, note, promisedOn),
+            promisedOn ? `Reply recorded: payment promised by ${day(promisedOn)}.` : 'Reply recorded.')} />
     </Stack>
   )
 }

@@ -243,7 +243,9 @@ def detail(db: Session, actor: User, invoice_id: int) -> InvoiceDetailOut:
     reminders = [PaymentReminderOut(
         email_id=e.id, status=e.status, to=list(e.to_addresses), cc=list(e.cc_addresses),
         created_by_email=e.created_by_email, sent_by_email=e.sent_by_email, sent_at=e.sent_at,
-        replied=emails.has_actions(e.id)) for e in emails.related(client_emails.PAYMENT_REMINDER, invoice.id)]
+        replied=emails.has_actions(e.id),
+        promised_on=(r[0].promised_on if (r := emails.replies(e.id)) else None))
+        for e in emails.related(client_emails.PAYMENT_REMINDER, invoice.id)]
     return InvoiceDetailOut(
         **to_out(db, invoice, today).model_dump(), lines=lines, rules=_rules(db, invoice), submissions=subs,
         events=events, default_channel=str(_policy(db, invoice, today).get("submission_channel")),

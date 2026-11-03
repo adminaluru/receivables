@@ -96,7 +96,7 @@ export function AdminInvoicesPage() {
                       </TableCell>
                       <TableCell sx={{ whiteSpace: 'nowrap' }}>{period(i.period_start, i.period_end)}</TableCell>
                       <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{formatMoney(i.total_cents, i.currency)}</TableCell>
-                      <TableCell><InvoiceStatusChip status={i.display_status} /></TableCell>
+                      <TableCell><InvoiceStatusChip invoice={i} /></TableCell>
                       <TableCell>
                         <Typography variant="body2" color={i.problems.length ? 'warning.main' : 'text.secondary'}>{note(i)}</Typography>
                       </TableCell>

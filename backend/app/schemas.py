@@ -1689,6 +1689,7 @@ class PaymentReminderOut(BaseModel):
     sent_by_email: str
     sent_at: datetime | None
     replied: bool          # a reply from the client was recorded on it
+    promised_on: date | None = None  # the payment date promised in the latest reply, if any
 
 
 class ReceiptDateIn(BaseModel):
@@ -1698,7 +1699,9 @@ class ReceiptDateIn(BaseModel):
 
 
 class ReminderReplyIn(BaseModel):
+    """The client's answer to a reminder, with the payment date they promised (optional)."""
     note: str = Field(min_length=1, max_length=2000)
+    promised_on: date | None = None
 
 
 PaymentMethodName = Literal["ach", "wire", "check", "card", "other"]  # models.PaymentMethod

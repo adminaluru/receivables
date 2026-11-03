@@ -8,12 +8,19 @@ import {
 import { useNavigate } from 'react-router-dom'
 import { api } from '../api/client'
 import type { InvoiceDisplayStatus, InvoiceOut, PeriodToBuildOut } from '../api/types'
-import { formatCents, formatMinutes } from '../utils/format'
+import { formatCents, formatMinutes, formatMoney } from '../utils/format'
 import { INVOICE_STATUS, message, period } from '../utils/invoices'
 
-export function InvoiceStatusChip({ status }: { status: InvoiceDisplayStatus }) {
+type ChipInvoice = Pick<InvoiceOut, 'display_status' | 'paid_cents' | 'balance_cents' | 'total_cents' | 'currency'>
+
+/** The invoice's status; an overdue one that is partly paid also says how much is left. */
+export function InvoiceStatusChip({ invoice }: { invoice: ChipInvoice }) {
+  const status: InvoiceDisplayStatus = invoice.display_status
   const s = INVOICE_STATUS[status] ?? { label: status, color: 'default' as const }
-  return <Chip size="small" label={s.label} color={s.color} variant={status === 'void' ? 'outlined' : 'filled'} />
+  const label = status === 'overdue' && invoice.paid_cents > 0
+    ? `${s.label} · partially paid: ${formatMoney(invoice.balance_cents, invoice.currency)} of ${formatMoney(invoice.total_cents, invoice.currency)} remaining`
+    : s.label
+  return <Chip size="small" label={label} color={s.color} variant={status === 'void' ? 'outlined' : 'filled'} />
 }
 
 /** A build that bills a period before every day is confirmed needs a reason (audited). */

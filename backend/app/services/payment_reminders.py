@@ -6,17 +6,20 @@ for one, reviews the draft and sends it (services/client_emails.py).
 * Addressed to the client's payment-reminder recipients (the invoice recipients when none are
   set). If the previous reminder had no response within escalation_after_days, the escalation
   contact is added in CC; every line stays editable. A response is a reply recorded on that
-  reminder, or a payment recorded for the invoice since it was sent.
+  reminder, or a payment recorded for the invoice since it was sent. A reply can carry a promised
+  payment date: once that day has passed with no payment recorded since the reply, the next
+  reminder escalates as if unanswered.
 * The draft states the invoice number, PO number, amount due, due date and days overdue, and
   carries the PDF of the invoice's latest submission exactly as sent.
 * Each send goes on the invoice's timeline (date, recipients, sender); a client's reply can be
   recorded there too."""
+from datetime import date
 from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session
 
-from app.errors import Conflict, NotFound
-from app.models import ClientEmailAction, ClientEmailActionKind, ClientEmailStatus, Invoice, MessageType, User
+from app.errors import Conflict, InvalidInput, NotFound
+from app.models import ClientEmail, ClientEmailAction, ClientEmailActionKind, ClientEmailStatus, Invoice, MessageType, User
 from app.policy.resolve import resolve_policy
 from app.repositories.client_emails import ClientEmailRepository
 from app.repositories.companies import CompanyRepository
@@ -42,20 +45,38 @@ def _day(d) -> str:
     return d.strftime("%b %d, %Y").replace(" 0", " ")
 
 
-def unanswered(db: Session, invoice: Invoice, today) -> bool:
-    """The last reminder sent went escalation_after_days or more without a response."""
-    emails = ClientEmailRepository(db)
-    sent = [e for e in emails.related(client_emails.PAYMENT_REMINDER, invoice.id)
+def _last_sent(db: Session, invoice: Invoice) -> ClientEmail | None:
+    sent = [e for e in ClientEmailRepository(db).related(client_emails.PAYMENT_REMINDER, invoice.id)
             if e.status == ClientEmailStatus.SENT and e.sent_at is not None]
-    if not sent:
+    return sent[0] if sent else None
+
+
+def _local_day(db: Session, company_id: int, at) -> date:
+    return as_utc(at).astimezone(ZoneInfo(CompanyRepository(db).get(company_id).time_zone)).date()
+
+
+def _paid_since(db: Session, invoice: Invoice, since, *, committed_only: bool = False) -> bool:
+    return any(as_utc(a.created_at) >= as_utc(since) and (invoice_balance.committed(a) or not committed_only)
+               for a in PaymentRepository(db).for_invoice(invoice.id))
+
+
+def unanswered(db: Session, invoice: Invoice, today) -> bool:
+    """The last reminder sent went escalation_after_days or more without a response, or the client's
+    reply promised a payment date that has passed with no payment recorded since the reply."""
+    emails = ClientEmailRepository(db)
+    last = _last_sent(db, invoice)
+    if last is None:
         return False
-    last = sent[0]
-    company = CompanyRepository(db).get(invoice.company_id)
-    sent_on = as_utc(last.sent_at).astimezone(ZoneInfo(company.time_zone)).date()
+    replies = emails.replies(last.id)
+    if replies:  # answered; escalated only if the latest reply's promised date has passed unpaid
+        latest = replies[0]
+        return (latest.promised_on is not None and latest.promised_on < today
+                and not _paid_since(db, invoice, latest.created_at, committed_only=True))
+    sent_on = _local_day(db, invoice.company_id, last.sent_at)
     days = int(resolve_policy(db, party_id=invoice.party_id, as_of=today).get("escalation_after_days"))
     if (today - sent_on).days < days or emails.has_actions(last.id):
         return False
-    return not any(as_utc(a.created_at) >= as_utc(last.sent_at) for a in PaymentRepository(db).for_invoice(invoice.id))
+    return not _paid_since(db, invoice, last.sent_at)
 
 
 def _addresses(db: Session, invoice: Invoice, today) -> tuple[list[str], list[str], list[str]]:
@@ -110,7 +131,10 @@ def record_reply(db: Session, actor: User, invoice_id: int, email_id: int, body:
     if email.status != ClientEmailStatus.SENT:
         raise Conflict("Record a reply once the reminder has been sent")
     note = body.note.strip()
+    if body.promised_on is not None and body.promised_on < _local_day(db, invoice.company_id, email.sent_at):
+        raise InvalidInput("The promised payment date can't be before the reminder was sent")
     repo.add_action(ClientEmailAction(client_email_id=email.id, action=ClientEmailActionKind.REPLY_RECORDED, note=note,
-                                      actor_email=actor.email))
-    event(db, invoice, actor, f"The client replied to the payment reminder: {note}")
+                                      actor_email=actor.email, promised_on=body.promised_on))
+    promise = f" (promised payment by {_day(body.promised_on)})" if body.promised_on else ""
+    event(db, invoice, actor, f"The client replied to the payment reminder: {note}{promise}")
     InvoiceRepository(db).save()

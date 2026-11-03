@@ -322,8 +322,10 @@ export const api = {
     request<InvoiceDetailOut>(`/api/admin/invoices/${id}/receipt-date`, { method: 'POST', body: json({ received_on, reason }) }),
   /** A payment reminder draft for an overdue invoice (an unsent one is reused). */
   paymentReminder: (id: number) => request<ClientEmailOut>(`/api/admin/invoices/${id}/payment-reminder`, { method: 'POST' }),
-  reminderReply: (id: number, emailId: number, note: string) =>
-    request<InvoiceDetailOut>(`/api/admin/invoices/${id}/payment-reminders/${emailId}/reply`, { method: 'POST', body: json({ note }) }),
+  reminderReply: (id: number, emailId: number, note: string, promisedOn: string | null = null) =>
+    request<InvoiceDetailOut>(`/api/admin/invoices/${id}/payment-reminders/${emailId}/reply`, {
+      method: 'POST', body: json({ note, promised_on: promisedOn }),
+    }),
   // admin: payments and aging (Phase 3 Step 8)
   payments: () => request<PaymentOut[]>('/api/admin/payments'),
   payment: (id: number) => request<PaymentOut>(`/api/admin/payments/${id}`),

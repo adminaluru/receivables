@@ -1364,6 +1364,8 @@ export interface PaymentReminderOut {
   sent_at: string | null
   /** A reply from the client was recorded on it. */
   replied: boolean
+  /** The payment date promised in the latest reply, if any. */
+  promised_on: string | null
 }
 
 export type ClientPaymentMethod = 'ach' | 'wire' | 'check' | 'card' | 'other'

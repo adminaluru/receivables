@@ -3,7 +3,7 @@ client_email_actions."""
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import ClientEmail, ClientEmailAction
+from app.models import ClientEmail, ClientEmailAction, ClientEmailActionKind
 
 
 class ClientEmailRepository:
@@ -39,6 +39,12 @@ class ClientEmailRepository:
     def has_actions(self, email_id: int) -> bool:
         return self.db.scalar(select(ClientEmailAction.id).where(ClientEmailAction.client_email_id == email_id)
                               .limit(1)) is not None
+
+    def replies(self, email_id: int) -> list[ClientEmailAction]:
+        """The client's replies recorded on this email, newest first."""
+        return list(self.db.scalars(select(ClientEmailAction).where(
+            ClientEmailAction.client_email_id == email_id,
+            ClientEmailAction.action == ClientEmailActionKind.REPLY_RECORDED).order_by(ClientEmailAction.id.desc())))
 
     def add_action(self, action: ClientEmailAction) -> None:
         """Stages the row; the caller commits."""
