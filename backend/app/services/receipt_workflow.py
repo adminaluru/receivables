@@ -17,9 +17,10 @@ from app.db import session_factory
 from app.errors import Conflict, InvalidInput, NotFound
 from app.images import check_receipt_upload, mime_for
 from app.models import Receipt, ReceiptStatus
-from app.money import week_start_sunday
+from app.money import allocate_total, week_start_sunday
 from app.repositories.receipts import ReceiptRepository
 from app.schemas import ReceiptConfirm, SubmitWeekResult, UploadAccepted
+from app.services import billable_expenses
 from app.services import receipts as receipt_service
 
 logger = logging.getLogger(__name__)
@@ -84,6 +85,10 @@ def confirm(db: Session, user_id: int, receipt_id: int, body: ReceiptConfirm) ->
     _require_unsubmitted(receipt)
     if receipt.status == ReceiptStatus.PROCESSING:
         raise Conflict("Still processing — try again shortly")
+    allocated = allocate_total([li.amount_cents for li in body.line_items], body.total_cents)
+    billable_expenses.check(db, user_id, body.receipt_date,
+                            [(li.category.value, cents) for li, cents in zip(body.line_items, allocated, strict=True)],
+                            receipt.currency, body.bill_assignment_id)
 
     if receipt.status == ReceiptStatus.NEEDS_REVIEW and receipt_graph.is_waiting_for_review(receipt.pipeline_thread_id):
         receipt_graph.resume_pipeline(receipt.pipeline_thread_id, body)

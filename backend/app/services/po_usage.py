@@ -33,6 +33,7 @@ class Usage:
     # (day, assignment id) → minutes and cents beyond the cap
     over_days: dict[tuple[date, int], Tally] = field(default_factory=lambda: defaultdict(Tally))
     unpriced_minutes: int = 0  # hours on days with no bill rate: they count, their amount is unknown
+    fitted: list[tuple[Piece, int]] = field(default_factory=list)  # each piece, in order, with the minutes inside the cap
 
 
 def _fit(minutes: int, rate: Decimal | None, left_minutes: int | None, left_cents: int | None) -> int:
@@ -59,6 +60,7 @@ def consume(pieces: list[Piece], cap_minutes: int | None, cap_cents: int | None)
             left_minutes -= fit
         if left_cents is not None:
             left_cents -= fit_cents
+        usage.fitted.append((p, fit))
         for tally in (usage.total, usage.by_assignment[p.assignment_id]):
             tally.used_minutes += fit
             tally.used_cents += fit_cents

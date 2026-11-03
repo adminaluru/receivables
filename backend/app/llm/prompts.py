@@ -8,6 +8,9 @@ _CATEGORY_RULES = (
     "food is Groceries while shampoo is Personal Care and paper towels are Household. "
     "Prepared meals, restaurants, cafes and food delivery are Dining & Food. "
     "Fuel is Gas & Fuel; rides, parking, tolls, transit and car services are Transportation. "
+    "Airline tickets, seat and baggage fees are Airfare; hotel, motel and short-term rental stays "
+    "(including their taxes and resort fees) are Lodging. "
+    "Never use Meals: the person chooses it for business meals themselves. "
 )
 
 EXTRACT_SYSTEM = (

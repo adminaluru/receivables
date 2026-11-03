@@ -178,6 +178,26 @@ def billable_lines(hours: HoursTotals, rate_cents_per_hour: int, policy: Policy)
             for kind, minutes, line_rate, billable in candidates if billable and minutes > 0]
 
 
+# ---------------------------------------------------------------- expenses
+def billable_expense_cents(items: Iterable[tuple[str, int]], policy: Policy) -> int:
+    """The part of a receipt the client pays for, from its (category, allocated cents) items:
+    everything when expenses_billable is "yes", the items in billable_expense_categories when
+    "some", nothing when "no". Allocated cents already carry each item's share of tax and tip."""
+    match policy.get("expenses_billable"):
+        case "yes":
+            return sum(cents for _, cents in items)
+        case "some":
+            categories = set(policy.get("billable_expense_categories") or [])
+            return sum(cents for category, cents in items if category in categories)
+    return 0
+
+
+def expense_markup_cents(cost_cents: int, policy: Policy) -> int:
+    """cost × expense_markup_pct / 100, rounded half-up once."""
+    exact = Decimal(cost_cents) * Decimal(str(policy.get("expense_markup_pct"))) / Decimal(100)
+    return int(exact.quantize(Decimal(1), rounding=ROUND_HALF_UP))
+
+
 # ---------------------------------------------------------------- checks
 HoursCheck = Literal["ok", "short_billing", "over_billing", "split_mismatch"]
 

@@ -1,13 +1,15 @@
 // The owner's Company page: display name, logo, primary colour, email sender name, time zone and the
 // date from which hours need a client. Everyone in the company sees the result in the app bar and in
 // the app's colour; emails go out as "<sender name> via Hourwisely". Every policy date (billing
-// periods, deadlines, due dates) uses the time zone.
+// periods, deadlines, due dates) uses the time zone. Below: the seller on invoices and the bank details
+// (components/CompanyBillingCard.tsx).
 import { useEffect, useRef, useState } from 'react'
 import type { ChangeEvent, FormEvent } from 'react'
 import { Alert, Autocomplete, Box, Button, Card, CardContent, LinearProgress, Stack, TextField, Typography } from '@mui/material'
 import { api } from '../api/client'
 import type { CompanyBrief } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
+import { CompanyBillingCard } from '../components/CompanyBillingCard'
 import { PoweredBy, useCompanyLogo } from '../components/CompanyBrand'
 import { PageHeader } from '../components/PageHeader'
 
@@ -88,7 +90,7 @@ export function AdminCompanyPage() {
   return (
     <Stack spacing={3}>
       <PageHeader title="Company"
-        subtitle="Your company’s name, logo and colour in the app, the sender name on its emails, its time zone, and from when hours need a client." />
+        subtitle="Your company’s name, logo and colour in the app, the sender name on its emails, its time zone, from when hours need a client, and how it appears on invoices." />
       {error && <Alert severity="error">{error}</Alert>}
       {saved && <Alert severity="success">{saved}</Alert>}
       {company === null && !error && <LinearProgress />}
@@ -173,6 +175,8 @@ export function AdminCompanyPage() {
               </Stack>
             </CardContent>
           </Card>
+
+          <CompanyBillingCard />
         </>
       )}
     </Stack>

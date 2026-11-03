@@ -3,7 +3,7 @@
 A PO belongs to a bill-to party; its number is unique within that party. Its terms are versions
 that are never edited: version 1 as issued, then one per amendment. An amendment may move the cap
 up or down and the end date later or earlier, change the net terms and add a PDF, but never take
-the cap below what approved hours already use (Step 7 adds "or invoiced"), and never end the PO
+the cap below what approved hours already use, and never end the PO
 before a day whose hours it already covers. The number, client, cap type, start date and rate stay
 fixed. An assignment is on at most one PO on any day: linking it to, or extending, a PO whose dates
 overlap another PO of the same assignment is refused.
@@ -110,6 +110,13 @@ def _flags(db: Session, po: PurchaseOrder, version: PurchaseOrderVersion, assign
                                 f"The PO says {money(version.rate_cents)}/h; {names.get(assignment_id, 'the')} bill rate "
                                 f"is {money(row.rate_cents)}/h"))
     return out
+
+
+def open_flags(db: Session, po: PurchaseOrder, today: date) -> list[str]:
+    """The PO's terms or rate differences no one has resolved yet: they keep its invoices from Ready."""
+    version = _latest(db, po)
+    linked = PurchaseOrderRepository(db).assignment_ids([po.id])[po.id]
+    return [f.label for f in _flags(db, po, version, linked, _names(db, linked), today) if not f.resolved]
 
 
 def _names(db: Session, assignment_ids: list[int]) -> dict[int, str]:

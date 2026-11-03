@@ -3,7 +3,11 @@ in Phase 3, payment reminders. Each opens as a draft with the party's default To
 company's internal BCC list; an admin can edit every line before sending. A client contact is
 refused in BCC, as in the defaults. Sending queues it through the outbox (retried there if the mail
 server is down) and the draft becomes read-only. Approval reminders are not drafts: they go out
-automatically (Step 5). Internal email is unchanged."""
+automatically (Step 5). Internal email is unchanged.
+
+An invoice's email (related_kind "invoice_submission", made at Submit: Step 7b) carries that
+submission's stored PDF, the exact document submitted; nobody can swap it. It can't be sent once
+the client has rejected that submission."""
 from datetime import datetime, timezone
 
 from sqlalchemy.orm import Session
@@ -12,9 +16,11 @@ from app import mailer
 from app.errors import Conflict, InvalidInput, NotFound
 from app.models import ClientEmail, ClientEmailStatus, Party, User
 from app.repositories.client_emails import ClientEmailRepository
+from app.repositories.invoices import InvoiceRepository
 from app.repositories.parties import PartyRepository
 from app.schemas import ClientEmailCreate, ClientEmailEdit, ClientEmailOut
 from app.services import activity, contacts, email_outbox
+from app.services.invoice_pdf import file_name
 from app.timeutil import as_utc
 
 
@@ -32,10 +38,22 @@ def _email(db: Session, email_id: int) -> ClientEmail:
     return email
 
 
-def _out(e: ClientEmail) -> ClientEmailOut:
+INVOICE_SUBMISSION = "invoice_submission"  # related_kind of an invoice's email
+
+
+def _attachment(db: Session, e: ClientEmail) -> tuple[str, str]:
+    """(storage key, file name) of the file the email carries; ("", "") for none."""
+    if e.related_kind != INVOICE_SUBMISSION or e.related_id is None:
+        return "", ""
+    sub = InvoiceRepository(db).submission(e.related_id)
+    return (sub.pdf_key, file_name(sub.number)) if sub and sub.pdf_key else ("", "")
+
+
+def _out(e: ClientEmail, db: Session) -> ClientEmailOut:
     return ClientEmailOut(
         id=e.id, party_id=e.party_id, message_type=e.message_type, to=list(e.to_addresses), cc=list(e.cc_addresses),
         bcc=list(e.bcc_addresses), subject=e.subject, body=e.body, status=e.status,
+        attachment_name=_attachment(db, e)[1],
         created_by_email=e.created_by_email, sent_by_email=e.sent_by_email, created_at=as_utc(e.created_at),
         sent_at=as_utc(e.sent_at) if e.sent_at else None,
     )
@@ -43,18 +61,20 @@ def _out(e: ClientEmail) -> ClientEmailOut:
 
 def list_for_party(db: Session, party_id: int) -> list[ClientEmailOut]:
     _party(db, party_id)
-    return [_out(e) for e in ClientEmailRepository(db).for_party(party_id)]
+    return [_out(e, db) for e in ClientEmailRepository(db).for_party(party_id)]
 
 
-def create_draft(db: Session, actor: User, party_id: int, body: ClientEmailCreate) -> ClientEmailOut:
+def create_draft(db: Session, actor: User, party_id: int, body: ClientEmailCreate, related_kind: str = "",
+                 related_id: int | None = None) -> ClientEmailOut:
     """A new draft addressed with the defaults for its message type."""
     _party(db, party_id)
     to, cc, bcc = contacts.default_addresses(db, party_id, body.message_type)
     email = ClientEmailRepository(db).add(ClientEmail(
         party_id=party_id, message_type=body.message_type, to_addresses=to, cc_addresses=cc, bcc_addresses=bcc,
-        subject=body.subject.strip(), body=body.body, status=ClientEmailStatus.DRAFT, created_by_email=actor.email))
+        subject=body.subject.strip(), body=body.body, status=ClientEmailStatus.DRAFT, related_kind=related_kind,
+        related_id=related_id, created_by_email=actor.email))
     activity.record(actor.id, "client_email_drafted", party_id=party_id, client_email_id=email.id)
-    return _out(email)
+    return _out(email, db)
 
 
 def _addresses(values: list[str]) -> list[str]:
@@ -77,7 +97,7 @@ def edit_draft(db: Session, actor: User, email_id: int, body: ClientEmailEdit) -
     email.subject, email.body = body.subject.strip(), body.body
     ClientEmailRepository(db).save(email)
     activity.record(actor.id, "client_email_edited", party_id=email.party_id, client_email_id=email.id)
-    return _out(email)
+    return _out(email, db)
 
 
 def send(db: Session, actor: User, email_id: int) -> ClientEmailOut:
@@ -89,9 +109,13 @@ def send(db: Session, actor: User, email_id: int) -> ClientEmailOut:
     if not email.subject.strip() or not email.body.strip():
         raise InvalidInput("Add a subject and a message before sending")
     contacts.check_bcc(db, list(email.bcc_addresses))
+    if email.related_kind == INVOICE_SUBMISSION and email.related_id is not None:
+        sub = InvoiceRepository(db).submission(email.related_id)
+        if sub is None or sub.outcome == "rejected":
+            raise Conflict("The client rejected this submission of the invoice, so this email can't be sent")
     _queue(db, email, actor.email)
     activity.record(actor.id, "client_email_sent", party_id=email.party_id, client_email_id=email.id)
-    return _out(email)
+    return _out(email, db)
 
 
 def require_mail() -> None:
@@ -102,9 +126,10 @@ def require_mail() -> None:
 def _queue(db: Session, email: ClientEmail, sender: str) -> None:
     """Queue the email through the outbox and mark it sent (commits), then try to deliver it."""
     require_mail()
+    key, name = _attachment(db, email)
     outbox_id = email_outbox.queue(list(email.to_addresses), email.subject, email.body, f"client_{email.message_type}",
                                    company_id=email.company_id, cc=list(email.cc_addresses),
-                                   bcc=list(email.bcc_addresses))
+                                   bcc=list(email.bcc_addresses), attachment_key=key, attachment_name=name)
     email.status, email.outbox_id = ClientEmailStatus.SENT, outbox_id
     email.sent_by_email, email.sent_at = sender, datetime.now(timezone.utc)
     ClientEmailRepository(db).save(email)

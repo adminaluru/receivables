@@ -7,6 +7,10 @@ const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' 
 
 export const formatCents = (cents: number): string => usd.format(cents / 100)
 
+/** An amount in a given currency (an invoice's), e.g. formatMoney(611000, 'EUR') → '€6,110.00'. */
+export const formatMoney = (cents: number, currency: string): string =>
+  new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(cents / 100)
+
 export const centsToInput = (cents: number): string => (cents / 100).toFixed(2)
 
 /** Pay that may be unknown (a pay rate is not set): null → '—'. */

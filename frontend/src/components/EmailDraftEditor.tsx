@@ -4,6 +4,7 @@
 // client contact in BCC; the editor warns before that. A sent email is shown read-only.
 import { useState } from 'react'
 import { Alert, Autocomplete, Button, Chip, Stack, TextField, Typography } from '@mui/material'
+import AttachFileIcon from '@mui/icons-material/AttachFile'
 import { api } from '../api/client'
 import type { ClientEmailEdit, ClientEmailOut, ContactOut } from '../api/types'
 import { formatWhen } from '../utils/format'
@@ -82,6 +83,12 @@ export function EmailDraftEditor({ email, contacts, onChanged }: Props) {
         slotProps={{ htmlInput: { maxLength: 300 } }} onChange={(e) => set({ subject: e.target.value })} />
       <TextField label="Message" multiline minRows={6} value={form.body} disabled={sent}
         slotProps={{ htmlInput: { maxLength: 20000 } }} onChange={(e) => set({ body: e.target.value })} />
+      {email.attachment_name && (
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+          <Chip size="small" icon={<AttachFileIcon />} label={email.attachment_name} />
+          <Typography variant="caption" color="text.secondary">Attached: the invoice exactly as submitted.</Typography>
+        </Stack>
+      )}
       {!sent && (
         <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
           <Button variant="contained" disabled={busy || invalid || !form.to.length || !form.subject.trim() || !form.body.trim()}

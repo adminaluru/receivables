@@ -98,6 +98,9 @@ class Settings(BaseSettings):
     # Key for the hashed IPs kept by the landing-page forms' rate limit (services/leads.ip_hash).
     # Empty: a key derived from JWT_SECRET. Set your own in production.
     ip_hash_secret: str = ""
+    # Fernet key that encrypts the company's bank details for invoices (services/bank_details.py).
+    # Empty: bank details can't be saved. Moves to the secrets manager in P4-05.
+    invoice_bank_key: str = ""
 
     # Address people use to open the app (e.g. https://receivables.example.com), for links in
     # emails. Blank = emails are sent without links.

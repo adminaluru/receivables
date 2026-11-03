@@ -17,14 +17,15 @@ from app.images import mime_for
 from app.models import Inquiry, Role, TimesheetStatus, User
 from app.schemas import (
     AccountCreate, AccountListItem, AccountUpdate, AccountWithPassword, ActiveUpdate, ActivitySummary, AdvanceOut, AdvancePaidIn,
-    AdvanceRecordIn, AdvanceRejectIn, AdvanceSummary, AuditEntryOut, DeleteAccountRequest, EmployeeProfileOut,
+    AdvanceRecordIn, AdvanceRejectIn, AdvanceSummary, AuditEntryOut, BillableExpenseOut, DeleteAccountRequest,
+    EmployeeProfileOut, ExpenseTagIn,
     InquiryHandledUpdate, InquiryOut, MonthlyOverview, NewAdminAlert, NotificationSettingOut,
     NotificationSettings, NotificationUpdate, PendingCounts, ProfileAssignmentIn, RateRequestIn, RateRequestReview, RateStatus,
-    ReceiptOut, RejectRateRequest, RepaymentIn, ReturnTimesheetRequest, TimesheetReview, UserOut, WeekSummary,
+    ReceiptBillingOut, ReceiptOut, RejectRateRequest, RepaymentIn, ReturnTimesheetRequest, TimesheetReview, UserOut, WeekSummary,
     WeeklyReport,
 )
 from app.security import require_admin, require_owner
-from app.services import activity, admin_digest, advances, audit, inquiries, notifications, overview, profiles, receipt_workflow, reports, timesheets
+from app.services import activity, admin_digest, advances, audit, billable_expenses, inquiries, notifications, overview, profiles, receipt_workflow, reports, timesheets
 from app.services.timesheet_export import export_timesheets
 from app.services import users as user_service
 from app.services.receipts import to_out
@@ -185,6 +186,27 @@ def user_submitted_receipt_image(user_id: int, receipt_id: int, db: Session = De
     uid = user_service.get_managed_user(db, user_id).id
     path = receipt_workflow.submitted_image_path(db, uid, receipt_id)
     return FileResponse(path, media_type=mime_for(path))
+
+
+@router.get("/users/{user_id}/receipts/{receipt_id}/billing", response_model=ReceiptBillingOut)
+def user_receipt_billing(user_id: int, receipt_id: int, db: Session = Depends(get_db)) -> ReceiptBillingOut:
+    """Reimbursable or billable: the client's part, the markup, and the assignments to choose from."""
+    uid = user_service.get_managed_user(db, user_id).id
+    return billable_expenses.receipt_billing(db, uid, receipt_id)
+
+
+@router.put("/users/{user_id}/receipts/{receipt_id}/billing", response_model=ReceiptBillingOut)
+def set_user_receipt_billing(user_id: int, receipt_id: int, body: ExpenseTagIn, admin: User = Depends(require_admin),
+                             db: Session = Depends(get_db)) -> ReceiptBillingOut:
+    """Change a submitted receipt's tag, with a reason. Audited."""
+    uid = user_service.get_managed_user(db, user_id).id
+    return billable_expenses.change_tag(db, admin, uid, receipt_id, body)
+
+
+@router.get("/billable-expenses", response_model=list[BillableExpenseOut])
+def unbilled_expenses(party_id: int | None = None, db: Session = Depends(get_db)) -> list[BillableExpenseOut]:
+    """Submitted billable expenses not invoiced yet, with their client's billing period."""
+    return billable_expenses.unbilled(db, party_id)
 
 
 # ---------------------------------------------------------------- timesheets

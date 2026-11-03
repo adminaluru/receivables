@@ -11,6 +11,9 @@ export const CATEGORIES = [
   'Shopping',
   'Entertainment',
   'Utilities & Bills',
+  'Airfare',
+  'Lodging',
+  'Meals',
   'Other',
 ] as const
 export type Category = (typeof CATEGORIES)[number]
@@ -133,6 +136,59 @@ export interface ReceiptDraft {
   line_items: DraftLineItem[]
 }
 
+/** What the user confirms: the reviewed data plus the tag. bill_assignment_id null = reimbursable only. */
+export interface ReceiptConfirm extends ReceiptDraft {
+  bill_assignment_id: number | null
+}
+
+export type ExpenseKind = 'reimbursable' | 'billable'
+
+/** An assignment an expense can be billed to (active on the receipt's date) and what its client pays for. */
+export interface ExpenseBillingOption {
+  assignment_id: number
+  client_name: string
+  project_name: string
+  expenses_billable: 'yes' | 'no' | 'some'
+  billable_categories: string[]
+}
+
+export interface ExpenseTagIn {
+  bill_assignment_id: number | null
+  reason: string
+}
+
+/** A submitted receipt's billing, as an admin sees it. */
+export interface ReceiptBillingOut {
+  expense_kind: ExpenseKind
+  bill_assignment_id: number | null
+  client_name: string
+  cost_cents: number
+  markup_pct: string
+  markup_cents: number
+  billed_cents: number
+  currency: string
+  options: ExpenseBillingOption[]
+}
+
+/** A submitted billable expense not invoiced yet, in its client's billing period. */
+export interface BillableExpenseOut {
+  receipt_id: number
+  user_id: number
+  user_name: string
+  merchant: string
+  receipt_date: string
+  assignment_id: number
+  party_id: number
+  client_name: string
+  period_start: string
+  period_end: string
+  cost_cents: number
+  markup_pct: string
+  markup_cents: number
+  billed_cents: number
+  currency: string
+}
+
 export interface LineItemOut {
   id: number
   description: string
@@ -159,6 +215,9 @@ export interface ReceiptOut {
   line_items: LineItemOut[]
   /** Set once the user has submitted the receipt's week to the admin; the receipt is then locked. */
   submitted_at: string | null
+  /** Billable = reimbursed to the user AND billed to the client of bill_assignment_id. */
+  expense_kind: ExpenseKind
+  bill_assignment_id: number | null
   created_at: string
 }
 
@@ -776,6 +835,8 @@ export interface ClientEmailOut extends ClientEmailEdit {
   party_id: number
   message_type: MessageType
   status: 'draft' | 'sent'
+  /** A file it carries (an invoice's PDF, as submitted); empty = none. */
+  attachment_name: string
   created_by_email: string
   sent_by_email: string
   created_at: string
@@ -1159,4 +1220,142 @@ export interface PolicyPreview {
   hours_before: BillableHours
   hours_after: BillableHours
   notes: string[]
+}
+
+// ---------------------------------------------------------------- invoices (Phase 3 Step 7)
+/** An ended billing period of a client with something left to bill. */
+export interface PeriodToBuildOut {
+  party_id: number
+  client_name: string
+  period_start: string
+  period_end: string
+  minutes: number
+  amount_cents: number
+  expense_cents: number
+  /** Every day approved and, where required, client-confirmed. */
+  complete: boolean
+  missing: string[]
+}
+
+export interface InvoiceBuildIn {
+  party_id: number
+  period_start: string
+  partial: boolean
+  reason: string
+}
+
+export type InvoiceStatus = 'draft' | 'ready' | 'submitted' | 'accepted' | 'paid' | 'void'
+/** status, plus what is computed: blocked (a draft failing a check), overdue, expired. */
+export type InvoiceDisplayStatus = InvoiceStatus | 'blocked' | 'overdue' | 'expired'
+
+export interface InvoiceOut {
+  id: number
+  number: string | null
+  party_id: number
+  client_name: string
+  purchase_order_id: number | null
+  po_number: string
+  period_start: string
+  period_end: string
+  status: InvoiceStatus
+  display_status: InvoiceDisplayStatus
+  total_cents: number
+  held_cents: number
+  currency: string
+  invoice_date: string | null
+  due_date: string | null
+  submission_deadline: string | null
+  supplements_invoice_id: number | null
+  partial: boolean
+  partial_reason: string
+  prepared_by_email: string
+  /** Why it can't be Ready (open invoices only). */
+  problems: string[]
+}
+
+export interface InvoiceLineOut {
+  id: number
+  /** regular, overtime, … or expense. */
+  kind: string
+  assignment_id: number
+  description: string
+  minutes: number
+  /** Per hour, exact; null = no bill rate (or an expense). */
+  rate_cents: string | null
+  amount_cents: number
+  /** Above the PO cap: shown, not billed. */
+  held: boolean
+  receipt_id: number | null
+  receipt_user_id: number | null
+  cost_cents: number
+  markup_pct: string
+}
+
+export interface InvoiceSubmissionOut {
+  attempt: number
+  number: string
+  invoice_date: string
+  due_date: string | null
+  total_cents: number
+  channel: 'email' | 'portal'
+  reference: string
+  submitted_by_email: string
+  submitted_at: string
+  has_pdf: boolean
+  email_draft_id: number | null
+  bank_confirmed: boolean
+  outcome: '' | 'accepted' | 'rejected'
+  reason: string
+  number_voided: boolean
+  decided_by_email: string
+  decided_at: string | null
+}
+
+export interface InvoiceEventOut {
+  at: string
+  actor_email: string
+  text: string
+}
+
+export interface InvoiceDetailOut extends InvoiceOut {
+  lines: InvoiceLineOut[]
+  rules: string[]
+  submissions: InvoiceSubmissionOut[]
+  /** Newest first. */
+  events: InvoiceEventOut[]
+  default_channel: string
+  /** Bank details changed since this client's last confirmed invoice: tick "Confirm" at Submit. */
+  bank_confirmation_needed: boolean
+  bank_changed_on: string | null
+}
+
+export interface InvoiceSubmitIn {
+  channel: 'email' | 'portal'
+  reference: string
+  confirm_bank_details: boolean
+  email_draft: boolean
+}
+
+export interface CompanyBillingIn {
+  legal_name: string
+  address: string
+  second_person_check: boolean
+}
+
+export interface CompanyBillingOut extends CompanyBillingIn {
+  has_bank_details: boolean
+  /** The only digits of the account number the app shows. */
+  bank_last4: string
+  bank_changed_at: string | null
+  bank_changed_by_email: string
+}
+
+export interface BankDetailsIn {
+  password: string
+  account_name: string
+  bank_name: string
+  account_number: string
+  routing_number: string
+  swift: string
+  bank_address: string
 }

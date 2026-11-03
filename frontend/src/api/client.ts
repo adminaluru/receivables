@@ -16,6 +16,8 @@ import type {
   ApprovalStatus,
   ApprovalToRequestOut,
   BillRateIn,
+  BankDetailsIn,
+  BillableExpenseOut,
   BillRateOut,
   ClientApprovalOut,
   ClientApprovalReceivedIn,
@@ -26,9 +28,18 @@ import type {
   ContactIn,
   ContactOut,
   InternalBccIn,
+  CompanyBillingIn,
+  CompanyBillingOut,
   CompanyBrief,
   CompanySettingsIn,
+  InvoiceBuildIn,
+  InvoiceDetailOut,
+  InvoiceOut,
+  InvoiceSubmitIn,
+  PeriodToBuildOut,
   EmployeeProfileOut,
+  ExpenseBillingOption,
+  ExpenseTagIn,
   FeedItem,
   PendingCounts,
   InquiryIn,
@@ -63,7 +74,8 @@ import type {
   ProfilePersonalIn,
   RateRequestReview,
   RateStatus,
-  ReceiptDraft,
+  ReceiptBillingOut,
+  ReceiptConfirm,
   ReceiptOut,
   RepaymentIn,
   SubmitWeekResult,
@@ -203,8 +215,11 @@ export const api = {
   listReceipts: () => request<ReceiptOut[]>('/api/receipts'),
   getReceipt: (id: number) => request<ReceiptOut>(`/api/receipts/${id}`),
   receiptImage: (id: number) => request<Blob>(`/api/receipts/${id}/image`),
-  confirmReceipt: (id: number, data: ReceiptDraft) =>
+  confirmReceipt: (id: number, data: ReceiptConfirm) =>
     request<ReceiptOut>(`/api/receipts/${id}/confirm`, { method: 'POST', body: json(data) }),
+  /** The user's assignments active on the date, with what each client pays for (pre-fills the tag). */
+  expenseBillingOptions: (receiptDate: string) =>
+    request<ExpenseBillingOption[]>(`/api/receipts/billing-options?receipt_date=${encodeURIComponent(receiptDate)}`),
   retryReceipt: (id: number) => request<UploadAccepted>(`/api/receipts/${id}/retry`, { method: 'POST' }),
   deleteReceipt: (id: number) => request<void>(`/api/receipts/${id}`, { method: 'DELETE' }),
   submitReceiptWeek: (week_start: string) =>
@@ -277,6 +292,28 @@ export const api = {
     request<ReceiptOut>(`/api/admin/users/${id}/receipts/${receiptId}`),
   userReceiptImage: (id: number, receiptId: number) =>
     request<Blob>(`/api/admin/users/${id}/receipts/${receiptId}/image`),
+  userReceiptBilling: (id: number, receiptId: number) =>
+    request<ReceiptBillingOut>(`/api/admin/users/${id}/receipts/${receiptId}/billing`),
+  setUserReceiptBilling: (id: number, receiptId: number, body: ExpenseTagIn) =>
+    request<ReceiptBillingOut>(`/api/admin/users/${id}/receipts/${receiptId}/billing`, { method: 'PUT', body: json(body) }),
+  billableExpenses: () => request<BillableExpenseOut[]>('/api/admin/billable-expenses'),
+  // admin: invoices (Phase 3 Step 7)
+  periodsToBuild: () => request<PeriodToBuildOut[]>('/api/admin/invoices/to-build'),
+  buildInvoices: (body: InvoiceBuildIn) =>
+    request<InvoiceOut[]>('/api/admin/invoices/build', { method: 'POST', body: json(body) }, 60_000),
+  invoices: () => request<InvoiceOut[]>('/api/admin/invoices'),
+  invoice: (id: number) => request<InvoiceDetailOut>(`/api/admin/invoices/${id}`),
+  markInvoiceReady: (id: number) => request<InvoiceDetailOut>(`/api/admin/invoices/${id}/ready`, { method: 'POST' }),
+  submitInvoice: (id: number, body: InvoiceSubmitIn) =>
+    request<InvoiceDetailOut>(`/api/admin/invoices/${id}/submit`, { method: 'POST', body: json(body) }, 60_000),
+  acceptInvoice: (id: number) => request<InvoiceDetailOut>(`/api/admin/invoices/${id}/accept`, { method: 'POST' }),
+  rejectInvoice: (id: number, reason: string) =>
+    request<InvoiceDetailOut>(`/api/admin/invoices/${id}/reject`, { method: 'POST', body: json({ reason }) }),
+  voidInvoice: (id: number, reason: string) =>
+    request<InvoiceDetailOut>(`/api/admin/invoices/${id}/void`, { method: 'POST', body: json({ reason }) }),
+  /** The PDF exactly as submitted (attempt 1, 2, …). */
+  invoicePdf: (id: number, attempt: number) => request<Blob>(`/api/admin/invoices/${id}/submissions/${attempt}/pdf`),
+  invoiceLineReceipt: (id: number, lineId: number) => request<Blob>(`/api/admin/invoices/${id}/lines/${lineId}/receipt`),
   // admin: pay-rate requests
   rateRequests: () => request<RateRequestReview[]>('/api/admin/rate-requests'),
   /** Send the rates the admin was shown; the server refuses (409) if the user changed them since. */
@@ -318,6 +355,13 @@ export const api = {
     request<NotificationSettingOut>(`/api/admin/notifications/${adminId}`, { method: 'PUT', body: json(flags) }),
   // the signed-in user's company: branding (owner sets it; everyone sees the logo)
   companySettings: () => request<CompanyBrief>('/api/company/settings'),
+  companyBilling: () => request<CompanyBillingOut>('/api/company/billing'),
+  updateCompanyBilling: (body: CompanyBillingIn) =>
+    request<CompanyBillingOut>('/api/company/billing', { method: 'PUT', body: json(body) }),
+  setBankDetails: (body: BankDetailsIn) =>
+    request<CompanyBillingOut>('/api/company/billing/bank', { method: 'PUT', body: json(body) }),
+  removeBankDetails: (password: string) =>
+    request<CompanyBillingOut>('/api/company/billing/bank/remove', { method: 'POST', body: json({ password }) }),
   updateCompanySettings: (body: CompanySettingsIn) =>
     request<CompanyBrief>('/api/company/settings', { method: 'PUT', body: json(body) }),
   uploadCompanyLogo: (file: File) => {

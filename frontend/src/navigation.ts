@@ -66,13 +66,15 @@ export const NAV: Record<Portal, NavGroup[]> = {
     {
       key: 'billing', label: 'Billing', heading: 'From hours to payment', menu: true, pages: [
         { to: '/admin/clients', label: 'Clients and assignments', description: 'Who works for which client, and from when' },
+        { to: '/admin/invoices', label: 'Invoices', description: 'Build, check and submit invoices', match: ['/admin/invoices/'] },
+        { to: '/admin/deadlines', label: 'Deadlines', description: 'Periods ready to bill and client windows closing' },
       ],
     },
     {
       key: 'admin', label: 'Admin', heading: 'Rules, people and settings', menu: true, pages: [
         { to: '/admin/policies', label: 'Policies', description: 'Each client’s billing rules, versioned and previewed' },
         { to: '/admin', label: 'Users', description: 'People, roles and pay rates', match: ['/admin/users/'] },
-        { to: '/admin/company', label: 'Company', description: 'Name, branding and time zone', ownerOnly: true },
+        { to: '/admin/company', label: 'Company', description: 'Name, branding, time zone and invoice details', ownerOnly: true },
         { to: '/admin/activity', label: 'Activity', description: 'Who used the app and what they did' },
         { to: '/admin/inquiries', label: 'Inquiries', description: 'Messages from the website’s forms', needsInquiries: true },
       ],

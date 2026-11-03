@@ -136,7 +136,7 @@ def prepare_logo(data: bytes) -> bytes:
     return out.getvalue()
 
 
-def _first_pdf_page(data: bytes, max_px: int) -> Image.Image:
+def first_pdf_page(data: bytes, max_px: int) -> Image.Image:
     """Render page 1 of a PDF so its longest side is about `max_px`."""
     import pypdfium2 as pdfium  # imported here: only PDF receipts need it
 
@@ -161,7 +161,7 @@ def prepare_for_model(data: bytes, mime_type: str) -> tuple[bytes, str]:
     max_px = get_settings().model_image_max_px
     try:
         if mime_type == PDF:
-            img = _first_pdf_page(data, max_px)
+            img = first_pdf_page(data, max_px)
         else:
             img = ImageOps.exif_transpose(Image.open(io.BytesIO(data)))
         with img:

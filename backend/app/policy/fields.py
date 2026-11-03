@@ -86,6 +86,9 @@ FIELDS: tuple[PolicyField, ...] = (
     _f("invoice_number_format", "invoicing", "Invoice number format", "number_format", "INV-{YYYY}-{seq}", (COMPANY,),
        max_length=40, help="Must contain {YYYY} and {seq} (or {seq:4} for 0001): numbers restart each year."),
     _f("show_bank_details", "invoicing", "Show bank details on invoices", "bool", False, (COMPANY, PARTY)),
+    _f("resubmission_numbering", "invoicing", "A rejected invoice is resubmitted with", "choice", "same",
+       (COMPANY, PARTY), choices=("same", "new"),
+       help="Same: it keeps its number. New: the rejected number is voided and a new one is issued."),
     _f("dispute_window_days", "invoicing", "Dispute window (days)", "int", None, (PARTY,), nullable=True,
        minimum=1, maximum=366),
     # ---- time and rates

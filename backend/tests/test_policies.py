@@ -195,7 +195,7 @@ def test_fields_are_set_only_at_their_levels(client: TestClient, admin_headers: 
 
 def test_the_registry_describes_every_field(client: TestClient, admin_headers: dict) -> None:
     fields = {f["name"]: f for f in client.get(f"{BASE}/fields", headers=admin_headers).json()}
-    assert len(fields) == 35
+    assert len(fields) == 36
     assert fields["escalation_after_days"]["default"] == 2 and fields["escalation_after_days"]["levels"] == ["company", "party"]
     assert fields["authorised_approvers"]["retired"] and not fields["payment_terms_days"]["retired"]
     assert fields["overtime_multiplier"]["levels"] == ["party", "assignment"]

@@ -5,7 +5,7 @@ import logging
 
 from sqlalchemy.orm import Session
 
-from app.models import LineItem, Receipt, ReceiptStatus
+from app.models import ExpenseKind, LineItem, Receipt, ReceiptStatus
 from app.money import allocate_total, week_start_sunday
 from app.repositories.receipts import ReceiptRepository
 from app.schemas import ReceiptConfirm, ReceiptDraft, ReceiptOut
@@ -29,6 +29,9 @@ def save_confirmed(db: Session, receipt: Receipt, data: ReceiptConfirm) -> Recei
     receipt.tax_cents = data.tax_cents
     receipt.tip_cents = data.tip_cents
     receipt.total_cents = data.total_cents
+    # The tag was checked against the client's policy before (services/billable_expenses.check).
+    receipt.bill_assignment_id = data.bill_assignment_id
+    receipt.expense_kind = ExpenseKind.REIMBURSABLE if data.bill_assignment_id is None else ExpenseKind.BILLABLE
     receipt.status = ReceiptStatus.CONFIRMED
     receipt.draft_json = ""
     receipt.error = ""

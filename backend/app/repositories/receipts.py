@@ -5,7 +5,7 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import LineItem, Receipt, ReceiptStatus
+from app.models import ExpenseKind, LineItem, Receipt, ReceiptStatus
 
 
 class ReceiptRepository:
@@ -41,6 +41,13 @@ class ReceiptRepository:
     def get_submitted_for_user(self, receipt_id: int, user_id: int) -> Receipt | None:
         receipt = self.get_for_user(receipt_id, user_id)
         return receipt if receipt is not None and receipt.submitted_at is not None else None
+
+    def list_billable_submitted(self, assignment_ids: list[int] | None = None) -> list[Receipt]:
+        """Submitted receipts billable to a client (to these assignments, if given), oldest first."""
+        q = select(Receipt).where(Receipt.expense_kind == ExpenseKind.BILLABLE, Receipt.submitted_at.is_not(None))
+        if assignment_ids is not None:
+            q = q.where(Receipt.bill_assignment_id.in_(assignment_ids))
+        return list(self.db.scalars(q.order_by(Receipt.receipt_date, Receipt.id)))
 
     def add(self, receipt: Receipt) -> Receipt:
         self.db.add(receipt)

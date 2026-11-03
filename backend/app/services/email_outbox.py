@@ -11,9 +11,10 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
 
-from app import mailer
+from app import mailer, storage
 from app.branding import sender_name
 from app.db import session_factory
+from app.images import mime_for
 from app.models import OutboxStatus, OutgoingEmail
 from app.repositories.companies import CompanyRepository
 from app.repositories.email_outbox import EmailOutboxRepository
@@ -38,12 +39,14 @@ def _now() -> datetime:
 
 def queue(to: list[str], subject: str, body: str, kind: str, *, company_id: int | None,
           contains_secret: bool = False, reply_to: str = "", cc: list[str] | None = None,
-          bcc: list[str] | None = None) -> int | None:
+          bcc: list[str] | None = None, attachment_key: str = "", attachment_name: str = "") -> int | None:
     """Save the email for sending. None (and nothing saved) when SMTP isn't configured.
     `company_id`: the company the email is about (None only for platform emails).
     `contains_secret`: the body holds a temporary password; it is wiped once sent or given up.
     `reply_to`: where replies should go (e.g. the visitor who filled in a form).
-    `cc` / `bcc`: copies (client-facing email); BCC never shows in a header."""
+    `cc` / `bcc`: copies (client-facing email); BCC never shows in a header.
+    `attachment_key` / `attachment_name`: a stored file sent with it (an invoice's PDF), read at
+    each attempt, so the exact stored file goes out."""
     if not to or not mailer.is_configured():
         return None
     with session_factory()() as db:
@@ -51,6 +54,7 @@ def queue(to: list[str], subject: str, body: str, kind: str, *, company_id: int 
             company_id=company_id, kind=kind, to_addresses=", ".join(to), subject=subject, body=body,
             reply_to=reply_to, contains_secret=contains_secret, status=OutboxStatus.PENDING, next_attempt_at=_now(),
             cc_addresses=", ".join(cc or []), bcc_addresses=", ".join(bcc or []),
+            attachment_key=attachment_key, attachment_name=attachment_name,
         ))
         return email.id
 
@@ -82,6 +86,9 @@ def deliver(email_id: int) -> bool:
         # Copies are passed only when there are some: internal emails call send() as before.
         copies = {k: v for k, v in (("cc", _split(email.cc_addresses)), ("bcc", _split(email.bcc_addresses))) if v}
         try:
+            if email.attachment_key:  # a missing file fails the attempt like a mail-server error
+                copies["attachments"] = [(email.attachment_name, storage.read_image(email.attachment_key),
+                                          mime_for(email.attachment_name))]
             mailer.send(_split(email.to_addresses), email.subject, email.body,
                         reply_to=email.reply_to or None, from_name=_from_name(db, email.company_id), **copies)
         except Exception as exc:  # any SMTP or network problem: keep it queued

@@ -32,11 +32,14 @@ LIST_ROUTES = {
     "/api/admin/policies/fields", "/api/admin/policies/scopes", "/api/admin/policies/company",
     "/api/me/assignments", "/api/admin/time-entries/unassigned", "/api/admin/internal-bcc",
     "/api/admin/purchase-orders", "/api/admin/client-approvals", "/api/admin/client-approvals/to-request",
+    "/api/receipts/billing-options", "/api/admin/billable-expenses", "/api/admin/invoices",
+    "/api/admin/invoices/to-build", "/api/company/billing",
 }
 # Routes that take another record's id in the BODY or QUERY (swept like path ids).
 BODY_OR_QUERY_ID = {("POST", "/api/admin/advances"), ("GET", "/api/admin/advances"),
                     ("POST", "/api/admin/parties"), ("POST", "/api/admin/assignments"),
-                    ("POST", "/api/admin/purchase-orders"), ("POST", "/api/admin/client-approvals")}
+                    ("POST", "/api/admin/purchase-orders"), ("POST", "/api/admin/client-approvals"),
+                    ("POST", "/api/admin/invoices/build")}
 # Routes that act only on the caller's own account or company, with no other record's id anywhere.
 OWN_DATA = {
     ("POST", "/api/auth/login"), ("POST", "/api/auth/change-password"), ("POST", "/api/receipts"),
@@ -52,7 +55,8 @@ OWN_DATA = {
     ("POST", "/api/admin/policies/company/versions"),  # the caller's own company level
     ("POST", "/api/admin/policies/company/preview"),
     # The caller's own company: staff accounts only (another company's account is "not an account of yours").
-    ("PUT", "/api/admin/internal-bcc"),
+    ("PUT", "/api/admin/internal-bcc"), ("PUT", "/api/company/billing"),
+    ("PUT", "/api/company/billing/bank"), ("POST", "/api/company/billing/bank/remove"),
     ("POST", "/api/admin/profile-clients/preview"), ("POST", "/api/admin/profile-clients/confirm"),
     # The one-click approval page: no sign-in; the link's random token is the only key (unknown → 404).
     ("GET", "/api/public/approvals/{token}"), ("POST", "/api/public/approvals/{token}/approve"),
@@ -91,7 +95,8 @@ def world(client: TestClient, admin_headers: dict, monkeypatch: pytest.MonkeyPat
     from app import config
     from app.db import session_factory
     from app.models import (Advance, Assignment, ClientApproval, ClientApprovalEvidence, ClientEmail, Company, Inquiry,
-                            Party, PartyContact, PurchaseOrder, Receipt, TimeEntry, TimesheetSubmission, User)
+                            Invoice, InvoiceLine, Party, PartyContact, PurchaseOrder, Receipt, TimeEntry,
+                            TimesheetSubmission, User)
     from scripts import seed
     monkeypatch.setenv("APP_ENV", "development")
     config.get_settings.cache_clear()
@@ -122,6 +127,14 @@ def world(client: TestClient, admin_headers: dict, monkeypatch: pytest.MonkeyPat
                "evidence_id": db.scalar(select(ClientApprovalEvidence.id)
                                         .where(ClientApprovalEvidence.company_id == bp).limit(1))}
         assert db.scalar(select(ClientApproval.id).where(ClientApproval.company_id == bp)) is not None
+        # A Bluepeak invoice with an expense line (the seed has no invoices yet).
+        invoice = Invoice(company_id=bp, party_id=ids["party_id"], period_start=date(2026, 9, 1),
+                          period_end=date(2026, 9, 30), status="draft", currency="USD", total_cents=100)
+        invoice.lines = [InvoiceLine(company_id=bp, kind="expense", assignment_id=ids["assignment_id"],
+                                     description="Bluepeak expense", amount_cents=100, receipt_id=receipt.id)]
+        db.add(invoice)
+        db.commit()
+        ids |= {"invoice_id": invoice.id, "line_id": invoice.lines[0].id}
         markers = ["bluepeak", "Bluepeak", ADMIN_EMAIL, "Kalven", "ada@example.com", "Ada Kalven-Lead",
                    *(u.full_name for u in bp_users), *(u.email for u in bp_users)]
     actors = {role: login(client, email, seed.SEED_PASSWORD) for role, email in (
@@ -155,7 +168,9 @@ def _company_fingerprint(company_id: int) -> list[tuple]:
               "purchase_order_assignments": "id, assignment_id", "purchase_order_documents": "id, version, file_key",
               "po_flag_resolutions": "id, kind, note",
               "client_approvals": "id, status, client_regular_minutes, reminders_sent",
-              "client_approval_evidence": "id, file_key", "approval_links": "id, used_at, cancelled_at"}
+              "client_approval_evidence": "id, file_key", "approval_links": "id, used_at, cancelled_at",
+              "invoices": "id, status, number, total_cents", "invoice_lines": "id, amount_cents",
+              "invoice_submissions": "id, outcome"}
     with session_factory()() as db:
         return [(t, *row) for t, cols in tables.items()
                 for row in db.execute(text(f"SELECT {cols} FROM {t} WHERE company_id = :c ORDER BY 1"),
@@ -201,6 +216,7 @@ def _bodies(w: World) -> dict[str, dict]:
         "PolicyVersionIn": {"effective_from": today, "reason": "Hijacked", "changes": {"payment_terms_days": 99}},
         "PolicyChangeIn": {"effective_from": today, "changes": {"payment_terms_days": 99}},
         "TimeEntryEdit": {"billable_override": False},
+        "ExpenseTagIn": {"bill_assignment_id": None, "reason": "Hijacked"},
         "BillRateIn": {"rate_cents": 1, "effective_from": today, "reason": "Hijacked"},
         "ContactIn": {"name": "Hijacked", "email": "hijack@x.com"},
         "RecipientDefaultsIn": {"defaults": {}},
@@ -217,13 +233,17 @@ def _bodies(w: World) -> dict[str, dict]:
         "ClientApprovalRequestIn": {"assignment_id": w.ids["assignment_id"], "start_date": today, "end_date": today},
         "ClientApprovalReceivedIn": {"regular_minutes": 60, "approver_contact_id": w.ids["contact_id"]},
         "ClientApprovalNoteIn": {"note": "Hijacked"},
+        # Bluepeak's party.
+        "InvoiceBuildIn": {"party_id": w.ids["party_id"], "period_start": "2026-09-01"},
+        "InvoiceSubmitIn": {"channel": "email"},
+        "InvoiceReasonIn": {"reason": "Hijacked"},
     }
 
 
 def _query(op: dict, w: World) -> dict[str, str]:
     """Valid values for the route's required query parameters (its ids are tested via the path)."""
     defaults = {"start": (w.today - timedelta(days=60)).isoformat(), "end": w.today.isoformat(),
-                "week_start": w.ids["week_start"], "day": w.today.isoformat()}
+                "week_start": w.ids["week_start"], "day": w.today.isoformat(), "receipt_date": w.today.isoformat()}
     return {p["name"]: defaults[p["name"]] for p in op.get("parameters", []) if p["in"] == "query" and p.get("required")}
 
 
@@ -236,7 +256,7 @@ def _advance_for(method: str, path: str, w: World) -> int:
 
 
 def _call(client: TestClient, method: str, path: str, op: dict, w: World, headers: dict):
-    url = path.replace("{week_start}", str(w.ids["week_start"])).replace("{version}", "1")
+    url = path.replace("{week_start}", str(w.ids["week_start"])).replace("{version}", "1").replace("{attempt}", "1")
     for name in ID_PARAM.findall(path):
         value = _advance_for(method, path, w) if name == "advance_id" else w.ids[name]
         url = url.replace("{" + name + "}", str(value))

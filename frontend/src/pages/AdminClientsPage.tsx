@@ -17,6 +17,7 @@ import type {
   Assignment, AssignmentIn, BillRateOut, EngagementType, Party, PartyIn, PartyType, UserOut,
 } from '../api/types'
 import { ClientContactsDialog } from '../components/ClientContactsDialog'
+import { BillableExpensesCard } from '../components/BillableExpensesCard'
 import { InternalBccCard } from '../components/InternalBccCard'
 import { PageHeader } from '../components/PageHeader'
 import { ProfileClientsHelper } from '../components/ProfileClientsHelper'
@@ -229,6 +230,7 @@ export function AdminClientsPage() {
       )}
 
       {parties && assignments && <PurchaseOrdersCard parties={parties} assignments={assignments} />}
+      {parties && <BillableExpensesCard />}
 
       {editingParty !== null && parties && (
         <PartyDialog party={editingParty === 'new' ? null : editingParty} parties={parties}

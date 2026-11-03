@@ -18,10 +18,12 @@ def is_configured() -> bool:
 
 
 def send(to: list[str], subject: str, body: str, reply_to: str | None = None, from_name: str | None = None,
-         cc: list[str] | None = None, bcc: list[str] | None = None) -> None:
+         cc: list[str] | None = None, bcc: list[str] | None = None,
+         attachments: list[tuple[str, bytes, str]] | None = None) -> None:
     """Send a plain-text email. Raises on failure; callers decide whether that matters.
     `from_name`: the sender's name in inboxes ("Acme Inc via Hourwisely"); the product's alone by default.
-    `bcc` goes in the envelope only: no header names it, so no recipient sees who was copied."""
+    `bcc` goes in the envelope only: no header names it, so no recipient sees who was copied.
+    `attachments`: (file name, content, MIME type), e.g. an invoice PDF."""
     s = get_settings()
     sender = s.smtp_from or s.smtp_username
     msg = EmailMessage()
@@ -36,6 +38,9 @@ def send(to: list[str], subject: str, body: str, reply_to: str | None = None, fr
     if reply_to:
         msg["Reply-To"] = reply_to
     msg.set_content(body)
+    for name, data, mime in attachments or []:
+        maintype, subtype = mime.split("/", 1)
+        msg.add_attachment(data, maintype=maintype, subtype=subtype, filename=name)
 
     context = ssl.create_default_context()
     if s.smtp_use_ssl:

@@ -115,6 +115,21 @@ class TimesheetRepository:
             .order_by(TimeEntry.work_date, TimeEntry.id)
         ))
 
+    def unapproved_days(self, assignment_ids: list[int], first: date, last: date) -> list[tuple[int, date]]:
+        """(assignment, day) pairs within first..last with hours not approved yet (not submitted,
+        or submitted and waiting or sent back), in date order."""
+        if not assignment_ids:
+            return []
+        rows = self.db.execute(
+            select(TimeEntry.assignment_id, TimeEntry.work_date)
+            .outerjoin(TimesheetSubmission, TimeEntry.submission_id == TimesheetSubmission.id)
+            .where(TimeEntry.assignment_id.in_(assignment_ids), TimeEntry.work_date >= first,
+                   TimeEntry.work_date <= last, TimeEntry.minutes > 0,
+                   or_(TimeEntry.submission_id.is_(None), TimesheetSubmission.status != TimesheetStatus.APPROVED))
+            .distinct().order_by(TimeEntry.work_date, TimeEntry.assignment_id)
+        ).all()
+        return [(a, d) for a, d in rows]
+
     def submission_assignment_ids(self, submission_id: int) -> list[int]:
         """The assignments the submission's entries are linked to."""
         return sorted(set(self.db.scalars(select(TimeEntry.assignment_id).where(

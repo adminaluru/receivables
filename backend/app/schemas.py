@@ -22,6 +22,10 @@ class Category(str, Enum):
     SHOPPING = "Shopping"
     ENTERTAINMENT = "Entertainment"
     UTILITIES = "Utilities & Bills"
+    # Business travel (Phase 3 Step 6), so clients' billable_expense_categories can name them.
+    AIRFARE = "Airfare"
+    LODGING = "Lodging"
+    MEALS = "Meals"  # a business meal: chosen by the employee; the AI files restaurants under Dining & Food
     OTHER = "Other"
 
 
@@ -72,10 +76,12 @@ class ReceiptDraft(BaseModel):
 
 
 class ReceiptConfirm(ReceiptDraft):
-    """User-approved data. Stricter than a draft: a date, a total and at least one item."""
+    """User-approved data. Stricter than a draft: a date, a total and at least one item.
+    bill_assignment_id: set = billable to that assignment's client; None = reimbursable only."""
     receipt_date: date
     total_cents: int = Field(gt=0)
     line_items: list[DraftLineItem] = Field(min_length=1)
+    bill_assignment_id: int | None = None
 
 
 # ---------------------------------------------------------------- auth / users
@@ -236,7 +242,57 @@ class ReceiptOut(BaseModel):
     draft: ReceiptDraft | None = None
     line_items: list[LineItemOut] = Field(default_factory=list)
     submitted_at: datetime | None = None  # set = sent to the admin and locked
+    expense_kind: str = "reimbursable"     # "reimbursable" | "billable"
+    bill_assignment_id: int | None = None  # billable: the assignment whose client is billed
     created_at: datetime
+
+
+class ExpenseBillingOption(BaseModel):
+    """An assignment an expense can be billed to, active on the receipt's date, with what its
+    client's policy pays for: the review screen pre-fills the tag from it."""
+    assignment_id: int
+    client_name: str
+    project_name: str
+    expenses_billable: str          # "yes" | "no" | "some"
+    billable_categories: list[str]  # used when "some"
+
+
+class ExpenseTagIn(BaseModel):
+    """An admin's change of a submitted receipt's tag. None = reimbursable only."""
+    bill_assignment_id: int | None
+    reason: str = Field(min_length=3, max_length=500)
+
+
+class ReceiptBillingOut(BaseModel):
+    """A receipt's billing as an admin sees it: the client's part, the markup, and the choices."""
+    expense_kind: str
+    bill_assignment_id: int | None
+    client_name: str             # "" when reimbursable
+    cost_cents: int              # the billable part (policy categories), tax and tip shared in
+    markup_pct: str
+    markup_cents: int
+    billed_cents: int            # cost + markup
+    currency: str
+    options: list[ExpenseBillingOption]
+
+
+class BillableExpenseOut(BaseModel):
+    """A submitted billable expense not invoiced yet, in its client's billing period."""
+    receipt_id: int
+    user_id: int
+    user_name: str
+    merchant: str
+    receipt_date: date
+    assignment_id: int
+    party_id: int
+    client_name: str
+    period_start: date
+    period_end: date
+    cost_cents: int
+    markup_pct: str
+    markup_cents: int
+    billed_cents: int
+    currency: str
 
 
 class SubmitWeekRequest(BaseModel):
@@ -1059,6 +1115,7 @@ class ClientEmailOut(BaseModel):
     subject: str
     body: str
     status: Literal["draft", "sent"]
+    attachment_name: str          # e.g. the invoice PDF it carries; empty = none
     created_by_email: str
     sent_by_email: str
     created_at: datetime
@@ -1493,3 +1550,141 @@ class PolicyPreviewOut(BaseModel):
     hours_before: BillableHoursOut     # billable hours of open items, overlaps left out
     hours_after: BillableHoursOut
     notes: list[str]
+
+
+# ---------------------------------------------------------------- invoices (Phase 3 Step 7)
+class PeriodToBuildOut(BaseModel):
+    """An ended billing period of a client with something left to bill."""
+    party_id: int
+    client_name: str
+    period_start: date
+    period_end: date
+    minutes: int          # confirmed hours not billed yet (inside PO caps)
+    amount_cents: int     # their amount (days with a bill rate)
+    expense_cents: int    # billable expenses not billed yet, markup included
+    complete: bool        # every day approved and, where required, client-confirmed
+    missing: list[str]    # what isn't, when not complete
+
+
+class InvoiceBuildIn(BaseModel):
+    party_id: int
+    period_start: date
+    partial: bool = False  # bill what is confirmed before every day is
+    reason: str = Field(default="", max_length=500)
+
+
+class InvoiceLineOut(BaseModel):
+    id: int
+    kind: str
+    assignment_id: int
+    description: str
+    minutes: int
+    rate_cents: str | None   # per hour, exact; None = no bill rate (or an expense)
+    amount_cents: int
+    held: bool               # above the PO cap: shown, not billed
+    receipt_id: int | None
+    receipt_user_id: int | None
+    cost_cents: int
+    markup_pct: str
+
+
+class InvoiceSubmissionOut(BaseModel):
+    attempt: int
+    number: str
+    invoice_date: date
+    due_date: date | None
+    total_cents: int
+    channel: str
+    reference: str
+    submitted_by_email: str
+    submitted_at: datetime
+    has_pdf: bool
+    email_draft_id: int | None    # the client email made at this submission (7b), if any
+    bank_confirmed: bool
+    outcome: str
+    reason: str
+    number_voided: bool
+    decided_by_email: str
+    decided_at: datetime | None
+
+
+class InvoiceEventOut(BaseModel):
+    at: datetime
+    actor_email: str
+    text: str
+
+
+class InvoiceOut(BaseModel):
+    """An invoice in the list. display_status: draft, blocked (a draft failing a check), ready,
+    submitted, accepted, overdue, paid, expired or void."""
+    id: int
+    number: str | None
+    party_id: int
+    client_name: str
+    purchase_order_id: int | None
+    po_number: str
+    period_start: date
+    period_end: date
+    status: str
+    display_status: str
+    total_cents: int
+    held_cents: int
+    currency: str
+    invoice_date: date | None
+    due_date: date | None
+    submission_deadline: date | None
+    supplements_invoice_id: int | None
+    partial: bool
+    partial_reason: str
+    prepared_by_email: str
+    problems: list[str]  # why it can't be Ready (open invoices only)
+
+
+class InvoiceDetailOut(InvoiceOut):
+    lines: list[InvoiceLineOut]
+    rules: list[str]                  # the rules applied, in plain language
+    submissions: list[InvoiceSubmissionOut]
+    events: list[InvoiceEventOut]     # newest first
+    default_channel: str              # the client's submission_channel
+    bank_confirmation_needed: bool    # bank details changed since this client's last confirmed invoice (7b)
+    bank_changed_on: date | None
+
+
+class InvoiceSubmitIn(BaseModel):
+    channel: Literal["email", "portal"]
+    reference: str = Field(default="", max_length=200)  # the portal's invoice id, or a note
+    confirm_bank_details: bool = False
+    email_draft: bool = False  # 7b: also prepare an email draft to the invoice recipients
+
+
+class InvoiceReasonIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=1000)
+
+
+class CompanyBillingIn(BaseModel):
+    """The seller on invoices, and the second-person check. Owner only."""
+    legal_name: str = Field(default="", max_length=200)
+    address: str = Field(default="", max_length=1000)
+    second_person_check: bool = False
+
+
+class BankDetailsIn(BaseModel):
+    """The bank details printed on invoices. Owner only, with their password re-entered."""
+    password: str = Field(min_length=1, max_length=200)
+    account_name: str = Field(min_length=1, max_length=200)
+    bank_name: str = Field(min_length=1, max_length=200)
+    account_number: str = Field(min_length=4, max_length=40)   # up to an IBAN
+    routing_number: str = Field(default="", max_length=30)     # ABA routing number, sort code, …
+    swift: str = Field(default="", max_length=11)
+    bank_address: str = Field(default="", max_length=500)
+
+
+class PasswordConfirmIn(BaseModel):
+    password: str = Field(min_length=1, max_length=200)
+
+
+class CompanyBillingOut(CompanyBillingIn):
+    has_bank_details: bool
+    bank_last4: str               # the only digits of the account number the app shows
+    bank_changed_at: datetime | None
+    bank_changed_by_email: str

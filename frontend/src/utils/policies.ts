@@ -27,7 +27,7 @@ const SHORT_LABEL: Record<string, string> = {
   invoice_frequency: 'Frequency', period_anchor_date: 'Periods start on', submission_window_days: 'Submission window',
   missed_window_effect: 'Window missed', require_timesheet_attachment: 'Timesheets attached',
   submission_channel: 'Submitted by', portal_name: 'Portal', invoice_number_format: 'Number format',
-  show_bank_details: 'Bank details shown', dispute_window_days: 'Dispute window',
+  show_bank_details: 'Bank details shown', resubmission_numbering: 'Resubmit with', dispute_window_days: 'Dispute window',
   overtime_weekly_threshold_hours: 'Overtime after', overtime_billable: 'Overtime', overtime_multiplier: 'Overtime rate',
   holidays_billable: 'Holidays', time_off_billable: 'Time off',
   approval_channel: 'Approval', authorised_approvers: 'Approvers (retired)', approval_due_rule: 'Approval due',
