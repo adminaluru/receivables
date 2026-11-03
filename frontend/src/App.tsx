@@ -14,6 +14,7 @@ import { AdminDeadlinesPage } from './pages/AdminDeadlinesPage'
 import { AdminInquiriesPage } from './pages/AdminInquiriesPage'
 import { AdminInvoicePage } from './pages/AdminInvoicePage'
 import { AdminInvoicesPage } from './pages/AdminInvoicesPage'
+import { AdminPaymentsPage } from './pages/AdminPaymentsPage'
 import { AdminNotificationsPage } from './pages/AdminNotificationsPage'
 import { AdminReceiptPage } from './pages/AdminReceiptPage'
 import { AdminTimesheetReviewPage } from './pages/AdminTimesheetReviewPage'
@@ -131,6 +132,7 @@ export default function App() {
               <Route path="/admin/invoices" element={<AdminInvoicesPage />} />
               <Route path="/admin/invoices/:id" element={<AdminInvoicePage />} />
               <Route path="/admin/deadlines" element={<AdminDeadlinesPage />} />
+              <Route path="/admin/payments" element={<AdminPaymentsPage />} />
               <Route path="/admin/policies" element={<AdminPoliciesPage />} />
               <Route path="/admin/inquiries" element={<AdminInquiriesPage />} />
               <Route path="/admin/activity" element={<AdminActivityPage />} />

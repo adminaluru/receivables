@@ -37,6 +37,10 @@ import type {
   InvoiceOut,
   InvoiceSubmitIn,
   PeriodToBuildOut,
+  AgingOut,
+  AllocationIn,
+  PaymentIn,
+  PaymentOut,
   EmployeeProfileOut,
   ExpenseBillingOption,
   ExpenseTagIn,
@@ -314,6 +318,27 @@ export const api = {
   /** The PDF exactly as submitted (attempt 1, 2, …). */
   invoicePdf: (id: number, attempt: number) => request<Blob>(`/api/admin/invoices/${id}/submissions/${attempt}/pdf`),
   invoiceLineReceipt: (id: number, lineId: number) => request<Blob>(`/api/admin/invoices/${id}/lines/${lineId}/receipt`),
+  recordReceiptDate: (id: number, received_on: string, reason = '') =>
+    request<InvoiceDetailOut>(`/api/admin/invoices/${id}/receipt-date`, { method: 'POST', body: json({ received_on, reason }) }),
+  /** A payment reminder draft for an overdue invoice (an unsent one is reused). */
+  paymentReminder: (id: number) => request<ClientEmailOut>(`/api/admin/invoices/${id}/payment-reminder`, { method: 'POST' }),
+  reminderReply: (id: number, emailId: number, note: string) =>
+    request<InvoiceDetailOut>(`/api/admin/invoices/${id}/payment-reminders/${emailId}/reply`, { method: 'POST', body: json({ note }) }),
+  // admin: payments and aging (Phase 3 Step 8)
+  payments: () => request<PaymentOut[]>('/api/admin/payments'),
+  payment: (id: number) => request<PaymentOut>(`/api/admin/payments/${id}`),
+  recordPayment: (body: PaymentIn) => request<PaymentOut>('/api/admin/payments', { method: 'POST', body: json(body) }),
+  allocatePayment: (id: number, allocations: AllocationIn[]) =>
+    request<PaymentOut>(`/api/admin/payments/${id}/allocations`, { method: 'POST', body: json({ allocations }) }),
+  removeAllocation: (id: number, allocationId: number, reason: string) =>
+    request<PaymentOut>(`/api/admin/payments/${id}/allocations/${allocationId}/remove`, { method: 'POST', body: json({ reason }) }),
+  voidPayment: (id: number, reason: string) =>
+    request<PaymentOut>(`/api/admin/payments/${id}/void`, { method: 'POST', body: json({ reason }) }),
+  confirmPayment: (id: number) => request<PaymentOut>(`/api/admin/payments/${id}/confirm`, { method: 'POST' }),
+  declinePayment: (id: number, reason: string) =>
+    request<PaymentOut>(`/api/admin/payments/${id}/decline`, { method: 'POST', body: json({ reason }) }),
+  receivablesAging: () => request<AgingOut>('/api/admin/aging/receivables'),
+  unbilledAging: () => request<AgingOut>('/api/admin/aging/unbilled'),
   // admin: pay-rate requests
   rateRequests: () => request<RateRequestReview[]>('/api/admin/rate-requests'),
   /** Send the rates the admin was shown; the server refuses (409) if the user changed them since. */

@@ -67,7 +67,8 @@ export const NAV: Record<Portal, NavGroup[]> = {
       key: 'billing', label: 'Billing', heading: 'From hours to payment', menu: true, pages: [
         { to: '/admin/clients', label: 'Clients and assignments', description: 'Who works for which client, and from when' },
         { to: '/admin/invoices', label: 'Invoices', description: 'Build, check and submit invoices', match: ['/admin/invoices/'] },
-        { to: '/admin/deadlines', label: 'Deadlines', description: 'Periods ready to bill and client windows closing' },
+        { to: '/admin/deadlines', label: 'Deadlines', description: 'Periods ready to bill, client windows closing, unbilled work' },
+        { to: '/admin/payments', label: 'Payments', description: 'Record client payments and see what is owed' },
       ],
     },
     {

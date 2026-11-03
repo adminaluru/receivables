@@ -1616,7 +1616,7 @@ class InvoiceEventOut(BaseModel):
 
 class InvoiceOut(BaseModel):
     """An invoice in the list. display_status: draft, blocked (a draft failing a check), ready,
-    submitted, accepted, overdue, paid, expired or void."""
+    submitted, accepted, partially_paid, overdue, paid, expired or void."""
     id: int
     number: str | None
     party_id: int
@@ -1632,6 +1632,9 @@ class InvoiceOut(BaseModel):
     currency: str
     invoice_date: date | None
     due_date: date | None
+    received_on: date | None          # the client received it ("from receipt" terms: sets the due date)
+    paid_cents: int                   # confirmed payments allocated to it
+    balance_cents: int
     submission_deadline: date | None
     supplements_invoice_id: int | None
     partial: bool
@@ -1648,6 +1651,10 @@ class InvoiceDetailOut(InvoiceOut):
     default_channel: str              # the client's submission_channel
     bank_confirmation_needed: bool    # bank details changed since this client's last confirmed invoice (7b)
     bank_changed_on: date | None
+    terms_from_receipt: bool          # the due date waits for the receipt date (Step 8)
+    payments: list["InvoicePaymentOut"]
+    reminders: list["PaymentReminderOut"]  # newest first
+    reminder_block: str               # why a payment reminder can't be drafted now ("" = it can)
 
 
 class InvoiceSubmitIn(BaseModel):
@@ -1659,6 +1666,130 @@ class InvoiceSubmitIn(BaseModel):
 
 class InvoiceReasonIn(BaseModel):
     reason: str = Field(min_length=3, max_length=1000)
+
+
+# ---------------------------------------------------------------- payments and aging (Phase 3 Step 8)
+class InvoicePaymentOut(BaseModel):
+    """One allocation of a payment to this invoice."""
+    payment_id: int
+    allocation_id: int
+    received_on: date
+    method: str
+    reference: str
+    amount_cents: int
+    state: str  # counted | awaiting_check | removal_requested | void_requested | removed | void
+
+
+class PaymentReminderOut(BaseModel):
+    email_id: int
+    status: str            # draft | sent
+    to: list[str]
+    cc: list[str]
+    created_by_email: str
+    sent_by_email: str
+    sent_at: datetime | None
+    replied: bool          # a reply from the client was recorded on it
+
+
+class ReceiptDateIn(BaseModel):
+    """The day the client received the invoice ("from receipt" terms). Correcting it needs a reason."""
+    received_on: date
+    reason: str = Field(default="", max_length=1000)
+
+
+class ReminderReplyIn(BaseModel):
+    note: str = Field(min_length=1, max_length=2000)
+
+
+PaymentMethodName = Literal["ach", "wire", "check", "card", "other"]  # models.PaymentMethod
+
+
+class AllocationIn(BaseModel):
+    invoice_id: int
+    amount_cents: int = Field(gt=0, le=100_000_000_000)
+
+
+class PaymentIn(BaseModel):
+    party_id: int
+    received_on: date
+    amount_cents: int = Field(gt=0, le=100_000_000_000)
+    currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")  # None: the client's currency
+    method: PaymentMethodName
+    reference: str = Field(default="", max_length=200)
+    note: str = Field(default="", max_length=1000)
+    allocations: list[AllocationIn] = Field(default_factory=list, max_length=200)
+    replaces_payment_id: int | None = None  # a void payment this one records again
+
+
+class AllocationsIn(BaseModel):
+    allocations: list[AllocationIn] = Field(min_length=1, max_length=200)
+
+
+class PaymentReasonIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=1000)
+
+
+class AllocationOut(BaseModel):
+    id: int
+    invoice_id: int
+    invoice_number: str | None
+    amount_cents: int
+    status: str                 # pending | active | removed
+    removal_requested: bool     # waiting for the second person's check
+    removal_reason: str
+    created_by_email: str
+    created_at: datetime
+    removed_by_email: str
+    removed_at: datetime | None
+
+
+class PaymentOut(BaseModel):
+    id: int
+    party_id: int
+    client_name: str
+    received_on: date
+    amount_cents: int
+    currency: str
+    method: str
+    reference: str
+    note: str
+    status: str                 # awaiting_check | confirmed | void
+    void_requested: bool
+    void_reason: str
+    void_requested_by_email: str
+    replaces_payment_id: int | None
+    replaced_by_ids: list[int]
+    recorded_by_email: str
+    recorded_at: datetime
+    confirmed_by_email: str
+    confirmed_at: datetime | None
+    voided_by_email: str
+    voided_at: datetime | None
+    allocated_cents: int        # allocations not removed
+    unapplied_cents: int        # what is left to allocate (0 for a void payment)
+    allocations: list[AllocationOut]
+    waiting_for_check: list[str]  # what waits for the second person, in plain words
+    can_check: bool             # the viewer may confirm it: someone else asked for all of it
+
+
+class AgingRowOut(BaseModel):
+    party_id: int | None        # None: every client
+    client_name: str
+    currency: str
+    cents: list[int]            # per bucket, in the order of AgingOut.labels
+    total_cents: int
+    minutes: int = 0            # unbilled aging: hours not on a sent invoice (with or without a bill rate)
+    held_cents: int = 0         # unbilled aging: of the total, above a PO cap
+
+
+class AgingOut(BaseModel):
+    as_of: date
+    labels: list[str]
+    rows: list[AgingRowOut]
+    totals: list[AgingRowOut]   # one per currency
+
+
+InvoiceDetailOut.model_rebuild()  # payments and reminders are defined after it
 
 
 class CompanyBillingIn(BaseModel):

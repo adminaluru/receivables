@@ -382,6 +382,17 @@ class AuditAction:
     INVOICE_VOIDED = "invoice_voided"
     COMPANY_BILLING_SET = "company_billing_set"              # legal name, address, second-person check
     BANK_DETAILS_CHANGED = "bank_details_changed"
+    INVOICE_RECEIPT_DATE_SET = "invoice_receipt_date_set"    # target_role "policy": payments (Step 8)
+    INVOICE_PAID = "invoice_paid"
+    INVOICE_UNPAID = "invoice_unpaid"                        # a payment removed or voided: no longer paid in full
+    PAYMENT_RECORDED = "payment_recorded"
+    PAYMENT_ALLOCATED = "payment_allocated"
+    PAYMENT_ALLOCATION_REMOVED = "payment_allocation_removed"
+    PAYMENT_VOID_REQUESTED = "payment_void_requested"
+    PAYMENT_VOIDED = "payment_voided"
+    PAYMENT_CHECKED = "payment_checked"                      # the second person confirmed what was waiting
+    PAYMENT_CHECK_DECLINED = "payment_check_declined"
+    PAYMENT_REMINDER_SENT = "payment_reminder_sent"
 
 
 # audit_log.target_role of policy changes: the target is a policy scope (labelled in target_email), not an account.
@@ -1065,10 +1076,11 @@ class InvoiceStatus:
     READY = "ready"          # every check passed
     SUBMITTED = "submitted"  # number, date and PDF fixed
     ACCEPTED = "accepted"
-    PAID = "paid"            # Step 8
+    PAID = "paid"            # confirmed payments cover the total (Step 8)
     VOID = "void"            # discarded draft: its lines are free again; a number it had is never reused
     OPEN = (DRAFT, READY)    # lines can still change
     BILLED = (READY, SUBMITTED, ACCEPTED, PAID)
+    SENT = (SUBMITTED, ACCEPTED, PAID)  # with the client: payments can be applied (unless paid)
 
 
 class InvoiceLineKind:
@@ -1104,6 +1116,7 @@ class Invoice(CompanyOwned, Base):
     number: Mapped[str | None] = mapped_column(String(60), nullable=True)
     invoice_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     due_date: Mapped[date | None] = mapped_column(Date, nullable=True)  # None while "from receipt" terms wait
+    received_on: Mapped[date | None] = mapped_column(Date, nullable=True)  # the client received it (Step 8)
     currency: Mapped[str] = mapped_column(String(3), default="USD")
     total_cents: Mapped[int] = mapped_column(Integer, default=0)
     supplements_invoice_id: Mapped[int | None] = mapped_column(
@@ -1210,6 +1223,92 @@ class InvoiceEvent(CompanyOwned, Base):
     actor_email: Mapped[str] = mapped_column(String(255), default="")
     text: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class PaymentStatus:
+    AWAITING_CHECK = "awaiting_check"  # second-person check on: counts nowhere until someone else confirms
+    CONFIRMED = "confirmed"
+    VOID = "void"                      # voided with a reason (or declined at the check): counts nowhere
+
+
+class PaymentMethod:
+    ALL = ("ach", "wire", "check", "card", "other")
+
+
+class AllocationStatus:
+    PENDING = "pending"  # waits for the second person's check: counts nowhere yet
+    ACTIVE = "active"
+    REMOVED = "removed"  # kept in the history
+
+
+class Payment(CompanyOwned, Base):
+    """Money received from a bill-to party (Phase 3 Step 8), allocated to its invoices; what isn't
+    allocated stays visible as unapplied. Never edited: a mistake is voided with a reason and
+    recorded again, the new payment linked to the one it replaces. With the second-person check on,
+    a new payment (and a void request) waits for a different admin or owner to confirm it."""
+    __tablename__ = "payments"
+    __table_args__ = (
+        CheckConstraint("amount_cents > 0", name="ck_payment_amount_positive"),
+        CheckConstraint("status IN ('awaiting_check', 'confirmed', 'void')", name="ck_payment_status"),
+        CheckConstraint("method IN ('ach', 'wire', 'check', 'card', 'other')", name="ck_payment_method"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    party_id: Mapped[int] = mapped_column(ForeignKey("parties.id", ondelete="RESTRICT"), index=True)
+    received_on: Mapped[date] = mapped_column(Date)
+    amount_cents: Mapped[int] = mapped_column(Integer)
+    currency: Mapped[str] = mapped_column(String(3))
+    method: Mapped[str] = mapped_column(String(10))
+    reference: Mapped[str] = mapped_column(String(200), default="")
+    note: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(20), index=True)
+    replaces_payment_id: Mapped[int | None] = mapped_column(
+        ForeignKey("payments.id", ondelete="RESTRICT"), nullable=True, index=True)
+    recorded_by_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    recorded_by_email: Mapped[str] = mapped_column(String(255), default="")
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    confirmed_by_email: Mapped[str] = mapped_column(String(255), default="")
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    void_reason: Mapped[str] = mapped_column(Text, default="")
+    # A void asked for with the second-person check on: the payment still counts until confirmed.
+    void_requested_by_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    void_requested_by_email: Mapped[str] = mapped_column(String(255), default="")
+    void_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    voided_by_email: Mapped[str] = mapped_column(String(255), default="")
+    voided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    allocations: Mapped[list["PaymentAllocation"]] = relationship(
+        back_populates="payment", order_by="PaymentAllocation.id")
+
+
+class PaymentAllocation(CompanyOwned, Base):
+    """Part of a payment settling one invoice. It counts toward the invoice only while active and
+    its payment is confirmed. Removing one keeps the row (removed, with who, when and why)."""
+    __tablename__ = "payment_allocations"
+    __table_args__ = (
+        CheckConstraint("amount_cents > 0", name="ck_allocation_amount_positive"),
+        CheckConstraint("status IN ('pending', 'active', 'removed')", name="ck_allocation_status"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    payment_id: Mapped[int] = mapped_column(ForeignKey("payments.id", ondelete="RESTRICT"), index=True)
+    invoice_id: Mapped[int] = mapped_column(ForeignKey("invoices.id", ondelete="RESTRICT"), index=True)
+    amount_cents: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(10))
+    created_by_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_by_email: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    confirmed_by_email: Mapped[str] = mapped_column(String(255), default="")
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    removal_reason: Mapped[str] = mapped_column(Text, default="")
+    # A removal asked for with the second-person check on: the allocation still counts until confirmed.
+    removal_requested_by_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    removal_requested_by_email: Mapped[str] = mapped_column(String(255), default="")
+    removal_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    removed_by_email: Mapped[str] = mapped_column(String(255), default="")
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    payment: Mapped[Payment] = relationship(back_populates="allocations")
 
 
 class AssignmentBillRate(CompanyOwned, Base):

@@ -15,12 +15,15 @@ import { PageHeader } from '../components/PageHeader'
 import { formatDay, formatMoney } from '../utils/format'
 
 type Filter = 'all' | InvoiceDisplayStatus
-const FILTERS: Filter[] = ['all', 'draft', 'blocked', 'ready', 'submitted', 'accepted', 'overdue', 'paid', 'expired', 'void']
+const FILTERS: Filter[] = ['all', 'draft', 'blocked', 'ready', 'submitted', 'accepted', 'partially_paid', 'overdue', 'paid', 'expired', 'void']
 
-/** What the last column says: the first failing check, the due date, or the client's deadline. */
+/** What the last column says: the first failing check, the balance and due date, or the client's deadline. */
 function note(i: InvoiceOut): string {
   if (i.problems.length) return i.problems[0] + (i.problems.length > 1 ? ` (+${i.problems.length - 1} more)` : '')
-  if (i.due_date && ['submitted', 'accepted', 'overdue'].includes(i.display_status)) return `Due ${formatDay(i.due_date)}`
+  const left = i.paid_cents > 0 && i.balance_cents > 0 ? `${formatMoney(i.balance_cents, i.currency)} left · ` : ''
+  if (['submitted', 'accepted', 'partially_paid', 'overdue'].includes(i.display_status)) {
+    return left + (i.due_date ? `Due ${formatDay(i.due_date)}` : 'Waiting for the receipt date')
+  }
   if (i.submission_deadline && ['draft', 'ready'].includes(i.display_status)) return `Submit by ${formatDay(i.submission_deadline)}`
   return i.supplements_invoice_id ? 'Supplementary invoice' : ''
 }

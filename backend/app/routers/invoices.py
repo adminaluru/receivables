@@ -7,10 +7,11 @@ from app.db import get_db
 from app.images import mime_for
 from app.models import User
 from app.schemas import (
-    InvoiceBuildIn, InvoiceDetailOut, InvoiceOut, InvoiceReasonIn, InvoiceSubmitIn, PeriodToBuildOut,
+    ClientEmailOut, InvoiceBuildIn, InvoiceDetailOut, InvoiceOut, InvoiceReasonIn, InvoiceSubmitIn, PeriodToBuildOut,
+    ReceiptDateIn, ReminderReplyIn,
 )
 from app.security import require_admin
-from app.services import invoice_build, invoices
+from app.services import invoice_build, invoices, payment_reminders
 from app.services.policies import company_today
 
 router = APIRouter(prefix="/api/admin", tags=["invoices"], dependencies=[Depends(require_admin)])
@@ -73,6 +74,28 @@ def reject(invoice_id: int, body: InvoiceReasonIn, admin: User = Depends(require
 def void(invoice_id: int, body: InvoiceReasonIn, admin: User = Depends(require_admin),
          db: Session = Depends(get_db)) -> InvoiceDetailOut:
     invoices.void(db, admin, invoice_id, body)
+    return invoices.detail(db, admin, invoice_id)
+
+
+@router.post("/invoices/{invoice_id}/receipt-date", response_model=InvoiceDetailOut)
+def receipt_date(invoice_id: int, body: ReceiptDateIn, admin: User = Depends(require_admin),
+                 db: Session = Depends(get_db)) -> InvoiceDetailOut:
+    """The day the client received it ("from receipt" terms): sets the due date. Audited."""
+    invoices.record_receipt_date(db, admin, invoice_id, body)
+    return invoices.detail(db, admin, invoice_id)
+
+
+@router.post("/invoices/{invoice_id}/payment-reminder", response_model=ClientEmailOut)
+def payment_reminder(invoice_id: int, admin: User = Depends(require_admin), db: Session = Depends(get_db)) -> ClientEmailOut:
+    """A payment reminder draft for an overdue invoice, to review and send. Never sent automatically."""
+    return payment_reminders.draft(db, admin, invoice_id)
+
+
+@router.post("/invoices/{invoice_id}/payment-reminders/{email_id}/reply", response_model=InvoiceDetailOut)
+def reminder_reply(invoice_id: int, email_id: int, body: ReminderReplyIn, admin: User = Depends(require_admin),
+                   db: Session = Depends(get_db)) -> InvoiceDetailOut:
+    """The client answered a reminder: recorded, so the next one doesn't copy in the escalation contact."""
+    payment_reminders.record_reply(db, admin, invoice_id, email_id, body)
     return invoices.detail(db, admin, invoice_id)
 
 

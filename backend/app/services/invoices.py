@@ -1,9 +1,10 @@
 """Invoice checks and lifecycle (Phase 3 Step 7).
 
     Draft → Ready (every check passes) → Submitted → Accepted | Rejected (back to Draft: fix and
-    resubmit) → Paid (Step 8). An open invoice (draft or ready) can be voided; its lines are free
-    again. Overdue (past the due date, not paid) and Expired (the client's window passed, where
-    missed_window_effect = void) are computed, never stored.
+    resubmit) → Paid (Step 8: confirmed payments cover the total, accepted or not). An open invoice
+    (draft or ready) can be voided; its lines are free again. Partially paid, Overdue (past the due
+    date, not paid) and Expired (the client's window passed, where missed_window_effect = void) are
+    computed, never stored.
 
 Ready checks: the invoice bills exactly the confirmed hours and expenses its group would bill now
 (short and over billing are refused: rebuild it); every hours line has a bill rate; the PO's terms
@@ -13,7 +14,8 @@ and addresses are filled in; every expense line's receipt is there; the window h
 Submission allocates the number (company invoice_number_format, unique and never reused, also
 under concurrent submissions) unless the invoice keeps the number of a rejected submission
 (resubmission_numbering = same). The invoice date is the day it is submitted, in the company's
-time zone; the due date follows the client's terms ("from receipt" terms wait for Step 8). The
+time zone; the due date follows the client's terms ("from receipt" terms wait for the receipt date,
+recorded later: it can be corrected with a reason). The
 seller, bill-to party, PO number and terms are copied in then. With the second-person check on,
 whoever built the invoice can't submit it. After a change of bank details, the first invoice to
 each client that shows them must be submitted with "Confirm" ticked. Everything is audited.
@@ -32,7 +34,8 @@ from app import storage
 from app.errors import Conflict, InvalidInput, NotFound
 from app.images import mime_for
 from app.models import (
-    AuditAction, Company, Invoice, InvoiceLineKind, InvoiceStatus, InvoiceSubmission, MessageType, Party, User,
+    AllocationStatus, AuditAction, Company, Invoice, InvoiceLineKind, InvoiceStatus, InvoiceSubmission, MessageType, Party,
+    PaymentAllocation, PaymentStatus, User,
 )
 from app.policy.engine import payment_due_date, submission_deadline
 from app.policy.periods import Period
@@ -41,11 +44,13 @@ from app.repositories.client_emails import ClientEmailRepository
 from app.repositories.companies import CompanyRepository
 from app.repositories.invoices import InvoiceRepository
 from app.repositories.purchase_orders import PurchaseOrderRepository
+from app.repositories.payments import PaymentRepository
 from app.repositories.receipts import ReceiptRepository
 from app.schemas import (
-    ClientEmailCreate, InvoiceDetailOut, InvoiceEventOut, InvoiceLineOut, InvoiceOut, InvoiceReasonIn, InvoiceSubmissionOut, InvoiceSubmitIn,
+    ClientEmailCreate, InvoiceDetailOut, InvoiceEventOut, InvoiceLineOut, InvoiceOut, InvoicePaymentOut, InvoiceReasonIn,
+    InvoiceSubmissionOut, InvoiceSubmitIn, PaymentReminderOut, ReceiptDateIn,
 )
-from app.services import audit, bank_details, client_emails, invoice_pdf, purchase_orders
+from app.services import audit, bank_details, client_emails, invoice_balance, invoice_pdf, purchase_orders
 from app.services.invoice_build import event, label, party_or_404, plan
 from app.services.policies import company_today
 
@@ -130,13 +135,15 @@ def problems(db: Session, invoice: Invoice, today: date) -> list[str]:
 
 
 # ---------------------------------------------------------------- reading
-def _display_status(db: Session, invoice: Invoice, today: date, found: list[str]) -> str:
+def _display_status(db: Session, invoice: Invoice, today: date, found: list[str], paid: int) -> str:
     if invoice.status in InvoiceStatus.OPEN:
         if expired(db, invoice, today):
             return "expired"
         return "blocked" if found else invoice.status
-    if invoice.status in (InvoiceStatus.SUBMITTED, InvoiceStatus.ACCEPTED) and invoice.due_date and invoice.due_date < today:
+    if invoice_balance.overdue(invoice, paid, today):
         return "overdue"
+    if invoice.status in (InvoiceStatus.SUBMITTED, InvoiceStatus.ACCEPTED) and paid > 0:
+        return "partially_paid"
     return invoice.status
 
 
@@ -147,16 +154,18 @@ def _po_number(db: Session, invoice: Invoice) -> str:
     return po.number if po else ""
 
 
-def to_out(db: Session, invoice: Invoice, today: date, party: Party | None = None) -> InvoiceOut:
+def to_out(db: Session, invoice: Invoice, today: date, party: Party | None = None, paid: int | None = None) -> InvoiceOut:
     party = party or party_or_404(db, invoice.party_id)
     found = problems(db, invoice, today) if invoice.status in InvoiceStatus.OPEN else []
+    paid = invoice_balance.paid_cents(db, invoice.id) if paid is None else paid
     return InvoiceOut(
         id=invoice.id, number=invoice.number, party_id=party.id, client_name=party.name,
         purchase_order_id=invoice.purchase_order_id, po_number=_po_number(db, invoice),
         period_start=invoice.period_start, period_end=invoice.period_end, status=invoice.status,
-        display_status=_display_status(db, invoice, today, found), total_cents=invoice.total_cents,
+        display_status=_display_status(db, invoice, today, found, paid), total_cents=invoice.total_cents,
         held_cents=sum(line.amount_cents for line in invoice.lines if line.held), currency=invoice.currency,
-        invoice_date=invoice.invoice_date, due_date=invoice.due_date, submission_deadline=deadline(db, invoice),
+        invoice_date=invoice.invoice_date, due_date=invoice.due_date, received_on=invoice.received_on,
+        paid_cents=paid, balance_cents=invoice.total_cents - paid, submission_deadline=deadline(db, invoice),
         supplements_invoice_id=invoice.supplements_invoice_id, partial=invoice.partial,
         partial_reason=invoice.partial_reason, prepared_by_email=invoice.prepared_by_email, problems=found)
 
@@ -164,10 +173,11 @@ def to_out(db: Session, invoice: Invoice, today: date, party: Party | None = Non
 def list_invoices(db: Session, actor: User) -> list[InvoiceOut]:
     today = company_today(db, actor.company_id)
     parties: dict[int, Party] = {}
+    paid = PaymentRepository(db).paid_by_invoice()
     out = []
     for invoice in InvoiceRepository(db).all():
         party = parties.setdefault(invoice.party_id, party_or_404(db, invoice.party_id))
-        out.append(to_out(db, invoice, today, party))
+        out.append(to_out(db, invoice, today, party, paid.get(invoice.id, 0)))
     return out
 
 
@@ -226,11 +236,39 @@ def detail(db: Session, actor: User, invoice_id: int) -> InvoiceDetailOut:
         for s in repo.submissions(invoice.id)]
     events = [InvoiceEventOut(at=e.created_at, actor_email=e.actor_email, text=e.text) for e in repo.events(invoice.id)]
     needed = invoice.status in InvoiceStatus.OPEN and bank_confirmation_needed(db, invoice, today)
+    payments = [InvoicePaymentOut(
+        payment_id=a.payment_id, allocation_id=a.id, received_on=a.payment.received_on, method=a.payment.method,
+        reference=a.payment.reference, amount_cents=a.amount_cents, state=_payment_state(a))
+        for a in PaymentRepository(db).for_invoice(invoice.id)]
+    reminders = [PaymentReminderOut(
+        email_id=e.id, status=e.status, to=list(e.to_addresses), cc=list(e.cc_addresses),
+        created_by_email=e.created_by_email, sent_by_email=e.sent_by_email, sent_at=e.sent_at,
+        replied=emails.has_actions(e.id)) for e in emails.related(client_emails.PAYMENT_REMINDER, invoice.id)]
     return InvoiceDetailOut(
         **to_out(db, invoice, today).model_dump(), lines=lines, rules=_rules(db, invoice), submissions=subs,
         events=events, default_channel=str(_policy(db, invoice, today).get("submission_channel")),
         bank_confirmation_needed=needed,
-        bank_changed_on=company.bank_changed_at.date() if needed and company.bank_changed_at else None)
+        bank_changed_on=company.bank_changed_at.date() if needed and company.bank_changed_at else None,
+        terms_from_receipt=terms_from_receipt(db, invoice, today), payments=payments, reminders=reminders,
+        reminder_block=invoice_balance.reminder_block(db, invoice, today))
+
+
+def _payment_state(a: PaymentAllocation) -> str:
+    p = a.payment
+    if p.status == PaymentStatus.VOID:
+        return "void"
+    if a.status == AllocationStatus.REMOVED:
+        return "removed"
+    if p.status == PaymentStatus.AWAITING_CHECK or a.status == AllocationStatus.PENDING:
+        return "awaiting_check"
+    if a.removal_requested_at is not None:
+        return "removal_requested"
+    return "void_requested" if p.void_requested_at is not None else "counted"
+
+
+def terms_from_receipt(db: Session, invoice: Invoice, today: date) -> bool:
+    """The client's terms count from the day it receives the invoice (as of the invoice date)."""
+    return _policy(db, invoice, invoice.invoice_date or today).get("terms_counted_from") == "receipt_date"
 
 
 # ---------------------------------------------------------------- lifecycle
@@ -413,6 +451,8 @@ def reject(db: Session, actor: User, invoice_id: int, body: InvoiceReasonIn) -> 
     invoice = _invoice(db, invoice_id)
     if invoice.status != InvoiceStatus.SUBMITTED:
         raise Conflict("Only a submitted invoice can be rejected")
+    if any(invoice_balance.committed(a) for a in PaymentRepository(db).for_invoice(invoice.id)):
+        raise Conflict("Payments are applied to this invoice: remove them (or void the payments) first")
     party = party_or_404(db, invoice.party_id)
     sub = _last_submission(db, invoice)
     sub.outcome, sub.reason = "rejected", body.reason.strip()
@@ -422,7 +462,7 @@ def reject(db: Session, actor: User, invoice_id: int, body: InvoiceReasonIn) -> 
     if numbering == "new":
         sub.number_voided = True
         invoice.number = None
-    invoice.status, invoice.invoice_date, invoice.due_date = InvoiceStatus.DRAFT, None, None
+    invoice.status, invoice.invoice_date, invoice.due_date, invoice.received_on = InvoiceStatus.DRAFT, None, None, None
     kept = "number kept" if numbering != "new" else f"number {number} voided"
     event(db, invoice, actor, f"Rejected by the client: {sub.reason} ({kept})")
     audit.record_policy(db, actor, AuditAction.INVOICE_REJECTED, label(invoice, party) if invoice.number else
@@ -443,6 +483,36 @@ def void(db: Session, actor: User, invoice_id: int, body: InvoiceReasonIn) -> In
     event(db, invoice, actor, f"Voided: {body.reason.strip()}")
     audit.record_policy(db, actor, AuditAction.INVOICE_VOIDED, label(invoice, party), invoice.id,
                         {"reason": body.reason.strip()})
+    InvoiceRepository(db).save()
+    return invoice
+
+
+def record_receipt_date(db: Session, actor: User, invoice_id: int, body: ReceiptDateIn) -> Invoice:
+    """The day the client received the invoice, for "from receipt" terms: the due date is set from
+    it. It can't be before the invoice date or in the future; correcting it needs a reason. Audited."""
+    invoice = _invoice(db, invoice_id)
+    if invoice.status not in InvoiceStatus.SENT or invoice.invoice_date is None:
+        raise Conflict("Record the receipt date once the invoice is submitted")
+    today = company_today(db, actor.company_id)
+    if not terms_from_receipt(db, invoice, today):
+        raise Conflict("This client's terms count from the invoice date, so the due date is already set")
+    if body.received_on < invoice.invoice_date:
+        raise InvalidInput(f"The client can't have received it before the invoice date ({invoice.invoice_date})")
+    if body.received_on > today:
+        raise InvalidInput("The receipt date can't be in the future")
+    before, reason = invoice.received_on, body.reason.strip()
+    if before == body.received_on:
+        return invoice
+    if before is not None and len(reason) < 3:
+        raise InvalidInput("Give a reason for correcting the receipt date")
+    invoice.received_on = body.received_on
+    invoice.due_date = payment_due_date(invoice.invoice_date, body.received_on, _policy(db, invoice, invoice.invoice_date))
+    party = party_or_404(db, invoice.party_id)
+    due = f"due {_day(invoice.due_date)}"
+    event(db, invoice, actor, f"The client received it on {_day(body.received_on)}: {due}" if before is None else
+          f"Receipt date corrected from {_day(before)} to {_day(body.received_on)} ({reason}): {due}")
+    audit.record_policy(db, actor, AuditAction.INVOICE_RECEIPT_DATE_SET, label(invoice, party), invoice.id, {
+        "received_on": [before, body.received_on], "due_date": invoice.due_date, "reason": reason})
     InvoiceRepository(db).save()
     return invoice
 

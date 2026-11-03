@@ -2,7 +2,10 @@
 // agent parts). Shows the checks, the lines (held lines tinted; every expense line with its receipt,
 // to review before Ready), the rules applied, each submission with its PDF exactly as sent and its
 // email draft, and the timeline. Actions follow the lifecycle:
-// Draft → Ready → Submitted → Accepted | Rejected (back to Draft) → Paid (Step 8); open ones can be voided.
+// Draft → Ready → Submitted → Accepted | Rejected (back to Draft) → Paid; open ones can be voided.
+// Step 8 adds the balance and the payments applied, the client's receipt date ("from receipt"
+// terms set the due date from it), and payment reminders: drafts for an overdue invoice, paused
+// (with the reason shown) while a payment awaits its check or after a same-day void.
 import { useCallback, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
@@ -16,10 +19,11 @@ import { api } from '../api/client'
 import type { ClientEmailOut, ContactOut, InvoiceDetailOut, InvoiceLineOut, InvoiceSubmissionOut } from '../api/types'
 import { EmailDraftEditor } from '../components/EmailDraftEditor'
 import { InvoiceStatusChip, PartialBuildDialog } from '../components/InvoiceParts'
-import { invoiceName, message, period } from '../utils/invoices'
+import { RecordPaymentDialog } from '../components/PaymentParts'
+import { PAYMENT_METHOD, PAYMENT_STATE, invoiceName, message, period } from '../utils/invoices'
 import { AuthFile } from '../components/common'
 import { PageHeader } from '../components/PageHeader'
-import { formatDay, formatMinutes, formatMoney, formatWhen } from '../utils/format'
+import { formatDay, formatMinutes, formatMoney, formatWhen, toIsoDay } from '../utils/format'
 
 const KIND: Record<string, string> = { regular: 'Regular', overtime: 'Overtime', holiday: 'Holiday', time_off: 'Time off', expense: 'Expense' }
 const day = (iso: string | null) => (iso ? formatDay(iso, { month: 'short', day: 'numeric', year: 'numeric' }) : '—')
@@ -169,7 +173,52 @@ function ReasonDialog({ title, label, action, open, onClose, onConfirm }: {
   )
 }
 
-/** The email made at a submission, in the draft editor (read-only once sent). */
+/** The day the client received the invoice; correcting it needs a reason. */
+function ReceiptDateDialog({ invoice, open, onClose, onSaved }: {
+  invoice: InvoiceDetailOut, open: boolean, onClose: () => void, onSaved: (i: InvoiceDetailOut) => void
+}) {
+  const [day, setDay] = useState('')
+  const [reason, setReason] = useState('')
+  const [error, setError] = useState('')
+  useEffect(() => {
+    if (!open) return
+    setDay(invoice.received_on ?? toIsoDay(new Date()))
+    setReason('')
+    setError('')
+  }, [open, invoice.received_on])
+  const correcting = invoice.received_on !== null
+  async function save() {
+    setError('')
+    try {
+      onSaved(await api.recordReceiptDate(invoice.id, day, reason.trim()))
+    } catch (e) {
+      setError(message(e, 'Could not record the receipt date'))
+    }
+  }
+  return (
+    <Dialog open={open} onClose={onClose} fullWidth maxWidth="xs">
+      <DialogTitle>{correcting ? 'Correct the receipt date' : 'When did the client receive it?'}</DialogTitle>
+      <DialogContent>
+        <Stack spacing={2} sx={{ pt: 1 }}>
+          <Typography variant="body2">The terms count from this day ({invoice.rules.find((r) => r.startsWith('Payment terms')) ?? 'the client’s terms'}), so it sets the due date.</Typography>
+          {error && <Alert severity="error">{error}</Alert>}
+          <TextField type="date" label="Received on" value={day} slotProps={{ inputLabel: { shrink: true } }}
+            onChange={(e) => setDay(e.target.value)} />
+          {correcting && (
+            <TextField label="Reason for the correction" value={reason} multiline minRows={2}
+              slotProps={{ htmlInput: { maxLength: 1000 } }} onChange={(e) => setReason(e.target.value)} />
+          )}
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose}>Cancel</Button>
+        <Button variant="contained" disabled={!day || (correcting && reason.trim().length < 3)} onClick={() => void save()}>Save</Button>
+      </DialogActions>
+    </Dialog>
+  )
+}
+
+/** A client email of this invoice (its submission email or a payment reminder), in the draft editor (read-only once sent). */
 function EmailDialog({ partyId, emailId, onClose }: { partyId: number, emailId: number | null, onClose: () => void }) {
   const [email, setEmail] = useState<ClientEmailOut | null>(null)
   const [contacts, setContacts] = useState<ContactOut[]>([])
@@ -189,7 +238,7 @@ function EmailDialog({ partyId, emailId, onClose }: { partyId: number, emailId: 
   }, [partyId, emailId])
   return (
     <Dialog open={emailId !== null} onClose={onClose} fullWidth maxWidth="md">
-      <DialogTitle>Invoice email</DialogTitle>
+      <DialogTitle>{email?.message_type === 'payment_reminder' ? 'Payment reminder' : 'Invoice email'}</DialogTitle>
       <DialogContent>
         {error && <Alert severity="error">{error}</Alert>}
         {!email && !error && <LinearProgress />}
@@ -246,7 +295,7 @@ export function AdminInvoicePage() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
-  const [dialog, setDialog] = useState<'submit' | 'reject' | 'void' | null>(null)
+  const [dialog, setDialog] = useState<'submit' | 'reject' | 'void' | 'pay' | 'received' | { reply: number } | null>(null)
   const [partial, setPartial] = useState<string[] | null>(null)
   const [emailId, setEmailId] = useState<number | null>(null)
 
@@ -304,16 +353,38 @@ export function AdminInvoicePage() {
     if (last?.email_draft_id) setEmailId(last.email_draft_id)
   }
 
+  async function remind() {
+    setBusy(true)
+    setError('')
+    try {
+      const mail = await api.paymentReminder(id)
+      setEmailId(mail.id)
+    } catch (e) {
+      setError(message(e, 'Could not prepare the payment reminder'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   if (!invoice) {
     return error ? <Alert severity="error">{error}</Alert> : <LinearProgress />
   }
   const money = (cents: number) => formatMoney(cents, invoice.currency)
   const status = invoice.status
   const open = status === 'draft' || status === 'ready'
+  const sent = status === 'submitted' || status === 'accepted' || status === 'paid'
+  const payable = (status === 'submitted' || status === 'accepted') && invoice.balance_cents > 0
+  const overdue = invoice.display_status === 'overdue'
   return (
     <Stack spacing={3}>
       <PageHeader title={`${invoiceName(invoice)} · ${invoice.client_name}`} badge={<InvoiceStatusChip status={invoice.display_status} />}
-        subtitle={<>Total <b>{money(invoice.total_cents)}</b>{invoice.held_cents > 0 && ` · ${money(invoice.held_cents)} held above the PO cap`}</>}
+        subtitle={(
+          <>
+            Total <b>{money(invoice.total_cents)}</b>
+            {sent && <> · paid {money(invoice.paid_cents)} · balance <b>{money(invoice.balance_cents)}</b></>}
+            {invoice.held_cents > 0 && ` · ${money(invoice.held_cents)} held above the PO cap`}
+          </>
+        )}
         actions={(
           <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap' }}>
             {status === 'draft' && (
@@ -331,6 +402,12 @@ export function AdminInvoicePage() {
                 <Button color="error" disabled={busy} onClick={() => setDialog('reject')}>Client rejected…</Button>
               </>
             )}
+            {payable && <Button variant="outlined" disabled={busy} onClick={() => setDialog('pay')}>Record payment…</Button>}
+            {overdue && (
+              <Button variant="outlined" color="warning" disabled={busy || invoice.reminder_block !== ''} onClick={() => void remind()}>
+                Payment reminder…
+              </Button>
+            )}
             {open && <Button disabled={busy} onClick={() => void rebuild()}>Rebuild</Button>}
             {open && <Button color="error" disabled={busy} onClick={() => setDialog('void')}>Void…</Button>}
           </Stack>
@@ -347,6 +424,14 @@ export function AdminInvoicePage() {
       {open && invoice.bank_confirmation_needed && (
         <Alert severity="info">Bank details changed on {day(invoice.bank_changed_on)}. Confirm before sending.</Alert>
       )}
+      {overdue && invoice.reminder_block && (
+        <Alert severity="warning">Payment reminders are paused: {invoice.reminder_block}.</Alert>
+      )}
+      {sent && invoice.terms_from_receipt && invoice.received_on === null && (
+        <Alert severity="info" action={<Button size="small" onClick={() => setDialog('received')}>Record receipt date…</Button>}>
+          The due date waits for the day the client received this invoice.
+        </Alert>
+      )}
 
       <Grid container spacing={3}>
         <Grid size={{ xs: 12, lg: 8 }}>
@@ -359,6 +444,16 @@ export function AdminInvoicePage() {
                   <Grid size={{ xs: 6, sm: 4 }}><Fact label="Purchase order">{invoice.po_number || 'None'}</Fact></Grid>
                   <Grid size={{ xs: 6, sm: 4 }}><Fact label="Invoice date">{day(invoice.invoice_date)}</Fact></Grid>
                   <Grid size={{ xs: 6, sm: 4 }}><Fact label="Due date">{day(invoice.due_date)}</Fact></Grid>
+                  {invoice.terms_from_receipt && sent && (
+                    <Grid size={{ xs: 6, sm: 4 }}>
+                      <Fact label="Client received it">
+                        {day(invoice.received_on)}
+                        <Button size="small" sx={{ ml: 1, minWidth: 0, p: 0 }} onClick={() => setDialog('received')}>
+                          {invoice.received_on ? 'Correct' : 'Record'}
+                        </Button>
+                      </Fact>
+                    </Grid>
+                  )}
                   <Grid size={{ xs: 6, sm: 4 }}><Fact label="Submit by">{day(invoice.submission_deadline)}</Fact></Grid>
                   <Grid size={{ xs: 6, sm: 4 }}><Fact label="Built by">{invoice.prepared_by_email || '—'}</Fact></Grid>
                   {invoice.supplements_invoice_id !== null && (
@@ -404,6 +499,71 @@ export function AdminInvoicePage() {
                 </Box>
               </CardContent>
             </Card>
+
+            {invoice.payments.length > 0 && (
+              <Card>
+                <CardContent>
+                  <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center', mb: 1 }}>
+                    <Typography variant="h6">Payments</Typography>
+                    <Button component={RouterLink} to="/admin/payments" size="small">All payments</Button>
+                  </Stack>
+                  <TableContainer>
+                    <Table size="small">
+                      <TableHead>
+                        <TableRow>
+                          <TableCell>Payment</TableCell>
+                          <TableCell>Received</TableCell>
+                          <TableCell>Method · reference</TableCell>
+                          <TableCell align="right">Applied here</TableCell>
+                          <TableCell>State</TableCell>
+                        </TableRow>
+                      </TableHead>
+                      <TableBody>
+                        {invoice.payments.map((p) => (
+                          <TableRow key={p.allocation_id}
+                            sx={p.state === 'removed' || p.state === 'void' ? { '& td': { color: 'text.disabled' } } : undefined}>
+                            <TableCell>#{p.payment_id}</TableCell>
+                            <TableCell>{day(p.received_on)}</TableCell>
+                            <TableCell>{PAYMENT_METHOD[p.method]}{p.reference ? ` · ${p.reference}` : ''}</TableCell>
+                            <TableCell align="right">{money(p.amount_cents)}</TableCell>
+                            <TableCell><Chip size="small" color={PAYMENT_STATE[p.state].color} label={PAYMENT_STATE[p.state].label} /></TableCell>
+                          </TableRow>
+                        ))}
+                        <TableRow>
+                          <TableCell colSpan={3} align="right" sx={{ fontWeight: 600 }}>Balance</TableCell>
+                          <TableCell align="right" sx={{ fontWeight: 600 }}>{money(invoice.balance_cents)}</TableCell>
+                          <TableCell />
+                        </TableRow>
+                      </TableBody>
+                    </Table>
+                  </TableContainer>
+                </CardContent>
+              </Card>
+            )}
+
+            {invoice.reminders.length > 0 && (
+              <Card>
+                <CardContent>
+                  <Typography variant="h6" sx={{ mb: 1 }}>Payment reminders</Typography>
+                  <Stack spacing={1.25}>
+                    {invoice.reminders.map((r) => (
+                      <Stack key={r.email_id} direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
+                        <Chip size="small" label={r.status === 'sent' ? 'Sent' : 'Draft'} color={r.status === 'sent' ? 'success' : 'default'} />
+                        <Typography variant="body2" sx={{ flex: 1 }}>
+                          {r.sent_at ? `${formatWhen(r.sent_at)} by ${r.sent_by_email}` : `Prepared by ${r.created_by_email}`}
+                          {' · to '}{r.to.join(', ') || '—'}{r.cc.length ? ` · cc ${r.cc.join(', ')}` : ''}
+                          {r.replied && ' · client replied'}
+                        </Typography>
+                        <Button size="small" onClick={() => setEmailId(r.email_id)}>{r.status === 'sent' ? 'View' : 'Open draft'}</Button>
+                        {r.status === 'sent' && !r.replied && (
+                          <Button size="small" onClick={() => setDialog({ reply: r.email_id })}>Record reply…</Button>
+                        )}
+                      </Stack>
+                    ))}
+                  </Stack>
+                </CardContent>
+              </Card>
+            )}
 
             {invoice.submissions.length > 0 && (
               <Card>
@@ -460,6 +620,19 @@ export function AdminInvoicePage() {
       <PartialBuildDialog open={partial !== null} missing={partial ?? []} onCancel={() => setPartial(null)}
         onConfirm={(reason) => void rebuild(reason)} />
       <EmailDialog partyId={invoice.party_id} emailId={emailId} onClose={() => { setEmailId(null); load() }} />
+      <ReceiptDateDialog invoice={invoice} open={dialog === 'received'} onClose={() => setDialog(null)}
+        onSaved={(i) => { setDialog(null); setInvoice(i); setNotice(`Receipt date recorded: due ${day(i.due_date)}.`) }} />
+      <RecordPaymentDialog open={dialog === 'pay'} partyId={invoice.party_id} invoiceId={invoice.id} onClose={() => setDialog(null)}
+        onSaved={(p) => {
+          setDialog(null)
+          setNotice(p.status === 'awaiting_check' ? `Payment #${p.id} recorded: it counts once a second admin has checked it.`
+            : `Payment #${p.id} recorded.`)
+          load()
+        }} />
+      <ReasonDialog open={typeof dialog === 'object' && dialog !== null} title="The client replied to the reminder"
+        label="What they said" action="Record reply" onClose={() => setDialog(null)}
+        onConfirm={(note) => typeof dialog === 'object' && dialog !== null
+          && void run(() => api.reminderReply(id, dialog.reply, note), 'Reply recorded.')} />
     </Stack>
   )
 }

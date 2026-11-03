@@ -33,8 +33,9 @@ class InvoiceRepository:
             Invoice.status != InvoiceStatus.VOID).order_by(Invoice.id)))
 
     def billed_minutes(self, assignment_ids: list[int], first: date, last: date,
-                       except_invoice_ids: tuple[int, ...] = ()) -> dict[Slot, int]:
-        """Minutes already on invoices that aren't void (drafts included), per assignment, day and kind."""
+                       except_invoice_ids: tuple[int, ...] = (), sent_only: bool = False) -> dict[Slot, int]:
+        """Minutes already on invoices that aren't void (drafts included; with `sent_only`, only those
+        submitted to the client), per assignment, day and kind."""
         out: dict[Slot, int] = defaultdict(int)
         if not assignment_ids:
             return out
@@ -45,6 +46,8 @@ class InvoiceRepository:
                     InvoiceLineDay.work_date <= last, Invoice.status != InvoiceStatus.VOID))
         if except_invoice_ids:
             q = q.where(Invoice.id.not_in(except_invoice_ids))
+        if sent_only:
+            q = q.where(Invoice.status.in_(InvoiceStatus.SENT))
         for a, d, kind, minutes in self.db.execute(q):
             out[(a, d, kind)] += minutes
         return out

@@ -33,13 +33,14 @@ LIST_ROUTES = {
     "/api/me/assignments", "/api/admin/time-entries/unassigned", "/api/admin/internal-bcc",
     "/api/admin/purchase-orders", "/api/admin/client-approvals", "/api/admin/client-approvals/to-request",
     "/api/receipts/billing-options", "/api/admin/billable-expenses", "/api/admin/invoices",
-    "/api/admin/invoices/to-build", "/api/company/billing",
+    "/api/admin/invoices/to-build", "/api/company/billing", "/api/admin/payments", "/api/admin/aging/receivables",
+    "/api/admin/aging/unbilled",
 }
 # Routes that take another record's id in the BODY or QUERY (swept like path ids).
 BODY_OR_QUERY_ID = {("POST", "/api/admin/advances"), ("GET", "/api/admin/advances"),
                     ("POST", "/api/admin/parties"), ("POST", "/api/admin/assignments"),
                     ("POST", "/api/admin/purchase-orders"), ("POST", "/api/admin/client-approvals"),
-                    ("POST", "/api/admin/invoices/build")}
+                    ("POST", "/api/admin/invoices/build"), ("POST", "/api/admin/payments")}
 # Routes that act only on the caller's own account or company, with no other record's id anywhere.
 OWN_DATA = {
     ("POST", "/api/auth/login"), ("POST", "/api/auth/change-password"), ("POST", "/api/receipts"),
@@ -95,8 +96,8 @@ def world(client: TestClient, admin_headers: dict, monkeypatch: pytest.MonkeyPat
     from app import config
     from app.db import session_factory
     from app.models import (Advance, Assignment, ClientApproval, ClientApprovalEvidence, ClientEmail, Company, Inquiry,
-                            Invoice, InvoiceLine, Party, PartyContact, PurchaseOrder, Receipt, TimeEntry,
-                            TimesheetSubmission, User)
+                            Invoice, InvoiceLine, Party, PartyContact, Payment, PaymentAllocation, PurchaseOrder,
+                            Receipt, TimeEntry, TimesheetSubmission, User)
     from scripts import seed
     monkeypatch.setenv("APP_ENV", "development")
     config.get_settings.cache_clear()
@@ -135,6 +136,13 @@ def world(client: TestClient, admin_headers: dict, monkeypatch: pytest.MonkeyPat
         db.add(invoice)
         db.commit()
         ids |= {"invoice_id": invoice.id, "line_id": invoice.lines[0].id}
+        # A Bluepeak payment with one allocation (the seed has none yet).
+        payment = Payment(company_id=bp, party_id=ids["party_id"], received_on=date(2026, 10, 15), amount_cents=100,
+                          currency="USD", method="ach", reference="Bluepeak ACH", status="confirmed")
+        payment.allocations = [PaymentAllocation(company_id=bp, invoice_id=invoice.id, amount_cents=100, status="active")]
+        db.add(payment)
+        db.commit()
+        ids |= {"payment_id": payment.id, "allocation_id": payment.allocations[0].id}
         markers = ["bluepeak", "Bluepeak", ADMIN_EMAIL, "Kalven", "ada@example.com", "Ada Kalven-Lead",
                    *(u.full_name for u in bp_users), *(u.email for u in bp_users)]
     actors = {role: login(client, email, seed.SEED_PASSWORD) for role, email in (
@@ -170,7 +178,8 @@ def _company_fingerprint(company_id: int) -> list[tuple]:
               "client_approvals": "id, status, client_regular_minutes, reminders_sent",
               "client_approval_evidence": "id, file_key", "approval_links": "id, used_at, cancelled_at",
               "invoices": "id, status, number, total_cents", "invoice_lines": "id, amount_cents",
-              "invoice_submissions": "id, outcome"}
+              "invoice_submissions": "id, outcome", "payments": "id, status, amount_cents, void_requested_at",
+              "payment_allocations": "id, status, amount_cents, removal_requested_at"}
     with session_factory()() as db:
         return [(t, *row) for t, cols in tables.items()
                 for row in db.execute(text(f"SELECT {cols} FROM {t} WHERE company_id = :c ORDER BY 1"),
@@ -237,6 +246,13 @@ def _bodies(w: World) -> dict[str, dict]:
         "InvoiceBuildIn": {"party_id": w.ids["party_id"], "period_start": "2026-09-01"},
         "InvoiceSubmitIn": {"channel": "email"},
         "InvoiceReasonIn": {"reason": "Hijacked"},
+        "ReceiptDateIn": {"received_on": today},
+        "ReminderReplyIn": {"note": "Hijacked"},
+        # Bluepeak's party and invoice on a new payment; Bluepeak's invoice on an allocation.
+        "PaymentIn": {"party_id": w.ids["party_id"], "received_on": today, "amount_cents": 100, "method": "ach",
+                      "allocations": [{"invoice_id": w.ids["invoice_id"], "amount_cents": 100}]},
+        "AllocationsIn": {"allocations": [{"invoice_id": w.ids["invoice_id"], "amount_cents": 1}]},
+        "PaymentReasonIn": {"reason": "Hijacked"},
     }
 
 

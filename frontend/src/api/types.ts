@@ -1246,7 +1246,7 @@ export interface InvoiceBuildIn {
 
 export type InvoiceStatus = 'draft' | 'ready' | 'submitted' | 'accepted' | 'paid' | 'void'
 /** status, plus what is computed: blocked (a draft failing a check), overdue, expired. */
-export type InvoiceDisplayStatus = InvoiceStatus | 'blocked' | 'overdue' | 'expired'
+export type InvoiceDisplayStatus = InvoiceStatus | 'blocked' | 'partially_paid' | 'overdue' | 'expired'
 
 export interface InvoiceOut {
   id: number
@@ -1264,6 +1264,11 @@ export interface InvoiceOut {
   currency: string
   invoice_date: string | null
   due_date: string | null
+  /** The client received it ("from receipt" terms: sets the due date). */
+  received_on: string | null
+  /** Confirmed payments allocated to it. */
+  paid_cents: number
+  balance_cents: number
   submission_deadline: string | null
   supplements_invoice_id: number | null
   partial: boolean
@@ -1327,6 +1332,128 @@ export interface InvoiceDetailOut extends InvoiceOut {
   /** Bank details changed since this client's last confirmed invoice: tick "Confirm" at Submit. */
   bank_confirmation_needed: boolean
   bank_changed_on: string | null
+  /** The due date waits for the day the client receives it. */
+  terms_from_receipt: boolean
+  payments: InvoicePaymentOut[]
+  /** Newest first. */
+  reminders: PaymentReminderOut[]
+  /** Why a payment reminder can't be drafted now ("" = it can). */
+  reminder_block: string
+}
+
+// ---------------------------------------------------------------- payments and aging (Phase 3 Step 8)
+export type InvoicePaymentState = 'counted' | 'awaiting_check' | 'removal_requested' | 'void_requested' | 'removed' | 'void'
+
+export interface InvoicePaymentOut {
+  payment_id: number
+  allocation_id: number
+  received_on: string
+  method: ClientPaymentMethod
+  reference: string
+  amount_cents: number
+  state: InvoicePaymentState
+}
+
+export interface PaymentReminderOut {
+  email_id: number
+  status: 'draft' | 'sent'
+  to: string[]
+  cc: string[]
+  created_by_email: string
+  sent_by_email: string
+  sent_at: string | null
+  /** A reply from the client was recorded on it. */
+  replied: boolean
+}
+
+export type ClientPaymentMethod = 'ach' | 'wire' | 'check' | 'card' | 'other'
+
+export interface AllocationIn {
+  invoice_id: number
+  amount_cents: number
+}
+
+export interface PaymentIn {
+  party_id: number
+  received_on: string
+  amount_cents: number
+  /** null: the client's currency. */
+  currency: string | null
+  method: ClientPaymentMethod
+  reference: string
+  note: string
+  allocations: AllocationIn[]
+  /** A void payment this one records again. */
+  replaces_payment_id: number | null
+}
+
+export interface AllocationOut {
+  id: number
+  invoice_id: number
+  invoice_number: string | null
+  amount_cents: number
+  status: 'pending' | 'active' | 'removed'
+  /** Waiting for the second person's check. */
+  removal_requested: boolean
+  removal_reason: string
+  created_by_email: string
+  created_at: string
+  removed_by_email: string
+  removed_at: string | null
+}
+
+export interface PaymentOut {
+  id: number
+  party_id: number
+  client_name: string
+  received_on: string
+  amount_cents: number
+  currency: string
+  method: ClientPaymentMethod
+  reference: string
+  note: string
+  status: 'awaiting_check' | 'confirmed' | 'void'
+  void_requested: boolean
+  void_reason: string
+  void_requested_by_email: string
+  replaces_payment_id: number | null
+  replaced_by_ids: number[]
+  recorded_by_email: string
+  recorded_at: string
+  confirmed_by_email: string
+  confirmed_at: string | null
+  voided_by_email: string
+  voided_at: string | null
+  allocated_cents: number
+  /** Left to allocate (0 for a void payment). */
+  unapplied_cents: number
+  allocations: AllocationOut[]
+  /** What waits for the second person's check, in plain words. */
+  waiting_for_check: string[]
+  /** The viewer may confirm it: someone else asked for all of it. */
+  can_check: boolean
+}
+
+export interface AgingRowOut {
+  /** null: every client. */
+  party_id: number | null
+  client_name: string
+  currency: string
+  /** Per bucket, in the order of AgingOut.labels. */
+  cents: number[]
+  total_cents: number
+  /** Unbilled aging: hours not on a sent invoice. */
+  minutes: number
+  /** Unbilled aging: of the total, above a PO cap. */
+  held_cents: number
+}
+
+export interface AgingOut {
+  as_of: string
+  labels: string[]
+  rows: AgingRowOut[]
+  /** One per currency. */
+  totals: AgingRowOut[]
 }
 
 export interface InvoiceSubmitIn {

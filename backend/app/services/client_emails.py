@@ -7,20 +7,26 @@ automatically (Step 5). Internal email is unchanged.
 
 An invoice's email (related_kind "invoice_submission", made at Submit: Step 7b) carries that
 submission's stored PDF, the exact document submitted; nobody can swap it. It can't be sent once
-the client has rejected that submission."""
+the client has rejected that submission.
+
+A payment reminder (related_kind "payment_reminder", related_id = the invoice: Step 8) carries the
+PDF of the invoice's latest submission, exactly as sent. It can be sent only while a reminder is
+allowed (services/invoice_balance.py: overdue, no payment awaiting its check, no void today); each
+send goes on the invoice's timeline."""
 from datetime import datetime, timezone
 
 from sqlalchemy.orm import Session
 
 from app import mailer
 from app.errors import Conflict, InvalidInput, NotFound
-from app.models import ClientEmail, ClientEmailStatus, Party, User
+from app.models import AuditAction, ClientEmail, ClientEmailStatus, InvoiceEvent, Party, User
 from app.repositories.client_emails import ClientEmailRepository
 from app.repositories.invoices import InvoiceRepository
 from app.repositories.parties import PartyRepository
 from app.schemas import ClientEmailCreate, ClientEmailEdit, ClientEmailOut
-from app.services import activity, contacts, email_outbox
+from app.services import activity, audit, contacts, email_outbox, invoice_balance
 from app.services.invoice_pdf import file_name
+from app.services.policies import company_today
 from app.timeutil import as_utc
 
 
@@ -39,13 +45,20 @@ def _email(db: Session, email_id: int) -> ClientEmail:
 
 
 INVOICE_SUBMISSION = "invoice_submission"  # related_kind of an invoice's email
+PAYMENT_REMINDER = "payment_reminder"      # related_kind of a payment reminder (related_id: the invoice)
 
 
 def _attachment(db: Session, e: ClientEmail) -> tuple[str, str]:
     """(storage key, file name) of the file the email carries; ("", "") for none."""
-    if e.related_kind != INVOICE_SUBMISSION or e.related_id is None:
+    if e.related_id is None:
         return "", ""
-    sub = InvoiceRepository(db).submission(e.related_id)
+    if e.related_kind == INVOICE_SUBMISSION:
+        sub = InvoiceRepository(db).submission(e.related_id)
+    elif e.related_kind == PAYMENT_REMINDER:
+        subs = InvoiceRepository(db).submissions(e.related_id)
+        sub = subs[-1] if subs else None
+    else:
+        return "", ""
     return (sub.pdf_key, file_name(sub.number)) if sub and sub.pdf_key else ("", "")
 
 
@@ -64,11 +77,16 @@ def list_for_party(db: Session, party_id: int) -> list[ClientEmailOut]:
     return [_out(e, db) for e in ClientEmailRepository(db).for_party(party_id)]
 
 
+def out(db: Session, email: ClientEmail) -> ClientEmailOut:
+    return _out(email, db)
+
+
 def create_draft(db: Session, actor: User, party_id: int, body: ClientEmailCreate, related_kind: str = "",
-                 related_id: int | None = None) -> ClientEmailOut:
-    """A new draft addressed with the defaults for its message type."""
+                 related_id: int | None = None,
+                 addresses: tuple[list[str], list[str], list[str]] | None = None) -> ClientEmailOut:
+    """A new draft addressed with the defaults for its message type (or `addresses`: To, CC, BCC)."""
     _party(db, party_id)
-    to, cc, bcc = contacts.default_addresses(db, party_id, body.message_type)
+    to, cc, bcc = addresses or contacts.default_addresses(db, party_id, body.message_type)
     email = ClientEmailRepository(db).add(ClientEmail(
         party_id=party_id, message_type=body.message_type, to_addresses=to, cc_addresses=cc, bcc_addresses=bcc,
         subject=body.subject.strip(), body=body.body, status=ClientEmailStatus.DRAFT, related_kind=related_kind,
@@ -113,7 +131,21 @@ def send(db: Session, actor: User, email_id: int) -> ClientEmailOut:
         sub = InvoiceRepository(db).submission(email.related_id)
         if sub is None or sub.outcome == "rejected":
             raise Conflict("The client rejected this submission of the invoice, so this email can't be sent")
+    invoice = None
+    if email.related_kind == PAYMENT_REMINDER and email.related_id is not None:
+        invoice = InvoiceRepository(db).get(email.related_id)
+        blocked = "Invoice not found" if invoice is None else invoice_balance.reminder_block(
+            db, invoice, company_today(db, email.company_id))
+        if blocked:
+            raise Conflict(f"This payment reminder can't be sent now: {blocked}")
     _queue(db, email, actor.email)
+    if invoice is not None:
+        cc = f" (cc {', '.join(email.cc_addresses)})" if email.cc_addresses else ""
+        InvoiceRepository(db).stage(InvoiceEvent(invoice_id=invoice.id, actor_email=actor.email,
+                                                 text=f"Payment reminder sent to {', '.join(email.to_addresses)}{cc}"))
+        audit.record_policy(db, actor, AuditAction.PAYMENT_REMINDER_SENT, f"Invoice {invoice.number}", invoice.id, {
+            "to": list(email.to_addresses), "cc": list(email.cc_addresses)})
+        InvoiceRepository(db).save()
     activity.record(actor.id, "client_email_sent", party_id=email.party_id, client_email_id=email.id)
     return _out(email, db)
 

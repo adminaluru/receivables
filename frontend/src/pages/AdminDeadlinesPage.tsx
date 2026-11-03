@@ -1,6 +1,7 @@
 // Billing › Deadlines (Phase 3 Step 7, simple screen; Step 9 brings it to board 4.8 with aging lanes
 // and countdown rings): how many ended periods are ready to build, open invoices against their
-// client's submission window, and submitted invoices past their due date.
+// client's submission window, submitted invoices past their due date, and (Step 8) unbilled work
+// by age in the company's alert buckets.
 import { useEffect, useState } from 'react'
 import {
   Alert, Button, Card, CardContent, Chip, Grid, LinearProgress, Link, Stack, Table, TableBody, TableCell, TableContainer,
@@ -8,8 +9,9 @@ import {
 } from '@mui/material'
 import { Link as RouterLink } from 'react-router-dom'
 import { api } from '../api/client'
-import type { InvoiceOut, PeriodToBuildOut } from '../api/types'
+import type { AgingOut, InvoiceOut, PeriodToBuildOut } from '../api/types'
 import { InvoiceStatusChip } from '../components/InvoiceParts'
+import { AgingTable } from '../components/PaymentParts'
 import { invoiceName, message } from '../utils/invoices'
 import { PageHeader } from '../components/PageHeader'
 import { formatCents, formatDay, formatMoney, parseDay, toIsoDay } from '../utils/format'
@@ -36,16 +38,17 @@ function Countdown({ days }: { days: number }) {
 export function AdminDeadlinesPage() {
   const [periods, setPeriods] = useState<PeriodToBuildOut[] | null>(null)
   const [invoices, setInvoices] = useState<InvoiceOut[] | null>(null)
+  const [unbilled, setUnbilled] = useState<AgingOut | null>(null)
   const [error, setError] = useState('')
 
   useEffect(() => {
-    Promise.all([api.periodsToBuild(), api.invoices()])
-      .then(([p, i]) => { setPeriods(p); setInvoices(i) })
+    Promise.all([api.periodsToBuild(), api.invoices(), api.unbilledAging()])
+      .then(([p, i, u]) => { setPeriods(p); setInvoices(i); setUnbilled(u) })
       .catch((e) => setError(message(e, 'Could not load the deadlines')))
   }, [])
 
   if (error) return <Alert severity="error">{error}</Alert>
-  if (!periods || !invoices) return <LinearProgress />
+  if (!periods || !invoices || !unbilled) return <LinearProgress />
   const ready = periods.filter((p) => p.complete)
   const waiting = periods.filter((p) => !p.complete)
   const windows = invoices
@@ -126,6 +129,17 @@ export function AdminDeadlinesPage() {
         </CardContent>
       </Card>
 
+      <Card>
+        <CardContent>
+          <Typography variant="h6" sx={{ mb: 1 }}>Unbilled work</Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+            Approved hours and billable expenses not yet on an invoice sent to the client, by days since their billing
+            period ended. Drafts still count as unbilled.
+          </Typography>
+          <AgingTable aging={unbilled} unbilled />
+        </CardContent>
+      </Card>
+
       {overdue.length > 0 && (
         <Card>
           <CardContent>
@@ -140,7 +154,7 @@ export function AdminDeadlinesPage() {
                         <Link component={RouterLink} to={`/admin/invoices/${i.id}`}>{invoiceName(i)}</Link>
                       </TableCell>
                       <TableCell>Due {formatDay(i.due_date as string)}</TableCell>
-                      <TableCell align="right">{formatMoney(i.total_cents, i.currency)}</TableCell>
+                      <TableCell align="right">{formatMoney(i.balance_cents, i.currency)}</TableCell>
                     </TableRow>
                   ))}
                 </TableBody>

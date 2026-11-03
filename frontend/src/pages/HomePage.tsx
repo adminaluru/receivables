@@ -1,14 +1,16 @@
 // Home after sign-in (/home), for every role. Real data only. Consultants get the "This week" home
 // (UI spec 4.1) with this month's overview under it; admins and the owner see what is waiting for them
-// and recent activity (4.2, until the agent inbox). Panels for features that don't exist yet are left
-// out rather than shown with made-up numbers.
+// and recent activity (4.2, until the agent inbox), plus payments awaiting their second-person check
+// by someone other than whoever recorded them (Phase 3 Step 8). Panels for features that don't exist
+// yet are left out rather than shown with made-up numbers.
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Alert, Box, Button, Card, CardContent, LinearProgress, Skeleton, Stack, Typography } from '@mui/material'
 import { Link as RouterLink } from 'react-router-dom'
 import { api } from '../api/client'
 import type {
-  ActivityEvent, AdvanceSummary, FeedItem, PendingCounts, ReceiptOut, TimesheetDay, TimesheetStatus, TimesheetWeek, UserOut,
+  ActivityEvent, AdvanceSummary, FeedItem, PaymentOut, PendingCounts, ReceiptOut, TimesheetDay, TimesheetStatus, TimesheetWeek,
+  UserOut,
 } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
 import { isAdminRole } from '../auth/roles'
@@ -16,7 +18,7 @@ import { StatusChip, SubmittedChip, TimesheetStatusChip } from '../components/co
 import { MonthlyOverviewView } from '../components/MonthlyOverviewView'
 import { activityLabel } from '../utils/activity'
 import {
-  addDays, ENTRY_TYPE_LABEL, formatCents, formatDay, formatWhen, parseDay, toIsoDay, weekdayShort,
+  addDays, ENTRY_TYPE_LABEL, formatCents, formatDay, formatMoney, formatWhen, parseDay, toIsoDay, weekdayShort,
 } from '../utils/format'
 
 const RECENT = 6
@@ -237,12 +239,15 @@ function EmployeeHome({ onWaiting }: { onWaiting: (n: number) => void }) {
 function AdminHome() {
   const [pending, setPending] = useState<PendingCounts | null>(null)
   const [recent, setRecent] = useState<ActivityEvent[] | null>(null)
+  const [toCheck, setToCheck] = useState<PaymentOut[]>([])
   const [error, setError] = useState('')
 
   useEffect(() => {
     Promise.all([api.adminPending(), api.activity(7)])
       .then(([p, a]) => { setPending(p); setRecent(a.recent) })
       .catch((e) => setError(e instanceof Error ? e.message : 'Could not load your home page'))
+    // Second-person check: payments someone else recorded (or changed) wait for this admin.
+    api.payments().then((all) => setToCheck(all.filter((p) => p.can_check))).catch(() => {})
   }, [])
 
   if (error) return <Alert severity="error">{error}</Alert>
@@ -250,6 +255,23 @@ function AdminHome() {
 
   return (
     <Box sx={{ display: 'grid', gap: 3, gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, alignItems: 'start' }}>
+      {toCheck.length > 0 && (
+        <Box sx={{ gridColumn: { md: '1 / -1' } }}>
+          <Panel title="Payments awaiting your check"
+            action={<Button component={RouterLink} to="/admin/payments" size="small">Open Payments</Button>}>
+            <Stack component="ul" spacing={1} sx={{ listStyle: 'none', m: 0, p: 0 }}>
+              {toCheck.map((p) => (
+                <Box component="li" key={p.id}>
+                  <Typography sx={{ fontWeight: 600 }}>
+                    Payment #{p.id} · {p.client_name} · {formatMoney(p.amount_cents, p.currency)}
+                  </Typography>
+                  {p.waiting_for_check.map((w) => <Typography key={w} variant="body2" color="text.secondary">{w}</Typography>)}
+                </Box>
+              ))}
+            </Stack>
+          </Panel>
+        </Box>
+      )}
       <Panel title="Waiting for you">
         {!pending ? <Loading /> : (
           <>
