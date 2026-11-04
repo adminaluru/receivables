@@ -11,6 +11,7 @@ import { AdminClientsPage } from './pages/AdminClientsPage'
 import { AdminClientPage } from './pages/AdminClientPage'
 import { AdminPoliciesPage } from './pages/AdminPoliciesPage'
 import { AdminCompanyPage } from './pages/AdminCompanyPage'
+import { AdminRemindersPage } from './pages/AdminRemindersPage'
 import { AdminDeadlinesPage } from './pages/AdminDeadlinesPage'
 import { AdminInquiriesPage } from './pages/AdminInquiriesPage'
 import { AdminInvoicePage } from './pages/AdminInvoicePage'
@@ -141,6 +142,7 @@ export default function App() {
               <Route path="/admin/audit" element={<AdminAuditPage />} />
               <Route path="/admin/notifications" element={<AdminNotificationsPage />} />
               <Route path="/admin/company" element={<AdminCompanyPage />} />
+              <Route path="/admin/reminders" element={<AdminRemindersPage />} />
             </Route>
 
             <Route path="*" element={<NotFound />} />

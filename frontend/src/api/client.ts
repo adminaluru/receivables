@@ -83,6 +83,8 @@ import type {
   ReceiptBillingOut,
   ReceiptConfirm,
   ReceiptOut,
+  ReminderTimesIn,
+  ReminderTimesOut,
   RepaymentIn,
   SubmitWeekResult,
   TimeEntryAdminOut,
@@ -382,6 +384,10 @@ export const api = {
   notificationSettings: () => request<NotificationSettings>('/api/admin/notifications'),
   setNotifications: (adminId: number, flags: Pick<NotificationSettingOut, 'notify_timesheets' | 'notify_expenses' | 'notify_advances'>) =>
     request<NotificationSettingOut>(`/api/admin/notifications/${adminId}`, { method: 'PUT', body: json(flags) }),
+  // admins and owner: when the company's reminder emails go out (in its time zone)
+  reminderTimes: () => request<ReminderTimesOut>('/api/admin/reminder-times'),
+  setReminderTimes: (body: ReminderTimesIn) =>
+    request<ReminderTimesOut>('/api/admin/reminder-times', { method: 'PUT', body: json(body) }),
   // the signed-in user's company: branding (owner sets it; everyone sees the logo)
   companySettings: () => request<CompanyBrief>('/api/company/settings'),
   companyBilling: () => request<CompanyBillingOut>('/api/company/billing'),

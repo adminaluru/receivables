@@ -62,6 +62,8 @@ OWN_DATA = {
     # The bulk import names clients and people, never ids; another company's are "not found"
     # (test_bulk_import.py::test_another_companys_clients_and_people_are_never_found).
     ("GET", "/api/admin/import/template"), ("POST", "/api/admin/import/preview"), ("POST", "/api/admin/import/confirm"),
+    # The caller's own company's reminder times (test_reminder_times.py::test_a_company_only_ever_changes_its_own_reminder_times).
+    ("GET", "/api/admin/reminder-times"), ("PUT", "/api/admin/reminder-times"),
     # The one-click approval page: no sign-in; the link's random token is the only key (unknown → 404).
     ("GET", "/api/public/approvals/{token}"), ("POST", "/api/public/approvals/{token}/approve"),
     ("POST", "/api/public/approvals/{token}/request-changes"),

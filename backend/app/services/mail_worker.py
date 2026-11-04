@@ -1,12 +1,11 @@
 """Background thread for email: every minute it retries queued emails that failed
-(services/email_outbox.py), and sends the Thursday/Friday timesheet reminders to employees
-(services/reminders.py) and the Friday-Sunday "waiting for approval" summary to admins
-(services/admin_digest.py) when they are due. Off when EMAIL_WORKER_ENABLED=false (the tests call the services directly).
+(services/email_outbox.py), and sends each company's timesheet reminders to employees
+(services/reminders.py) and "waiting for approval" summary to admins (services/admin_digest.py)
+when they are due in that company's time zone. Off when EMAIL_WORKER_ENABLED=false (the tests call the services directly).
 """
 import logging
 import threading
 import time
-from zoneinfo import ZoneInfo
 
 from app.config import get_settings
 from app.services import admin_digest, approval_reminders, email_outbox, invoices, reminders
@@ -58,7 +57,6 @@ def start() -> None:
     s = get_settings()
     if not s.email_worker_enabled or (_worker is not None and _worker.is_alive()):
         return
-    ZoneInfo(s.reminder_timezone)  # a bad REMINDER_TIMEZONE fails at startup, not silently later
     _stopping.clear()
     _worker = threading.Thread(target=_run, name="mail-worker", daemon=True)
     _worker.start()

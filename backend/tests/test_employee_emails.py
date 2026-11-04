@@ -152,17 +152,11 @@ def test_delivery_gives_up_after_the_last_retry(client: TestClient, admin_header
     assert _outbox_rows() == [("timesheet_reminder", "failed", email_outbox.MAX_ATTEMPTS)]
 
 
-def test_reminders_go_out_on_the_configured_days_and_hour(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    from app import config
-    monkeypatch.setenv("TIMESHEET_REMINDER_DAYS", "thu, Friday")
-    monkeypatch.setenv("TIMESHEET_REMINDER_HOUR", "9")
-    config.get_settings.cache_clear()
+def test_reminders_go_out_on_the_companys_days_and_hour() -> None:
+    """The company's local time; each company's own times are in tests/test_reminder_times.py."""
     thursday = datetime(2026, 10, 22, 9, 0)
     assert week_start_sunday(thursday.date()) == date(2026, 10, 18) and thursday.weekday() == 3
-    assert reminders.is_due(thursday) and reminders.is_due(thursday + timedelta(days=1))
-    assert not reminders.is_due(thursday - timedelta(minutes=1))       # before 9 AM
-    assert not reminders.is_due(thursday - timedelta(days=1))          # Wednesday
-    monkeypatch.setenv("TIMESHEET_REMINDER_DAYS", "")
-    config.get_settings.cache_clear()
-    assert not reminders.is_due(thursday)
-    config.get_settings.cache_clear()
+    assert reminders.is_due(thursday, "thu,fri", 9) and reminders.is_due(thursday + timedelta(days=1), "thu,fri", 9)
+    assert not reminders.is_due(thursday - timedelta(minutes=1), "thu,fri", 9)       # before 9 AM
+    assert not reminders.is_due(thursday - timedelta(days=1), "thu,fri", 9)          # Wednesday
+    assert not reminders.is_due(thursday, "", 9)                                     # no days: none

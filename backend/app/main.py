@@ -20,7 +20,7 @@ from app.frontend import mount_frontend
 from app.migrations import migrate
 from app.routers import (
     admin, advances, auth, bulk_import, client_approvals, clients, company, feed, inquiries, invoices, leads, overview,
-    payments, policies, profile, purchase_orders, receipts, reports, timesheets,
+    payments, policies, profile, purchase_orders, receipts, reminder_times, reports, timesheets,
 )
 from app.services import mail_worker, receipt_queue, users
 
@@ -111,6 +111,7 @@ app.include_router(client_approvals.router)
 app.include_router(client_approvals.public_router)
 app.include_router(invoices.router)
 app.include_router(payments.router)
+app.include_router(reminder_times.router)
 app.include_router(inquiries.router)
 app.include_router(leads.router)
 

@@ -1863,3 +1863,18 @@ class CompanyBillingOut(CompanyBillingIn):
     bank_last4: str               # the only digits of the account number the app shows
     bank_changed_at: datetime | None
     bank_changed_by_email: str
+
+
+DayCode = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]  # config.DAY_CODES
+
+
+class ReminderTimesIn(BaseModel):
+    """When the company's reminder emails go out (Admin › Reminders, owner and admins). No days = none."""
+    timesheet_reminder_days: list[DayCode] = Field(max_length=7)
+    timesheet_reminder_hour: int = Field(ge=0, le=23)
+    admin_digest_days: list[DayCode] = Field(max_length=7)
+    admin_digest_hour: int = Field(ge=0, le=23)
+
+
+class ReminderTimesOut(ReminderTimesIn):
+    time_zone: str  # the hours are in it; only the owner changes it (Company page)

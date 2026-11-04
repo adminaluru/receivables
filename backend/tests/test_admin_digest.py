@@ -1,10 +1,10 @@
 """What waits for the admins: the counts on the admin tabs, and the Friday-Sunday summary email."""
 from datetime import date, datetime, timedelta
 
-import pytest
 from fastapi.testclient import TestClient
 
 from app.services import admin_digest
+from app.services.reminders import is_due
 from tests.conftest import ADMIN_EMAIL, make_admin, make_user, make_worker
 from tests.test_advances import ADMIN, _request
 from tests.test_notifications import _set, _super_id, outbox  # noqa: F401  (fixture)
@@ -83,14 +83,10 @@ def test_nothing_waiting_sends_nothing(client: TestClient, admin_headers: dict, 
     assert admin_digest.send_admin_digests(FRIDAY) == 0 and outbox == []
 
 
-def test_summaries_go_out_friday_to_sunday_from_9(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    from app import config
-    monkeypatch.setenv("ADMIN_DIGEST_DAYS", "fri,sat,sun")
-    monkeypatch.setenv("ADMIN_DIGEST_HOUR", "9")
-    config.get_settings.cache_clear()
+def test_summaries_go_out_friday_to_sunday_from_9() -> None:
+    """The default summary times, in the company's local time (tests/test_reminder_times.py)."""
     friday_9 = datetime(2026, 10, 23, 9, 0)
-    assert all(admin_digest.is_due(friday_9 + timedelta(days=d)) for d in range(3))   # Fri, Sat, Sun
-    assert not admin_digest.is_due(friday_9 + timedelta(days=3))                       # Monday
-    assert not admin_digest.is_due(friday_9 - timedelta(days=1))                       # Thursday
-    assert not admin_digest.is_due(friday_9 - timedelta(minutes=1))                    # before 9 AM
-    config.get_settings.cache_clear()
+    assert all(is_due(friday_9 + timedelta(days=d), "fri,sat,sun", 9) for d in range(3))   # Fri, Sat, Sun
+    assert not is_due(friday_9 + timedelta(days=3), "fri,sat,sun", 9)                       # Monday
+    assert not is_due(friday_9 - timedelta(days=1), "fri,sat,sun", 9)                       # Thursday
+    assert not is_due(friday_9 - timedelta(minutes=1), "fri,sat,sun", 9)                    # before 9 AM

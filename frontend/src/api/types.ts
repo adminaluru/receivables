@@ -926,6 +926,26 @@ export interface ImportResult {
   counts: ImportCounts
 }
 
+// ---------------------------------------------------------------- reminder times (Phase 3 Step 11)
+export type DayCode = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun'
+
+/** When the company's reminder emails go out, in its time zone. No days = not sent. */
+export interface ReminderTimesIn {
+  timesheet_reminder_days: DayCode[]
+  timesheet_reminder_hour: number
+  admin_digest_days: DayCode[]
+  admin_digest_hour: number
+}
+
+export interface ReminderTimesOut {
+  timesheet_reminder_days: DayCode[]
+  timesheet_reminder_hour: number
+  admin_digest_days: DayCode[]
+  admin_digest_hour: number
+  /** Read-only here: only the owner changes it (Company page). */
+  time_zone: string
+}
+
 // ---------------------------------------------------------------- purchase orders (Phase 3 Step 4)
 export type CapType = 'hours' | 'amount' | 'both'
 

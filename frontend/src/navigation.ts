@@ -77,6 +77,7 @@ export const NAV: Record<Portal, NavGroup[]> = {
         { to: '/admin/policies', label: 'Policies', description: 'Each client’s billing rules, versioned and previewed' },
         { to: '/admin', label: 'Users', description: 'People, roles and pay rates', match: ['/admin/users/'] },
         { to: '/admin/company', label: 'Company', description: 'Name, branding, time zone and invoice details', ownerOnly: true },
+        { to: '/admin/reminders', label: 'Reminders', description: 'When timesheet reminders and admin summaries go out' },
         { to: '/admin/activity', label: 'Activity', description: 'Who used the app and what they did' },
         { to: '/admin/inquiries', label: 'Inquiries', description: 'Messages from the website’s forms', needsInquiries: true },
       ],

@@ -9,6 +9,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.config import day_codes, get_settings
 from app.db import Base
 
 
@@ -78,6 +79,16 @@ class Company(Base):
     bank_last4: Mapped[str] = mapped_column(String(4), default="", server_default="")
     bank_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     bank_changed_by_email: Mapped[str] = mapped_column(String(255), default="", server_default="")
+    # When the reminder emails go out, in the company's time zone (Admin › Reminders, owner and
+    # admins). Days are "thu,fri" codes; "" = none. A new company starts from the .env defaults.
+    timesheet_reminder_days: Mapped[str] = mapped_column(
+        String(30), default=lambda: day_codes(get_settings().timesheet_reminder_days), server_default="thu,fri")
+    timesheet_reminder_hour: Mapped[int] = mapped_column(
+        Integer, default=lambda: get_settings().timesheet_reminder_hour, server_default="9")
+    admin_digest_days: Mapped[str] = mapped_column(
+        String(30), default=lambda: day_codes(get_settings().admin_digest_days), server_default="fri,sat,sun")
+    admin_digest_hour: Mapped[int] = mapped_column(
+        Integer, default=lambda: get_settings().admin_digest_hour, server_default="9")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
 
@@ -395,6 +406,7 @@ class AuditAction:
     PAYMENT_CHECKED = "payment_checked"                      # the second person confirmed what was waiting
     PAYMENT_CHECK_DECLINED = "payment_check_declined"
     PAYMENT_REMINDER_SENT = "payment_reminder_sent"
+    REMINDER_TIMES_SET = "reminder_times_set"                # target_role "policy": Admin › Reminders (Step 11)
 
 
 # audit_log.target_role of policy changes: the target is a policy scope (labelled in target_email), not an account.
@@ -589,7 +601,7 @@ class ReminderLog(CompanyOwned, Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     kind: Mapped[str] = mapped_column(String(30))  # "timesheet"
-    sent_on: Mapped[date] = mapped_column(Date)    # the day in REMINDER_TIMEZONE
+    sent_on: Mapped[date] = mapped_column(Date)    # the day in the company's time zone
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
 

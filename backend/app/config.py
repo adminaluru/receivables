@@ -14,11 +14,18 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 ENV_FILE = BACKEND_DIR / ".env"
 
 
-def _weekdays(value: str) -> set[int]:
+DAY_CODES = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")  # index = date.weekday()
+
+
+def weekdays(value: str) -> set[int]:
     """"thu, Friday" -> {3, 4} (date.weekday(), Monday = 0). Unknown names are ignored."""
-    names = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
     days = (d.strip().lower()[:3] for d in value.split(","))
-    return {names.index(d) for d in days if d in names}
+    return {DAY_CODES.index(d) for d in days if d in DAY_CODES}
+
+
+def day_codes(value: str) -> str:
+    """"Friday, thu" -> "thu,fri": the form stored on each company."""
+    return ",".join(DAY_CODES[i] for i in sorted(weekdays(value)))
 
 
 class Settings(BaseSettings):
@@ -123,13 +130,13 @@ class Settings(BaseSettings):
     # --- Email delivery and timesheet reminders ---
     # Background mail worker: retries emails the mail server rejected, and sends the reminders.
     email_worker_enabled: bool = True
-    # On these days (mon..sun, comma-separated), from this hour in REMINDER_TIMEZONE, every active
-    # employee gets one reminder email to submit their timesheet. Blank days = no reminders.
+    # The platform defaults for a NEW company's reminder emails; each company then has its own
+    # (Admin › Reminders), in its own time zone. On these days (mon..sun, comma-separated), from this
+    # hour, every active employee gets one reminder email to submit their timesheet. Blank days = none.
     timesheet_reminder_days: str = "thu,fri"
     timesheet_reminder_hour: int = Field(default=9, ge=0, le=23)
-    reminder_timezone: str = "America/Chicago"
-    # On these days, from this hour in REMINDER_TIMEZONE, admins get one summary of everything still
-    # waiting for them (timesheets, advances, pay-rate requests). Blank days = no summaries.
+    # The same for the admins' summary of everything still waiting for them (timesheets, advances,
+    # pay-rate requests). Blank days = no summaries.
     admin_digest_days: str = "fri,sat,sun"
     admin_digest_hour: int = Field(default=9, ge=0, le=23)
 
@@ -177,16 +184,6 @@ class Settings(BaseSettings):
     @property
     def inquiry_recipients(self) -> list[str]:
         return [a.strip() for a in self.inquiry_notify_to.split(",") if a.strip()]
-
-    @property
-    def reminder_weekdays(self) -> set[int]:
-        """TIMESHEET_REMINDER_DAYS as date.weekday() numbers (Monday = 0)."""
-        return _weekdays(self.timesheet_reminder_days)
-
-    @property
-    def admin_digest_weekdays(self) -> set[int]:
-        """ADMIN_DIGEST_DAYS as date.weekday() numbers (Monday = 0)."""
-        return _weekdays(self.admin_digest_days)
 
 
 @lru_cache

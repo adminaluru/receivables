@@ -30,6 +30,7 @@ const ACTION_LABEL: Record<string, string> = {
   bill_rate_added: 'Bill rate added',
   profile_clients_converted: 'Profile clients converted',
   bulk_import: 'Bulk import',
+  reminder_times_set: 'Reminder times changed',
 }
 
 const TARGET_LABEL: Record<AuditEntry['target_role'], string> = { ...ROLE_LABEL, policy: 'Policy' }

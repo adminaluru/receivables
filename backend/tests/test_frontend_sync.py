@@ -89,6 +89,8 @@ def _ts_fields(interface: str) -> set[str]:
     (schemas.ImportCreated, "ImportCreated"),
     (schemas.ImportPreview, "ImportPreview"),
     (schemas.ImportResult, "ImportResult"),
+    (schemas.ReminderTimesIn, "ReminderTimesIn"),
+    (schemas.ReminderTimesOut, "ReminderTimesOut"),
     (schemas.PoAmendIn, "PoAmendIn"),
     (schemas.PoVersionOut, "PoVersionOut"),
     (schemas.PoFlagOut, "PoFlagOut"),
