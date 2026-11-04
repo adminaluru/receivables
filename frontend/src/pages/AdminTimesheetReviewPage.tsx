@@ -67,6 +67,7 @@ export function AdminTimesheetReviewPage() {
       />
 
       {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
+      {review.po_warnings.map((w) => <Alert key={w} severity="warning">{w}</Alert>)}
       {review.status === 'approved' && review.decided_at && <Alert severity="success">Approved {formatWhen(review.decided_at)}.</Alert>}
       {review.status === 'returned' && (
         <Alert severity="warning">

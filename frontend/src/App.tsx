@@ -8,9 +8,15 @@ import { AdminAdvancesPage } from './pages/AdminAdvancesPage'
 import { AdminApprovalsPage } from './pages/AdminApprovalsPage'
 import { AdminAuditPage } from './pages/AdminAuditPage'
 import { AdminClientsPage } from './pages/AdminClientsPage'
+import { AdminClientPage } from './pages/AdminClientPage'
 import { AdminPoliciesPage } from './pages/AdminPoliciesPage'
 import { AdminCompanyPage } from './pages/AdminCompanyPage'
+import { AdminRemindersPage } from './pages/AdminRemindersPage'
+import { AdminDeadlinesPage } from './pages/AdminDeadlinesPage'
 import { AdminInquiriesPage } from './pages/AdminInquiriesPage'
+import { AdminInvoicePage } from './pages/AdminInvoicePage'
+import { AdminInvoicesPage } from './pages/AdminInvoicesPage'
+import { AdminPaymentsPage } from './pages/AdminPaymentsPage'
 import { AdminNotificationsPage } from './pages/AdminNotificationsPage'
 import { AdminReceiptPage } from './pages/AdminReceiptPage'
 import { AdminTimesheetReviewPage } from './pages/AdminTimesheetReviewPage'
@@ -23,6 +29,7 @@ import { HomePage } from './pages/HomePage'
 import { SignInPage } from './pages/SignInPage'
 import { NotificationsPage } from './pages/NotificationsPage'
 import { ProfilePage } from './pages/ProfilePage'
+import { PublicApprovalPage } from './pages/PublicApprovalPage'
 import { ReceiptsPage } from './pages/ReceiptsPage'
 import { ReviewPage } from './pages/ReviewPage'
 import { TimesheetPage } from './pages/TimesheetPage'
@@ -92,6 +99,8 @@ export default function App() {
             <Route path="/welcome" element={<Redirect to={kalvenPath('/')} />} />
             {MOVED_SITE_PATHS.map((path) => <Route key={path} path={path} element={<Redirect to={kalvenPath(path)} />} />)}
 
+            {/* A client's one-click timesheet approval: no sign-in, the link is the key. */}
+            <Route path="/approve/:token" element={<PublicApprovalPage />} />
             <Route path="/signin" element={<SignInPage />} />
             <Route path="/login" element={<Redirect to="/signin" />} />
             <Route path="/change-password" element={<ChangePasswordPage />} />
@@ -122,12 +131,18 @@ export default function App() {
               <Route path="/admin/approvals" element={<AdminApprovalsPage />} />
               <Route path="/admin/advances" element={<AdminAdvancesPage />} />
               <Route path="/admin/clients" element={<AdminClientsPage />} />
+              <Route path="/admin/clients/:id" element={<AdminClientPage />} />
+              <Route path="/admin/invoices" element={<AdminInvoicesPage />} />
+              <Route path="/admin/invoices/:id" element={<AdminInvoicePage />} />
+              <Route path="/admin/deadlines" element={<AdminDeadlinesPage />} />
+              <Route path="/admin/payments" element={<AdminPaymentsPage />} />
               <Route path="/admin/policies" element={<AdminPoliciesPage />} />
               <Route path="/admin/inquiries" element={<AdminInquiriesPage />} />
               <Route path="/admin/activity" element={<AdminActivityPage />} />
               <Route path="/admin/audit" element={<AdminAuditPage />} />
               <Route path="/admin/notifications" element={<AdminNotificationsPage />} />
               <Route path="/admin/company" element={<AdminCompanyPage />} />
+              <Route path="/admin/reminders" element={<AdminRemindersPage />} />
             </Route>
 
             <Route path="*" element={<NotFound />} />

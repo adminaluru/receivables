@@ -20,6 +20,8 @@ from app.db import session_factory
 from app.errors import NotFound
 from app.models import Advance, AuditAction, Role, TimesheetStatus, User
 from app.repositories.companies import CompanyRepository
+from app.repositories.parties import PartyRepository
+from app.repositories.payments import PaymentRepository
 from app.repositories.receipts import ReceiptRepository
 from app.repositories.timesheets import TimesheetRepository
 from app.repositories.users import UserRepository
@@ -273,6 +275,31 @@ def expenses_submitted(user_id: int, week_start: date, count: int) -> None:
             "",
             f"View them: {link}" if link else f"View them in {PRODUCT_NAME}: Users, then the employee, then Weekly spend.",
         ], company_id=user.company_id)
+
+
+def payment_withdrawn(actor_id: int, payment_id: int) -> None:
+    """Tell whoever recorded a payment that another admin voided it while it awaited its check.
+    Always sent (no opt-in): the recorder would otherwise not know their entry is gone."""
+    with _session_for(actor_id) as (db, actor):
+        payment = PaymentRepository(db).get(payment_id) if actor is not None else None
+        recorder = UserRepository(db).get(payment.recorded_by_id) if payment and payment.recorded_by_id else None
+        if payment is None or recorder is None or recorder.id == actor.id or not recorder.is_active:
+            return
+        party = PartyRepository(db).get(payment.party_id)
+        amount = f"{payment.currency} {payment.amount_cents / 100:,.2f}"
+        link = _link("/admin/payments")
+        _send([recorder.email], f"Payment #{payment.id} you recorded was voided by {_name(actor)}", [
+            f"{_name(actor)} ({actor.email}) voided payment #{payment.id}, which you recorded and which was "
+            "still awaiting its check.",
+            "",
+            f"Client:      {party.name if party else ''}",
+            f"Amount:      {amount}",
+            f"Received on: {_day(payment.received_on)}",
+            f"Reason:      {payment.void_reason}",
+            "",
+            "If the payment was right, record it again; the void is in the audit trail.",
+            f"Payments: {link}" if link else f"See Billing, then Payments, in {PRODUCT_NAME}.",
+        ], company_id=actor.company_id)
 
 
 def advance_requested(advance_id: int) -> None:

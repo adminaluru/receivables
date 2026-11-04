@@ -10,6 +10,7 @@ from app.db import get_db
 from app.images import mime_for
 from app.models import TimesheetStatus, User
 from app.schemas import (
+    MyAssignmentOut,
     RateRequestIn,
     RateStatus,
     TimesheetHistoryRow,
@@ -21,6 +22,13 @@ from app.security import require_user
 from app.services import activity, notifications, timesheets
 
 router = APIRouter(prefix="/api/timesheets", tags=["timesheets"])
+me_router = APIRouter(prefix="/api/me", tags=["timesheets"])
+
+
+@me_router.get("/assignments", response_model=list[MyAssignmentOut])
+def my_assignments(user: User = Depends(require_user), db: Session = Depends(get_db)) -> list[MyAssignmentOut]:
+    """Your own assignments, for picking the client on a timesheet line: client and dates, never rates."""
+    return timesheets.my_assignments(db, user.id)
 
 
 @router.get("/weekly", response_model=TimesheetWeek)

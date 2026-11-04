@@ -65,14 +65,19 @@ export const NAV: Record<Portal, NavGroup[]> = {
     },
     {
       key: 'billing', label: 'Billing', heading: 'From hours to payment', menu: true, pages: [
-        { to: '/admin/clients', label: 'Clients and assignments', description: 'Who works for which client, and from when' },
+        { to: '/admin/clients', label: 'Assignments and POs', description: 'Who works for which client, at what rate, under which PO',
+          match: ['/admin/clients/'] },
+        { to: '/admin/invoices', label: 'Invoices', description: 'Build, check and submit invoices', match: ['/admin/invoices/'] },
+        { to: '/admin/deadlines', label: 'Deadlines', description: 'Periods ready to bill, client windows closing, unbilled work' },
+        { to: '/admin/payments', label: 'Payments', description: 'Record client payments and see what is owed' },
       ],
     },
     {
       key: 'admin', label: 'Admin', heading: 'Rules, people and settings', menu: true, pages: [
         { to: '/admin/policies', label: 'Policies', description: 'Each client’s billing rules, versioned and previewed' },
         { to: '/admin', label: 'Users', description: 'People, roles and pay rates', match: ['/admin/users/'] },
-        { to: '/admin/company', label: 'Company', description: 'Name, branding and time zone', ownerOnly: true },
+        { to: '/admin/company', label: 'Company', description: 'Name, branding, time zone and invoice details', ownerOnly: true },
+        { to: '/admin/reminders', label: 'Reminders', description: 'When timesheet reminders and admin summaries go out' },
         { to: '/admin/activity', label: 'Activity', description: 'Who used the app and what they did' },
         { to: '/admin/inquiries', label: 'Inquiries', description: 'Messages from the website’s forms', needsInquiries: true },
       ],

@@ -1,6 +1,10 @@
 """Timesheet use cases: log hours, set pay rates, attach screenshots of the approved timesheet,
 submit days for approval, and the admin's approve / send-back decision.
 
+A day may hold several entries, one per assignment and type (e.g. 4 h for client A + 4 h for
+client B). Pay and the regular/overtime split use each day's total, so pay is the same however a
+day is split (D-18); a day is submitted, locked and sent back whole.
+
 A week can be submitted in several batches. Each submission takes the days logged since the
 last one (e.g. Mon–Wed, later Thu–Fri) and becomes its own row for the admin:
 
@@ -23,14 +27,20 @@ from app.config import get_settings
 from app.errors import Conflict, InvalidInput, NotFound
 from app.hours import split_totals, split_week
 from app.images import check_attachment_upload
-from app.models import EntryType, TimeEntry, TimesheetAttachment, TimesheetStatus, TimesheetSubmission, User
+from app.models import (
+    Assignment, EntryType, TimeEntry, TimesheetAttachment, TimesheetStatus, TimesheetSubmission, User,
+)
 from app.money import pay_cents, week_end_saturday, week_start_sunday
+from app.repositories.parties import AssignmentRepository
 from app.repositories.timesheets import TimesheetRepository
 from app.repositories.users import UserRepository
 from app.schemas import (
-    PayRates, RateRequestIn, RateRequestReview, RateStatus, TimesheetAttachmentOut, TimesheetDay,
-    TimesheetHistoryRow, TimesheetReview, TimesheetSubmissionOut, TimesheetWeek, TimesheetWeekIn,
+    MyAssignmentOut, PayRates, RateRequestIn, RateRequestReview, RateStatus, TimeEntryIn, TimeEntryOut,
+    TimesheetAttachmentOut, TimesheetDay, TimesheetHistoryRow, TimesheetReview, TimesheetSubmissionOut, TimesheetWeek,
+    TimesheetWeekIn,
 )
+from app.services import purchase_orders
+from app.services.policies import company_today
 
 MAX_ATTACHMENTS_PER_SUBMISSION = 10
 _LOCKING = (TimesheetStatus.SUBMITTED, TimesheetStatus.APPROVED)
@@ -108,23 +118,60 @@ def _submission_out(s: TimesheetSubmission) -> TimesheetSubmissionOut:
     )
 
 
+def day_minutes(entries: list[TimeEntry]) -> dict[date, int]:
+    """Each day's total minutes: what pay and the overtime split work on (D-18)."""
+    out: dict[date, int] = {}
+    for e in entries:
+        out[e.work_date] = out.get(e.work_date, 0) + e.minutes
+    return out
+
+
+def _main_type(entries: list[TimeEntry]) -> str:
+    """The type with the most minutes on the day; work wins a tie, then holiday."""
+    if not entries:
+        return EntryType.WORK
+    totals = {t: sum(e.minutes for e in entries if e.entry_type == t) for t in EntryType.ALL}
+    return max(EntryType.ALL, key=lambda t: (totals[t], -EntryType.ALL.index(t)))
+
+
+def active_on(a: Assignment, day: date) -> bool:
+    return a.start_date <= day and (a.end_date is None or a.end_date >= day)
+
+
+def _client_names(db: Session, user_id: int) -> dict[int, str]:
+    """{assignment id: client name} for the user's assignments."""
+    return {a.id: p.name for a, p in AssignmentRepository(db).list_for_users([user_id])}
+
+
+def entry_out(e: TimeEntry, clients: dict[int, str]) -> TimeEntryOut:
+    return TimeEntryOut(
+        id=e.id, work_date=e.work_date, assignment_id=e.assignment_id, internal=e.internal,
+        client_name=clients.get(e.assignment_id, "") if e.assignment_id is not None else "",
+        entry_type=e.entry_type, minutes=e.minutes, note=e.note, billable_override=e.billable_override,
+    )
+
+
 def _build_week(week_start: date, entries: list[TimeEntry], submissions: list[TimesheetSubmission],
-                rates: PayRates) -> TimesheetWeek:
-    by_day = {e.work_date: e for e in entries}
+                rates: PayRates, clients: dict[int, str]) -> TimesheetWeek:
+    by_day: dict[date, list[TimeEntry]] = {}
+    for e in entries:
+        by_day.setdefault(e.work_date, []).append(e)
+    totals = day_minutes(entries)
     days = [week_start + timedelta(days=i) for i in range(7)]
-    minutes = [by_day[d].minutes if d in by_day else 0 for d in days]
+    minutes = [totals.get(d, 0) for d in days]
     daily_limit, weekly_limit = _limits()
     splits = split_week(minutes, daily_limit, weekly_limit)
 
     day_rows = []
     for d, m, s in zip(days, minutes, splits, strict=True):
-        entry = by_day.get(d)
-        submission_id = entry.submission_id if entry else None
+        day_entries = by_day.get(d, [])
+        # A day is submitted whole, so its entries share one submission.
+        submission_id = next((e.submission_id for e in day_entries if e.submission_id is not None), None)
         day_rows.append(TimesheetDay(
-            work_date=d, minutes=m, entry_type=entry.entry_type if entry else EntryType.WORK,
+            work_date=d, minutes=m, entry_type=_main_type(day_entries),
             regular_minutes=s.regular_minutes, overtime_minutes=s.overtime_minutes,
-            note=entry.note if entry else "", submission_id=submission_id, locked=submission_id is not None,
-            logged=entry is not None,
+            submission_id=submission_id, locked=submission_id is not None, logged=bool(day_entries),
+            entries=[entry_out(e, clients) for e in day_entries],
         ))
 
     # Pay = frozen pay of submitted batches + approved rates × hours not submitted yet
@@ -161,7 +208,8 @@ def _build_week(week_start: date, entries: list[TimeEntry], submissions: list[Ti
 def _load_week(db: Session, user_id: int, week_start: date) -> TimesheetWeek:
     repo = TimesheetRepository(db)
     return _build_week(week_start, repo.list_for_week(user_id, week_start),
-                       repo.list_submissions_for_week(user_id, week_start), _rates(db, user_id))
+                       repo.list_submissions_for_week(user_id, week_start), _rates(db, user_id),
+                       _client_names(db, user_id))
 
 
 def _history_rows(week: TimesheetWeek, locked_subs: list[TimesheetSubmission]) -> list[TimesheetHistoryRow]:
@@ -244,36 +292,72 @@ def weekly_timesheet(db: Session, user_id: int, any_day_in_week: date) -> Timesh
     return _load_week(db, user_id, week_start_sunday(any_day_in_week))
 
 
+def my_assignments(db: Session, user_id: int) -> list[MyAssignmentOut]:
+    """The employee's own assignments, for the timesheet editor's client list: client and dates,
+    never rates."""
+    return [MyAssignmentOut(id=a.id, client_name=p.name, start_date=a.start_date, end_date=a.end_date)
+            for a, p in AssignmentRepository(db).list_for_users([user_id])]
+
+
+_TYPE_WORDS = {EntryType.WORK: "work", EntryType.HOLIDAY: "holiday", EntryType.TIME_OFF: "time-off"}
+
+
+def _same_lines(sent: list[TimeEntryIn], kept: list[TimeEntry]) -> bool:
+    def key(assignment_id: int | None, internal: bool, entry_type: str, minutes: int, note: str) -> tuple:
+        return assignment_id or 0, internal, entry_type, minutes, note
+    return (sorted(key(e.assignment_id, e.internal, e.entry_type, e.minutes, e.note.strip()) for e in sent)
+            == sorted(key(e.assignment_id, e.internal, e.entry_type, e.minutes, e.note) for e in kept))
+
+
 def save_week(db: Session, user_id: int, body: TimesheetWeekIn) -> TimesheetWeek:
-    """Replace the week's not-yet-submitted days with `body`. Submitted days are kept as they are:
-    they may be omitted from the body or sent unchanged, but not changed.
-    Idempotent: the same body always yields the same rows."""
+    """Replace the week's not-yet-submitted entries with `body`. Submitted days are kept as they
+    are: they may be omitted from the body or sent unchanged, but not changed.
+
+    Each entry's assignment must be one of the user's own, active that day; a day has at most one
+    entry per assignment and type. A line re-sent with the same day, assignment and type keeps its
+    row, so its id and any admin override survive. Idempotent: the same body always yields the same rows."""
     ws = body.week_start
     _require_sunday(ws)
     repo = TimesheetRepository(db)
-    existing = {e.work_date: e for e in repo.list_for_week(user_id, ws)}
+    existing: dict[date, list[TimeEntry]] = {}
+    for e in repo.list_for_week(user_id, ws):
+        existing.setdefault(e.work_date, []).append(e)
+    locked_days = {d for d, es in existing.items() if any(e.submission_id is not None for e in es)}
+    assignments = {a.id: (a, p.name) for a, p in AssignmentRepository(db).list_for_users([user_id])}
 
-    seen: set[date] = set()
-    editable = []
-    for day in body.days:
-        if week_start_sunday(day.work_date) != ws:
-            raise InvalidInput(f"{day.work_date} is not in the week starting {ws}")
-        if day.work_date in seen:
-            raise InvalidInput(f"{day.work_date} appears more than once")
-        seen.add(day.work_date)
-        current = existing.get(day.work_date)
-        if current is not None and current.submission_id is not None:
-            if (day.minutes, day.entry_type, day.note.strip()) != (current.minutes, current.entry_type, current.note):
-                raise Conflict(f"{day.work_date} has already been submitted and can't be changed")
+    seen: set[tuple[date, int | None, str]] = set()
+    sent: dict[date, list[TimeEntryIn]] = {}
+    for e in body.entries:
+        if week_start_sunday(e.work_date) != ws:
+            raise InvalidInput(f"{e.work_date} is not in the week starting {ws}")
+        slot = (e.work_date, e.assignment_id, e.entry_type)
+        if slot in seen:
+            client = assignments[e.assignment_id][1] if e.assignment_id in assignments else "no client"
+            raise InvalidInput(f"{e.work_date} has two {_TYPE_WORDS[e.entry_type]} lines for {client}. "
+                               "Put the hours on one line")
+        seen.add(slot)
+        sent.setdefault(e.work_date, []).append(e)
+
+    for d in locked_days:
+        if d in sent and not _same_lines(sent[d], existing[d]):
+            raise Conflict(f"{d} has already been submitted and can't be changed")
+
+    editable = [e for e in body.entries if e.work_date not in locked_days]
+    for e in editable:
+        if e.assignment_id is None:
             continue
-        editable.append(day)
+        found = assignments.get(e.assignment_id)
+        if found is None:
+            raise InvalidInput("Pick one of your own assignments, or Internal")
+        if not active_on(found[0], e.work_date):
+            raise InvalidInput(f"Your assignment with {found[1]} isn't active on {e.work_date}")
 
-    # A day sent with 0 minutes is kept: the user logged it as not worked, and it is submitted
-    # and locked like any other day. Only days left out of the body are blank.
+    # An entry sent with 0 minutes is kept: the user logged the day as not worked, and it is
+    # submitted and locked like any other day. Only days left out of the body are blank.
     repo.replace_unsubmitted(user_id, ws, [
-        TimeEntry(user_id=user_id, work_date=d.work_date, week_start=ws, minutes=d.minutes, entry_type=d.entry_type,
-                  note=d.note.strip())
-        for d in editable
+        TimeEntry(user_id=user_id, work_date=e.work_date, week_start=ws, assignment_id=e.assignment_id,
+                  internal=e.internal, minutes=e.minutes, entry_type=e.entry_type, note=e.note.strip())
+        for e in editable
     ])
     return _load_week(db, user_id, ws)
 
@@ -282,12 +366,14 @@ def history(db: Session, user_id: int) -> list[TimesheetHistoryRow]:
     """Every submission, plus each week's not-yet-submitted days, newest week first."""
     repo = TimesheetRepository(db)
     rates = _rates(db, user_id)
+    clients = _client_names(db, user_id)
     submissions: dict[date, list[TimesheetSubmission]] = {}
     for s in repo.list_submissions(user_id):
         submissions.setdefault(s.week_start, []).append(s)
 
     weeks = [
-        _history_rows(_build_week(ws, list(group), submissions.get(ws, []), rates), _locked(submissions.get(ws, [])))
+        _history_rows(_build_week(ws, list(group), submissions.get(ws, []), rates, clients),
+                      _locked(submissions.get(ws, [])))
         for ws, group in groupby(repo.list_all(user_id), key=lambda e: e.week_start)
     ]
     return [row for rows in reversed(weeks) for row in rows]
@@ -317,7 +403,8 @@ def _spread(days: list[tuple[date, int]], regular_total: int) -> dict[date, tupl
 
 
 def month_hours(db: Session, user_id: int, first: date, last: date) -> MonthHours:
-    """Hours and pay for the days dated first..last, consistent with the week view:
+    """Hours and pay for the days dated first..last, consistent with the week view (each day's
+    entries summed first):
     * submitted/approved batches use their FROZEN hours and pay (exact when the whole batch is in the
       month; a batch in a week that straddles the month boundary is split by its days, at its frozen rates);
     * days not submitted yet use the same rule as the week view (the week so far minus what was
@@ -343,7 +430,7 @@ def month_hours(db: Session, user_id: int, first: date, last: date) -> MonthHour
         locked = {s.id: s for s in _locked(repo.list_submissions_for_week(user_id, ws))}
 
         for sid, s in locked.items():
-            days = [(e.work_date, e.minutes) for e in entries if e.submission_id == sid]
+            days = list(day_minutes([e for e in entries if e.submission_id == sid]).items())
             split = _spread(days, s.regular_minutes)
             inside = [d for d, _ in days if first <= d <= last]
             if not inside:
@@ -355,9 +442,9 @@ def month_hours(db: Session, user_id: int, first: date, last: date) -> MonthHour
             else:
                 add(ws, s.status, regular, overtime, _pay(regular, s.hourly_rate_cents), _pay(overtime, s.overtime_rate_cents))
 
-        pending = [(e.work_date, e.minutes) for e in entries if e.submission_id not in locked]
+        pending = list(day_minutes([e for e in entries if e.submission_id not in locked]).items())
         if pending:
-            minutes = {e.work_date: e.minutes for e in entries}
+            minutes = day_minutes(entries)
             week_minutes = [minutes.get(ws + timedelta(days=i), 0) for i in range(7)]
             pending_regular, _ = _new_hours_split(week_minutes, [True] * 7, list(locked.values()))
             split = _spread(pending, pending_regular)
@@ -527,7 +614,14 @@ def _visible(db: Session, submission_id: int) -> tuple[TimesheetSubmission, User
 
 
 def get_review(db: Session, submission_id: int) -> TimesheetReview:
-    return _review(*_visible(db, submission_id))
+    """One submission, with what its hours do to their purchase orders (Phase 3 Step 4). Neither a
+    PO's hold nor block ever stops approval for pay: the warning says what happens to billing."""
+    submission, user = _visible(db, submission_id)
+    review = _review(submission, user)
+    review.po_warnings = purchase_orders.approval_warnings(
+        db, submission.id, submission.status == TimesheetStatus.SUBMITTED, review.first_day, review.last_day,
+        TimesheetRepository(db).submission_assignment_ids(submission.id), company_today(db, user.company_id))
+    return review
 
 
 def review_attachment_path(db: Session, submission_id: int, attachment_id: int) -> Path:

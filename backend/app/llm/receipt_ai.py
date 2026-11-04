@@ -52,6 +52,8 @@ class LLMReceiptAI:
 
 
 _KEYWORDS: list[tuple[tuple[str, ...], Category]] = [
+    (("airline", "airfare", "flight", "baggage"), Category.AIRFARE),
+    (("hotel", "motel", "lodging"), Category.LODGING),
     (("fuel", "unleaded", "diesel", "gas"), Category.GAS),
     (("uber", "lyft", "parking", "toll", "metro"), Category.TRANSPORTATION),
     (("burger", "pizza", "coffee", "latte", "meal", "sandwich"), Category.DINING),

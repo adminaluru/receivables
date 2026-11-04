@@ -1,10 +1,15 @@
 """The dry run (Phase 2 brief §5): what a policy change would do to open items, before it is saved.
 
 An open item is an assignment's billing period that ended in the last OPEN_ITEM_DAYS days and has
-approved hours. Until Phase 3 links time entries to assignments, an item's hours are the person's
-approved hours within both the assignment's dates and the period; when the person has an
-overlapping assignment, the same hours would count twice, so such items are marked approximate and
-left out of every total.
+approved hours. An item's hours are the approved entries linked to the assignment, plus the
+person's not-assigned entries within the assignment's dates (e.g. days logged before entries had a
+client). Entries marked internal never count.
+Billing overtime is per assignment: only the assignment's own hours count toward it. When an item
+has unlinked hours and the person has an overlapping assignment, those hours could belong to
+either, so the item is marked approximate and left out of every total.
+
+An entry's billable override (set by an admin) wins over policy: false leaves it out of billing,
+true bills a holiday or time-off entry even when policy doesn't.
 
 Each item is evaluated as of the later of today and the change's start date ("Due date if invoiced
 on <date>"), with the rules as they are and with the change. Only dates and billable hours are
@@ -16,7 +21,7 @@ from datetime import date, timedelta
 
 from sqlalchemy.orm import Session
 
-from app.models import Assignment, Party, PolicyScope, PolicyVersion, TimeEntry, User
+from app.models import Assignment, EntryType, Party, PolicyScope, PolicyVersion, TimeEntry, User
 from app.money import week_start_sunday
 from app.policy.engine import (
     Entry, HoursTotals, aging_status, billable_lines, payment_due_date, split_hours, submission_deadline, totals,
@@ -30,8 +35,9 @@ from app.schemas import BillableHoursOut, PolicyItemChange, PolicyOpenItemOut, P
 
 OPEN_ITEM_DAYS = 120
 MAX_LISTED = 200
-APPROXIMATE_NOTE = ("Approximate until Phase 3: some people are on overlapping assignments, so their hours can't "
-                    "be split between clients yet. Those items are marked and left out of the totals.")
+APPROXIMATE_NOTE = ("Approximate: some hours have no client yet and the person is on overlapping assignments, so "
+                    "they can't be split between clients. Those items are marked and left out of the totals. "
+                    "Assign the hours under Billing › Assignments and POs.")
 _LONGEST_PERIOD = 31  # days: periods that ended in the window started at most this long before it
 _BIG = 10_000         # impact of a date appearing or disappearing (e.g. "no deadline" → a date)
 _KINDS = ("regular", "overtime", "holiday", "time_off")
@@ -85,18 +91,36 @@ def feeding_keys(db: Session, scope: str, scope_id: int | None) -> list[str]:
     return sorted(keys)
 
 
-def _overlaps(a: Assignment, others: list[Assignment], start: date, end: date) -> bool:
-    return any(o.id != a.id and o.start_date <= end and (o.end_date is None or o.end_date >= start) for o in others)
+def _rough(a: Assignment, others: list[Assignment], entries: list[TimeEntry], start: date, end: date) -> bool:
+    """Approximate: the item has unlinked hours and another assignment of the person overlaps it."""
+    unlinked = any(e.assignment_id is None and e.minutes > 0 and start <= e.work_date <= end
+                   for e in _mine(a, entries))
+    return unlinked and any(o.id != a.id and o.start_date <= end and (o.end_date is None or o.end_date >= start)
+                            for o in others)
+
+
+def _mine(a: Assignment, entries: list[TimeEntry]) -> list[TimeEntry]:
+    """The assignment's entries: linked to it, or not assigned (and not internal) within its dates."""
+    return [e for e in entries if e.assignment_id == a.id or (
+        e.assignment_id is None and not e.internal and e.work_date >= a.start_date and (a.end_date is None or e.work_date <= a.end_date))]
+
+
+def _billable_override_minutes(entries: list[TimeEntry], kind: str, start: date, end: date) -> int:
+    """Minutes of `kind` an admin marked billable within start..end."""
+    return sum(e.minutes for e in entries
+               if e.entry_type == kind and e.billable_override is True and start <= e.work_date <= end)
 
 
 def _facts(a: Assignment, policy: ResolvedPolicy, entries: list[TimeEntry], today: date, on: date) -> dict:
     """{(start, end): _Facts} for the assignment's open items under `policy`."""
     frequency, anchor = policy.get("invoice_frequency"), policy.get("period_anchor_date")
     first, last = today - timedelta(days=OPEN_ITEM_DAYS), today - timedelta(days=1)
-    mine = [e for e in entries if e.work_date >= a.start_date and (a.end_date is None or e.work_date <= a.end_date)]
+    # Overridden to not billable: out of billing altogether, overtime included.
+    mine = [e for e in _mine(a, entries) if e.billable_override is not False]
     by_week: dict[date, list[Entry]] = defaultdict(list)
     for e in mine:
-        by_week[week_start_sunday(e.work_date)].append(Entry(e.work_date, e.minutes, e.entry_type))
+        if e.entry_type == EntryType.WORK or e.billable_override is not True:
+            by_week[week_start_sunday(e.work_date)].append(Entry(e.work_date, e.minutes, e.entry_type))
     splits = {week: split_hours(week_entries, policy) for week, week_entries in by_week.items()}
 
     due = payment_due_date(on, None, policy)
@@ -114,12 +138,15 @@ def _facts(a: Assignment, policy: ResolvedPolicy, entries: list[TimeEntry], toda
             part = totals(splits.get(week, []), start, end)
             hours = HoursTotals(*(getattr(hours, f"{k}_minutes") + getattr(part, f"{k}_minutes") for k in _KINDS))
             week += timedelta(days=7)
-        if hours.total_minutes == 0:
+        forced = {k: _billable_override_minutes(mine, k, start, end) for k in (EntryType.HOLIDAY, EntryType.TIME_OFF)}
+        if hours.total_minutes + sum(forced.values()) == 0:
             continue  # no approved hours: not an open item
         deadline = submission_deadline(period.end, policy)
         billable = {k: 0 for k in _KINDS}
         for line in billable_lines(hours, 0, policy):
             billable[line.kind] = line.minutes
+        for k, minutes in forced.items():  # billable whatever the policy says
+            billable[k] += minutes
         out[(start, end)] = _Facts(period=period, start=start, end=end, deadline=deadline,
                                    voids=deadline is not None and policy.get("missed_window_effect") == "void",
                                    due=due_text, aging=aging_status(period.end, today, policy), billable=billable)
@@ -195,7 +222,7 @@ def run(db: Session, scope: str, scope_id: int | None, pretend: PolicyVersion, t
         after = _facts(a, resolve_levels(levels, versions, on, pretend), entries[a.user_id], today, on)
         person = user.full_name or user.email
         open_items += len(after)
-        rough = {k: _overlaps(a, by_user[a.user_id], *k) for k in set(before) | set(after)}
+        rough = {k: _rough(a, by_user[a.user_id], entries[a.user_id], *k) for k in set(before) | set(after)}
         approximate += sum(rough[k] for k in after)
         counted_before += [f for k, f in before.items() if not rough[k]]
         counted_after += [f for k, f in after.items() if not rough[k]]

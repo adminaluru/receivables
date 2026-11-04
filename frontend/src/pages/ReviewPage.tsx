@@ -1,6 +1,8 @@
 // Review/edit one receipt: the human-in-the-loop step of the agent pipeline.
 // Confirming resumes the paused LangGraph run (or saves directly for edits/manual entry).
 // Once the receipt's week is submitted to the admin, this page is read-only.
+// Every receipt is reimbursed; "Bill to client" also bills it to one of the user's clients. The
+// choice is pre-filled from the clients' expense policies until the user picks one.
 import { useCallback, useEffect, useState } from 'react'
 import {
   Alert, Box, Button, Card, CardContent, IconButton, LinearProgress, MenuItem, Stack, Table, TableBody, TableCell,
@@ -11,7 +13,7 @@ import AddIcon from '@mui/icons-material/Add'
 import { useNavigate, useParams } from 'react-router-dom'
 import { api } from '../api/client'
 import { CATEGORIES } from '../api/types'
-import type { Category, ReceiptDraft, ReceiptOut } from '../api/types'
+import type { Category, ExpenseBillingOption, ReceiptConfirm, ReceiptOut } from '../api/types'
 import { ReceiptImage, StatusChip, SubmittedChip } from '../components/common'
 import { PageHeader } from '../components/PageHeader'
 import { ReceiptDetails } from '../components/ReceiptDetails'
@@ -19,6 +21,13 @@ import { centsToInput, formatCents, inputToCents } from '../utils/format'
 
 interface ItemRow { description: string; amount: string; category: Category }
 interface FormState { merchant: string; date: string; tax: string; tip: string; total: string; items: ItemRow[] }
+
+/** The first client that pays for this receipt (all expenses, or one of its categories), or null. */
+function suggestedBillTo(options: ExpenseBillingOption[], items: ItemRow[]): number | null {
+  const o = options.find((o) => o.expenses_billable === 'yes'
+    || (o.expenses_billable === 'some' && items.some((it) => o.billable_categories.includes(it.category))))
+  return o?.assignment_id ?? null
+}
 
 const asCategory = (c: string): Category => ((CATEGORIES as readonly string[]).includes(c) ? (c as Category) : 'Other')
 
@@ -49,18 +58,33 @@ export function ReviewPage() {
   const [form, setForm] = useState<FormState | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  // The billing options for one receipt date; options for another date don't apply.
+  const [loaded, setLoaded] = useState<{ date: string, options: ExpenseBillingOption[] }>({ date: '', options: [] })
+  // undefined = not chosen yet: follow the suggestion; null = reimbursable only.
+  const [billTo, setBillTo] = useState<number | null | undefined>(undefined)
 
   const load = useCallback(async () => {
     try {
       const r = await api.getReceipt(receiptId)
       setReceipt(r)
       if (r.status !== 'processing') setForm((prev) => prev ?? formFrom(r))
+      if (r.status === 'confirmed') setBillTo((prev) => (prev === undefined ? r.bill_assignment_id : prev))
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not load receipt')
     }
   }, [receiptId])
 
   useEffect(() => { void load() }, [load])
+  const receiptDate = form?.date ?? ''
+  useEffect(() => {
+    if (!receiptDate) return
+    let live = true
+    api.expenseBillingOptions(receiptDate)
+      .then((o) => { if (live) setLoaded({ date: receiptDate, options: o.filter((x) => x.expenses_billable !== 'no') }) })
+      .catch(() => { if (live) setLoaded({ date: receiptDate, options: [] }) })
+    return () => { live = false }
+  }, [receiptDate])
+  const options = receiptDate && loaded.date === receiptDate ? loaded.options : []
   useEffect(() => {
     if (receipt?.status !== 'processing') return
     const t = setInterval(() => void load(), 3000)
@@ -93,6 +117,8 @@ export function ReviewPage() {
   const tipC = inputToCents(form?.tip ?? '') ?? 0
   const totalC = inputToCents(form?.total ?? '')
   const diff = totalC === null ? null : totalC - (itemsCents + taxC + tipC)
+  const wanted = billTo === undefined ? suggestedBillTo(options, form?.items ?? []) : billTo
+  const chosen = options.find((o) => o.assignment_id === wanted) ?? null
 
   async function confirm() {
     if (!form) return
@@ -101,10 +127,11 @@ export function ReviewPage() {
     if (totalC === null || totalC <= 0) return setError('Enter a valid total')
     if (items.length === 0) return setError('Add at least one item')
     if (items.some((it) => !it.description.trim() || it.cents === null)) return setError('Every item needs a description and a valid amount')
-    const payload: ReceiptDraft = {
+    const payload: ReceiptConfirm = {
       merchant: form.merchant, receipt_date: form.date, subtotal_cents: itemsCents, tax_cents: taxC, tip_cents: tipC,
       total_cents: totalC,
       line_items: items.map((it) => ({ description: it.description.trim(), amount_cents: it.cents!, category: it.category })),
+      bill_assignment_id: chosen?.assignment_id ?? null,
     }
     setBusy(true)
     setError('')
@@ -232,6 +259,23 @@ export function ReviewPage() {
                   {formatCents(itemsCents + taxC + tipC)}
                   {diff !== null && Math.abs(diff) > 5 && ` · differs from total by ${formatCents(Math.abs(diff))} (shared across items)`}
                 </Typography>
+
+                {options.length > 0 && (
+                  <TextField select label="Expense" value={chosen ? String(chosen.assignment_id) : ''}
+                    onChange={(e) => setBillTo(e.target.value ? Number(e.target.value) : null)}
+                    slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}
+                    helperText={chosen
+                      ? `Reimbursed to you and billed to ${chosen.client_name}`
+                        + (chosen.expenses_billable === 'some' ? ` (it pays for ${chosen.billable_categories.join(', ')})` : '')
+                      : 'Reimbursed to you only'}>
+                    <MenuItem value="">Reimbursable only</MenuItem>
+                    {options.map((o) => (
+                      <MenuItem key={o.assignment_id} value={String(o.assignment_id)}>
+                        Bill to {o.client_name}{o.project_name ? ` · ${o.project_name}` : ''}
+                      </MenuItem>
+                    ))}
+                  </TextField>
+                )}
 
                 <Stack direction="row" spacing={1} sx={{ justifyContent: 'space-between' }}>
                   <Button color="error" onClick={remove}>Delete</Button>

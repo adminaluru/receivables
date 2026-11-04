@@ -3,8 +3,8 @@
 Waiting means: timesheet submissions not yet approved or sent back, pay-rate requests, advance
 requests not yet decided, and approved advances not yet paid out.
 
-On ADMIN_DIGEST_DAYS (Friday, Saturday and Sunday by default), from ADMIN_DIGEST_HOUR in
-REMINDER_TIMEZONE, each admin gets one summary email that day, oldest item first. Who gets which
+On the company's summary days (Friday, Saturday and Sunday by default), from its summary hour in
+its own time zone (Admin › Reminders), each admin gets one summary email that day, oldest item first. Who gets which
 part follows the owner's Notifications settings: timesheets and pay rates go to admins with
 timesheet emails on, advances to admins with advance emails on. When nobody is switched on for a
 part, the owner gets it, so waiting items are never left unreported. Nothing is sent when
@@ -17,7 +17,6 @@ from datetime import date, datetime, timezone
 from sqlalchemy.orm import Session
 
 from app import mailer
-from app.config import get_settings
 from app.db import session_factory
 from app.models import Advance, AdvanceStatus, Role, TimesheetStatus, TimesheetSubmission, User
 from app.repositories.advances import AdvanceRepository
@@ -28,7 +27,7 @@ from app.repositories.users import UserRepository
 from app.schemas import PendingCounts
 from app.services import email_outbox
 from app.services.notifications import _day, _hours, _link, _money, _name
-from app.services.reminders import local_now
+from app.services.reminders import due_by_day
 from app.tenancy import scope_to_company
 from app.timeutil import as_utc
 
@@ -123,18 +122,18 @@ def _parts_by_admin(admins: list[User]) -> dict[int, set[str]]:
     return parts
 
 
-def send_admin_digests(today: date, now: datetime | None = None) -> int:
-    """Queue today's summary for every admin with something waiting in their parts. Returns how
-    many were queued. Safe to call any number of times a day."""
+def send_admin_digests(today: date, now: datetime | None = None, company_ids: set[int] | None = None) -> int:
+    """Queue today's summary for every admin (of `company_ids`, else of every active company) with
+    something waiting in their parts. Returns how many were queued. Safe to call any number of times a day."""
     if not mailer.is_configured():
         return 0
     now = now or datetime.now(timezone.utc)
     queued = 0
     with session_factory()() as db:
-        company_ids = [c.id for c in CompanyRepository(db).list_active()]
+        ids = [c.id for c in CompanyRepository(db).list_active() if company_ids is None or c.id in company_ids]
     # One company at a time, in a session scoped to it: each admin's summary only ever lists their
     # own company's waiting items.
-    for company_id in company_ids:
+    for company_id in ids:
         with session_factory()() as db:
             scope_to_company(db, company_id)
             admins = [a for a in UserRepository(db).list_admins() if a.is_active]
@@ -156,12 +155,7 @@ def send_admin_digests(today: date, now: datetime | None = None) -> int:
     return queued
 
 
-def is_due(now: datetime) -> bool:
-    s = get_settings()
-    return now.weekday() in s.admin_digest_weekdays and now.hour >= s.admin_digest_hour
-
-
-def send_if_due() -> int:
-    """The mail worker's hook: send today's admin summaries when it is time."""
-    now = local_now()
-    return send_admin_digests(now.date()) if is_due(now) else 0
+def send_if_due(now: datetime | None = None) -> int:
+    """The mail worker's hook: send the summaries of every company whose summary time has come."""
+    due = due_by_day(lambda c: (c.admin_digest_days, c.admin_digest_hour), now)
+    return sum(send_admin_digests(day, now, ids) for day, ids in due.items())

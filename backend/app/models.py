@@ -1,17 +1,24 @@
 """ORM models. All money is stored as integer cents — never floats."""
 from datetime import date, datetime, timezone
+from decimal import Decimal
 
 from sqlalchemy import (
-    JSON, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text,
+    JSON, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.config import day_codes, get_settings
 from app.db import Base
 
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _first_of_this_month() -> date:
+    return date.today().replace(day=1)
 
 
 class Role:
@@ -53,6 +60,35 @@ class Company(Base):
     website_inquiries_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     # IANA time zone; every policy date (billing periods, deadlines, due dates) is in it.
     time_zone: Mapped[str] = mapped_column(String(64), default=DEFAULT_TIME_ZONE, server_default=DEFAULT_TIME_ZONE)
+    # From this date, work entries need a client assignment; unassigned ones are listed for an admin.
+    # Earlier days are left as they are. Set by the owner on the Company page.
+    assignment_cutoff_date: Mapped[date] = mapped_column(Date, default=_first_of_this_month)
+    # When an admin confirmed the one-time conversion of profile client details into clients,
+    # contacts and assignments (services/profile_clients.py). From then on the profile's client
+    # fields are read-only, shown from the assignment. None = not converted yet.
+    profile_clients_converted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The seller on every invoice (Phase 3 Step 7). Set by the owner; invoices can't reach Ready without.
+    legal_name: Mapped[str] = mapped_column(String(200), default="", server_default="")
+    address: Mapped[str] = mapped_column(Text, default="", server_default="")
+    # Second-person check: whoever built an invoice can't submit it. Default off; can't be switched
+    # on with fewer than two active admins/owner.
+    second_person_check: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    # Bank details for invoices (7b): encrypted with INVOICE_BANK_KEY; only the last 4 digits of the
+    # account number are kept readable. A change makes the next invoice to each client need "Confirm".
+    bank_details_encrypted: Mapped[str] = mapped_column(Text, default="", server_default="")
+    bank_last4: Mapped[str] = mapped_column(String(4), default="", server_default="")
+    bank_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    bank_changed_by_email: Mapped[str] = mapped_column(String(255), default="", server_default="")
+    # When the reminder emails go out, in the company's time zone (Admin › Reminders, owner and
+    # admins). Days are "thu,fri" codes; "" = none. A new company starts from the .env defaults.
+    timesheet_reminder_days: Mapped[str] = mapped_column(
+        String(30), default=lambda: day_codes(get_settings().timesheet_reminder_days), server_default="thu,fri")
+    timesheet_reminder_hour: Mapped[int] = mapped_column(
+        Integer, default=lambda: get_settings().timesheet_reminder_hour, server_default="9")
+    admin_digest_days: Mapped[str] = mapped_column(
+        String(30), default=lambda: day_codes(get_settings().admin_digest_days), server_default="fri,sat,sun")
+    admin_digest_hour: Mapped[int] = mapped_column(
+        Integer, default=lambda: get_settings().admin_digest_hour, server_default="9")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
 
@@ -81,6 +117,11 @@ class ReceiptStatus:
     NEEDS_REVIEW = "needs_review"  # pipeline paused, waiting for the user to check/edit
     CONFIRMED = "confirmed"        # counted in weekly reports
     FAILED = "failed"              # AI could not read it; user can still enter it manually
+
+
+class ExpenseKind:
+    REIMBURSABLE = "reimbursable"  # reimbursed to the employee only
+    BILLABLE = "billable"          # reimbursed to the employee AND billed to the client (bill_assignment_id)
 
 
 class User(CompanyOwned, Base):
@@ -124,7 +165,11 @@ class User(CompanyOwned, Base):
 
 class Receipt(CompanyOwned, Base):
     __tablename__ = "receipts"
-    __table_args__ = (UniqueConstraint("user_id", "image_sha256", name="uq_receipt_user_image"),)
+    __table_args__ = (
+        UniqueConstraint("user_id", "image_sha256", name="uq_receipt_user_image"),
+        CheckConstraint("(expense_kind = 'billable') = (bill_assignment_id IS NOT NULL)",
+                        name="ck_receipt_billable_has_assignment"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
@@ -149,6 +194,13 @@ class Receipt(CompanyOwned, Base):
     pipeline_thread_id: Mapped[str] = mapped_column(String(64), default="")  # LangGraph checkpoint thread
     # Set when the user submits the receipt's week to the admin. Submitted receipts are locked.
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # ExpenseKind (Phase 3 Step 6). Set by the employee at confirm, pre-filled from the client's
+    # policy; an admin may change it (audited) until it is invoiced. Billable = the assignment
+    # whose client is billed; the client's policy says which part (categories) and the markup.
+    expense_kind: Mapped[str] = mapped_column(String(20), default=ExpenseKind.REIMBURSABLE,
+                                              server_default=ExpenseKind.REIMBURSABLE)
+    bill_assignment_id: Mapped[int | None] = mapped_column(
+        ForeignKey("assignments.id", ondelete="RESTRICT"), nullable=True, index=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
@@ -183,10 +235,15 @@ class EntryType:
 
 
 class TimeEntry(CompanyOwned, Base):
-    """Hours worked on one day — one row per user per day. Time is integer minutes, never floats.
-    Regular/overtime are NOT stored: they depend on the whole week and are computed on read."""
+    """Hours of one kind on one day: a user may have several entries a day, one per assignment and
+    type (e.g. 4 h for client A + 4 h for client B, or 4 h work + 4 h time off). Time is integer
+    minutes, never floats. Pay sums a day's entries first, so it is the same however a day is split
+    (D-18). Regular/overtime are NOT stored: they depend on the whole week and are computed on read.
+    Unique per (user, day, assignment, type), an empty assignment counting as one value: the index
+    is defined below the class, because it uses COALESCE."""
     __tablename__ = "time_entries"
-    __table_args__ = (UniqueConstraint("user_id", "work_date", name="uq_time_entry_user_day"),)
+    __table_args__ = (CheckConstraint("NOT (internal AND assignment_id IS NOT NULL)",
+                                      name="ck_time_entry_internal_no_assignment"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
@@ -194,17 +251,31 @@ class TimeEntry(CompanyOwned, Base):
     week_start: Mapped[date] = mapped_column(Date, index=True)  # Sunday of the work date's week
     minutes: Mapped[int] = mapped_column(Integer)
     # EntryType. Affects billing only (holidays and time off never count toward billing overtime);
-    # pay counts every minute as before (D-18). One type per day for now (tracker P2-14).
+    # pay counts every minute as before (D-18).
     entry_type: Mapped[str] = mapped_column(String(20), default=EntryType.WORK, server_default=EntryType.WORK)
+    # The client assignment worked on. NULL = internal work (internal = true), or not assigned yet
+    # (internal = false; an admin assigns those from the company's cutoff date on;
+    # services/time_entries.py).
+    assignment_id: Mapped[int | None] = mapped_column(
+        ForeignKey("assignments.id", ondelete="RESTRICT"), nullable=True, index=True)
+    # "Internal" chosen explicitly (by the employee, or an admin). Never set with an assignment.
+    internal: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    # NULL = billable as policy says (work on an assignment; holidays and time off per policy).
+    # true / false = an admin's override, audited. Billing only: pay never looks at it.
+    billable_override: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     note: Mapped[str] = mapped_column(String(500), default="")
-    # The submission this day was sent in. NULL = not submitted yet (editable).
-    # Cleared again if the admin sends that submission back.
+    # The submission this entry was sent in. NULL = not submitted yet (editable). A day is submitted
+    # whole, so all its entries share it. Cleared again if the admin sends that submission back.
     submission_id: Mapped[int | None] = mapped_column(
         ForeignKey("timesheet_submissions.id", ondelete="SET NULL"), nullable=True, index=True
     )
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
+
+
+Index("uq_time_entry_slot", TimeEntry.user_id, TimeEntry.work_date, func.coalesce(TimeEntry.assignment_id, 0),
+      TimeEntry.entry_type, unique=True)
 
 
 class TimesheetStatus:
@@ -300,6 +371,42 @@ class AuditAction:
     RECOVERY_PASSWORD_RESET = "recovery_password_reset"      # scripts/recover_owner.py
     RECOVERY_REASSIGNED = "recovery_reassigned"              # scripts/recover_owner.py
     POLICY_VERSION_CREATED = "policy_version_created"        # target_role "policy" (AUDIT_POLICY_TARGET)
+    BILL_RATE_ADDED = "bill_rate_added"                      # target_role "policy": billing terms, seen by admins
+    TIME_ENTRY_ASSIGNED = "time_entry_assigned"              # an admin set an entry's client (target: the employee)
+    TIME_ENTRY_BILLABLE_SET = "time_entry_billable_set"      # an admin overrode an entry's billable flag
+    PROFILE_CLIENTS_CONVERTED = "profile_clients_converted"  # target_role "policy": the one-time helper
+    BULK_IMPORT = "bulk_import"                              # target_role "policy": a workbook imported (Step 10)
+    PO_CREATED = "po_created"                                # target_role "policy": purchase orders (Step 4)
+    PO_AMENDED = "po_amended"
+    PO_ASSIGNMENTS_SET = "po_assignments_set"
+    PO_STATUS_SET = "po_status_set"
+    PO_DOCUMENT_ADDED = "po_document_added"
+    PO_FLAG_RESOLVED = "po_flag_resolved"                    # a terms or rate mismatch resolved by a person
+    CLIENT_APPROVAL_CONFIRMED = "client_approval_confirmed"  # target_role "policy": client approvals (Step 5)
+    CLIENT_APPROVAL_DISPUTED = "client_approval_disputed"
+    CLIENT_APPROVAL_WITHDRAWN = "client_approval_withdrawn"
+    EXPENSE_TAG_CHANGED = "expense_tag_changed"              # an admin changed a receipt's reimbursable/billable tag
+    INVOICE_BUILT = "invoice_built"                          # target_role "policy": invoices (Step 7)
+    INVOICE_READY = "invoice_ready"
+    INVOICE_SUBMITTED = "invoice_submitted"
+    INVOICE_ACCEPTED = "invoice_accepted"
+    INVOICE_REJECTED = "invoice_rejected"
+    INVOICE_VOIDED = "invoice_voided"
+    INVOICE_EXPIRED = "invoice_expired"
+    COMPANY_BILLING_SET = "company_billing_set"              # legal name, address, second-person check
+    BANK_DETAILS_CHANGED = "bank_details_changed"
+    INVOICE_RECEIPT_DATE_SET = "invoice_receipt_date_set"    # target_role "policy": payments (Step 8)
+    INVOICE_PAID = "invoice_paid"
+    INVOICE_UNPAID = "invoice_unpaid"                        # a payment removed or voided: no longer paid in full
+    PAYMENT_RECORDED = "payment_recorded"
+    PAYMENT_ALLOCATED = "payment_allocated"
+    PAYMENT_ALLOCATION_REMOVED = "payment_allocation_removed"
+    PAYMENT_VOID_REQUESTED = "payment_void_requested"
+    PAYMENT_VOIDED = "payment_voided"
+    PAYMENT_CHECKED = "payment_checked"                      # the second person confirmed what was waiting
+    PAYMENT_CHECK_DECLINED = "payment_check_declined"
+    PAYMENT_REMINDER_SENT = "payment_reminder_sent"
+    REMINDER_TIMES_SET = "reminder_times_set"                # target_role "policy": Admin › Reminders (Step 11)
 
 
 # audit_log.target_role of policy changes: the target is a policy scope (labelled in target_email), not an account.
@@ -494,7 +601,7 @@ class ReminderLog(CompanyOwned, Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     kind: Mapped[str] = mapped_column(String(30))  # "timesheet"
-    sent_on: Mapped[date] = mapped_column(Date)    # the day in REMINDER_TIMEZONE
+    sent_on: Mapped[date] = mapped_column(Date)    # the day in the company's time zone
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
 
@@ -527,6 +634,13 @@ class OutgoingEmail(CompanyOwned, Base):
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Where replies go (e.g. the visitor who sent a lead). Empty = replies go to the sender.
     reply_to: Mapped[str] = mapped_column(String(255), default="", server_default="")
+    # Comma-separated, like to_addresses. BCC never appears in a header (app/mailer.py).
+    cc_addresses: Mapped[str] = mapped_column(Text, default="", server_default="")
+    bcc_addresses: Mapped[str] = mapped_column(Text, default="", server_default="")
+    # One stored file sent with it (an invoice's PDF, as submitted): its storage key, and the file
+    # name the recipient sees. Empty = no attachment.
+    attachment_key: Mapped[str] = mapped_column(String(500), default="", server_default="")
+    attachment_name: Mapped[str] = mapped_column(String(200), default="", server_default="")
 
 
 class LeadKind:
@@ -592,19 +706,643 @@ class Party(CompanyOwned, Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
 
 
+class EngagementType:
+    """How the person is engaged on an assignment. Recorded only in Phase 3: shown and exported,
+    no behaviour depends on it yet."""
+    W2 = "w2"        # employee
+    C2C = "c2c"      # corp-to-corp via a sub-vendor (pay_to_party_id)
+    TEN99 = "1099"   # independent contractor
+    ALL = (W2, C2C, TEN99)
+
+
 class Assignment(CompanyOwned, Base):
     """An employee placed with a party from start_date to end_date (None = ongoing). One person may
-    have overlapping assignments. Rates, POs and the link to time entries come in Phase 3."""
+    have overlapping assignments. Time entries link to it (time_entries.assignment_id); its bill
+    rates are dated rows in assignment_bill_rates; POs come later in Phase 3."""
     __tablename__ = "assignments"
-    __table_args__ = (CheckConstraint("end_date IS NULL OR end_date >= start_date", name="ck_assignment_dates"),)
+    __table_args__ = (
+        CheckConstraint("end_date IS NULL OR end_date >= start_date", name="ck_assignment_dates"),
+        CheckConstraint("engagement_type IS NULL OR engagement_type IN ('w2', 'c2c', '1099')",
+                        name="ck_assignment_engagement_type"),
+        CheckConstraint("pay_to_party_id IS NULL OR engagement_type = 'c2c'", name="ck_assignment_pay_to_only_c2c"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     party_id: Mapped[int] = mapped_column(ForeignKey("parties.id", ondelete="RESTRICT"), index=True)
     start_date: Mapped[date] = mapped_column(Date)
     end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # EngagementType. NULL = not set (assignments from before Phase 3 Step 2); required on new and
+    # edited ones (services/clients.py).
+    engagement_type: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    # C2C only: the sub-vendor paid for the work.
+    pay_to_party_id: Mapped[int | None] = mapped_column(
+        ForeignKey("parties.id", ondelete="RESTRICT"), nullable=True, index=True)
+    # Optional: the client's project, shown on the employee's profile.
+    project_name: Mapped[str] = mapped_column(String(200), default="", server_default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
+
+
+class PartyContact(CompanyOwned, Base):
+    """A person at a party (Phase 3 Step 3). Party data, not policy. "can approve" replaces the
+    retired authorised_approvers policy field; the escalation contact is copied in on reminders
+    once escalation_after_days pass without action. Never deleted: deactivated instead. A contact
+    with no email (an approver named in the old policy field) stays inactive until one is added."""
+    __tablename__ = "party_contacts"
+    __table_args__ = (
+        UniqueConstraint("party_id", "email", name="uq_party_contact_email"),
+        CheckConstraint("email IS NOT NULL OR NOT active", name="ck_party_contact_active_has_email"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    party_id: Mapped[int] = mapped_column(ForeignKey("parties.id", ondelete="RESTRICT"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    email: Mapped[str | None] = mapped_column(String(255), nullable=True)  # lower case
+    role: Mapped[str] = mapped_column(String(100), default="")
+    phone: Mapped[str] = mapped_column(String(50), default="")
+    can_approve: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_escalation: Mapped[bool] = mapped_column(Boolean, default=False)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
+
+
+class MessageType:
+    """Client-facing messages that have default recipients."""
+    PO_REQUEST = "po_request"                  # PO request or amendment
+    APPROVAL_REQUEST = "approval_request"      # approval request and its reminders
+    INVOICE_SUBMISSION = "invoice_submission"
+    PAYMENT_REMINDER = "payment_reminder"
+    ALL = (PO_REQUEST, APPROVAL_REQUEST, INVOICE_SUBMISSION, PAYMENT_REMINDER)
+
+
+class RecipientSlot:
+    TO = "to"
+    CC = "cc"
+    ALL = (TO, CC)
+
+
+class PartyRecipientDefault(CompanyOwned, Base):
+    """One contact on the To or CC line of one message type for a party. BCC is not here: it is
+    the company's internal list (company_internal_bcc), never a client contact."""
+    __tablename__ = "party_recipient_defaults"
+    __table_args__ = (
+        UniqueConstraint("party_id", "message_type", "contact_id", name="uq_recipient_default"),
+        CheckConstraint("message_type IN ('po_request', 'approval_request', 'invoice_submission', 'payment_reminder')",
+                        name="ck_recipient_default_message_type"),
+        CheckConstraint("slot IN ('to', 'cc')", name="ck_recipient_default_slot"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    party_id: Mapped[int] = mapped_column(ForeignKey("parties.id", ondelete="RESTRICT"), index=True)
+    message_type: Mapped[str] = mapped_column(String(30))
+    contact_id: Mapped[int] = mapped_column(ForeignKey("party_contacts.id", ondelete="RESTRICT"), index=True)
+    slot: Mapped[str] = mapped_column(String(5))
+
+
+class CompanyInternalBcc(CompanyOwned, Base):
+    """A member of staff copied in BCC on every client-facing email. Staff only: an account of the
+    company, never a client contact."""
+    __tablename__ = "company_internal_bcc"
+    __table_args__ = (UniqueConstraint("user_id", name="uq_internal_bcc_user"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+
+
+class ClientEmailStatus:
+    DRAFT = "draft"
+    SENT = "sent"
+
+
+class ClientEmail(CompanyOwned, Base):
+    """A client-facing one-off email: a draft whose To/CC/BCC an admin can edit, then sent through
+    the outbox. Addresses are JSON lists. related_kind/related_id point at what it is about (an
+    invoice or PO, from later steps); empty for a free-standing email."""
+    __tablename__ = "client_emails"
+    __table_args__ = (
+        CheckConstraint("message_type IN ('po_request', 'approval_request', 'invoice_submission', 'payment_reminder')",
+                        name="ck_client_email_message_type"),
+        CheckConstraint("status IN ('draft', 'sent')", name="ck_client_email_status"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    party_id: Mapped[int] = mapped_column(ForeignKey("parties.id", ondelete="RESTRICT"), index=True)
+    message_type: Mapped[str] = mapped_column(String(30))
+    to_addresses: Mapped[list] = mapped_column(JSON().with_variant(JSONB(), "postgresql"), default=list)
+    cc_addresses: Mapped[list] = mapped_column(JSON().with_variant(JSONB(), "postgresql"), default=list)
+    bcc_addresses: Mapped[list] = mapped_column(JSON().with_variant(JSONB(), "postgresql"), default=list)
+    subject: Mapped[str] = mapped_column(String(300), default="")
+    body: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(10), default=ClientEmailStatus.DRAFT, index=True)
+    related_kind: Mapped[str] = mapped_column(String(30), default="")
+    related_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    outbox_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # the email_outbox row, once sent
+    created_by_email: Mapped[str] = mapped_column(String(255), default="")
+    sent_by_email: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ClientEmailActionKind:
+    """What the client did. Opens are never tracked."""
+    LINK_CLICKED = "link_clicked"
+    REPLY_RECORDED = "reply_recorded"
+    EVIDENCE_UPLOADED = "evidence_uploaded"
+    ALL = (LINK_CLICKED, REPLY_RECORDED, EVIDENCE_UPLOADED)
+
+
+class ClientEmailAction(CompanyOwned, Base):
+    """One action on a sent client email. The table comes in Step 3; approvals (Step 5) record rows."""
+    __tablename__ = "client_email_actions"
+    __table_args__ = (
+        CheckConstraint("action IN ('link_clicked', 'reply_recorded', 'evidence_uploaded')",
+                        name="ck_client_email_action"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    client_email_id: Mapped[int] = mapped_column(ForeignKey("client_emails.id", ondelete="RESTRICT"), index=True)
+    action: Mapped[str] = mapped_column(String(30))
+    note: Mapped[str] = mapped_column(Text, default="")
+    actor_email: Mapped[str] = mapped_column(String(255), default="")  # who recorded it; empty for a link click
+    promised_on: Mapped[date | None] = mapped_column(Date, nullable=True)  # a reply's promised payment date
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class PoStatus:
+    OPEN = "open"
+    CLOSED = "closed"  # nothing more is linked or amended; its usage still shows
+
+
+class CapType:
+    HOURS = "hours"
+    AMOUNT = "amount"
+    BOTH = "both"
+    ALL = (HOURS, AMOUNT, BOTH)
+
+
+class PurchaseOrder(CompanyOwned, Base):
+    """A client's purchase order (Phase 3 Step 4). The number and bill-to party never change; the
+    terms (cap, dates, net terms, rate) are in purchase_order_versions, one row per amendment.
+    The cap is shared by every linked assignment and used up in date order (services/po_usage.py)."""
+    __tablename__ = "purchase_orders"
+    __table_args__ = (
+        UniqueConstraint("party_id", "number", name="uq_po_party_number"),
+        CheckConstraint("status IN ('open', 'closed')", name="ck_po_status"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    party_id: Mapped[int] = mapped_column(ForeignKey("parties.id", ondelete="RESTRICT"), index=True)
+    number: Mapped[str] = mapped_column(String(100))
+    status: Mapped[str] = mapped_column(String(10), default=PoStatus.OPEN)
+    created_by_email: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
+
+
+class PurchaseOrderVersion(CompanyOwned, Base):
+    """One version of a PO's terms: version 1 as issued, then one per amendment. The latest applies
+    to the whole PO. Immutable: the database refuses UPDATE and DELETE (migration 0024). The start
+    date never changes between versions. Caps: cap_minutes for hours, cap_cents for amount (labour
+    only), both for "both". net_terms_days and rate_cents are as printed on the PO (None = not
+    printed); a difference from the policy or the bill rate is flagged for a person to resolve."""
+    __tablename__ = "purchase_order_versions"
+    __table_args__ = (
+        UniqueConstraint("purchase_order_id", "version", name="uq_po_version"),
+        CheckConstraint("cap_type IN ('hours', 'amount', 'both')", name="ck_po_cap_type"),
+        CheckConstraint("(cap_minutes IS NOT NULL) = (cap_type IN ('hours', 'both')) AND "
+                        "(cap_cents IS NOT NULL) = (cap_type IN ('amount', 'both'))", name="ck_po_cap_values"),
+        CheckConstraint("cap_minutes IS NULL OR cap_minutes >= 0", name="ck_po_cap_minutes"),
+        CheckConstraint("cap_cents IS NULL OR cap_cents >= 0", name="ck_po_cap_cents"),
+        CheckConstraint("end_date >= start_date", name="ck_po_dates"),
+        CheckConstraint("version >= 1", name="ck_po_version_positive"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    purchase_order_id: Mapped[int] = mapped_column(ForeignKey("purchase_orders.id", ondelete="RESTRICT"), index=True)
+    version: Mapped[int] = mapped_column(Integer)
+    cap_type: Mapped[str] = mapped_column(String(10))
+    cap_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    cap_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    start_date: Mapped[date] = mapped_column(Date)
+    end_date: Mapped[date] = mapped_column(Date)
+    net_terms_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    rate_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)  # reference only
+    reason: Mapped[str] = mapped_column(Text)
+    created_by_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_by_email: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class PurchaseOrderDocument(CompanyOwned, Base):
+    """The PDF of one PO version (the PO as issued, or an amendment). One per version; kept for good."""
+    __tablename__ = "purchase_order_documents"
+    __table_args__ = (UniqueConstraint("purchase_order_id", "version", name="uq_po_document_version"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    purchase_order_id: Mapped[int] = mapped_column(ForeignKey("purchase_orders.id", ondelete="RESTRICT"), index=True)
+    version: Mapped[int] = mapped_column(Integer)
+    file_key: Mapped[str] = mapped_column(String(500))
+    filename: Mapped[str] = mapped_column(String(255), default="")
+    created_by_email: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class PurchaseOrderAssignment(CompanyOwned, Base):
+    """An assignment the PO covers (from its start to its end date). An assignment is on at most
+    one PO on any day: POs of one assignment never overlap (services/purchase_orders.py)."""
+    __tablename__ = "purchase_order_assignments"
+    __table_args__ = (UniqueConstraint("purchase_order_id", "assignment_id", name="uq_po_assignment"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    purchase_order_id: Mapped[int] = mapped_column(ForeignKey("purchase_orders.id", ondelete="RESTRICT"), index=True)
+    assignment_id: Mapped[int] = mapped_column(ForeignKey("assignments.id", ondelete="RESTRICT"), index=True)
+
+
+class PoFlagKind:
+    TERMS = "terms"  # the PO's net terms differ from the client's payment_terms_days
+    RATE = "rate"    # the PO's rate differs from a linked assignment's bill rate
+
+
+class PoFlagResolution(CompanyOwned, Base):
+    """A person's decision on a PO mismatch, for exactly these two values: if either changes later,
+    the flag opens again. Until resolved, the policy (or bill rate) applies and no invoice on the PO
+    can reach Ready (Step 7). Audited."""
+    __tablename__ = "po_flag_resolutions"
+    __table_args__ = (CheckConstraint("kind IN ('terms', 'rate')", name="ck_po_flag_kind"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    purchase_order_id: Mapped[int] = mapped_column(ForeignKey("purchase_orders.id", ondelete="RESTRICT"), index=True)
+    kind: Mapped[str] = mapped_column(String(10))
+    assignment_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # rate flags: which assignment
+    po_value: Mapped[int] = mapped_column(Integer)
+    other_value: Mapped[int] = mapped_column(Integer)  # the policy's terms, or the bill rate
+    note: Mapped[str] = mapped_column(Text)
+    resolved_by_email: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class ApprovalChannel:
+    EMAIL = "email"
+    SIGNED_TIMESHEET = "signed_timesheet"
+    PORTAL = "portal"  # e.g. Beeline: nothing is emailed; an admin records what the portal shows
+    ALL = (EMAIL, SIGNED_TIMESHEET, PORTAL)
+
+
+class ApprovalStatus:
+    REQUESTED = "requested"
+    REMINDED = "reminded"
+    RECEIVED = "received"    # the client answered; confirmed once the hours match and the approver may approve
+    CONFIRMED = "confirmed"  # these hours count as client-confirmed for POs and invoices
+    DISPUTED = "disputed"    # the client asked for changes, or the hours differ
+    WITHDRAWN = "withdrawn"  # set aside (e.g. the timesheet is being fixed) so a new request can cover the dates
+    OPEN = (REQUESTED, REMINDED, RECEIVED, DISPUTED)
+    ALL = (REQUESTED, REMINDED, RECEIVED, CONFIRMED, DISPUTED, WITHDRAWN)
+
+
+class ClientApproval(CompanyOwned, Base):
+    """A client's approval of one assignment's hours over a date range (a Sunday→Saturday week by
+    default; Phase 3 Step 5). The internal figures are what was internally approved when the request
+    went out (per day in client_approval_days); the client figures are what the client approved.
+    It can only be confirmed while both match the hours internally approved now. Ranges of one
+    assignment never overlap, withdrawn records aside (services/client_approvals.py)."""
+    __tablename__ = "client_approvals"
+    __table_args__ = (
+        CheckConstraint("end_date >= start_date", name="ck_client_approval_dates"),
+        CheckConstraint("channel IN ('email', 'signed_timesheet', 'portal')", name="ck_client_approval_channel"),
+        CheckConstraint("status IN ('requested', 'reminded', 'received', 'confirmed', 'disputed', 'withdrawn')",
+                        name="ck_client_approval_status"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    assignment_id: Mapped[int] = mapped_column(ForeignKey("assignments.id", ondelete="RESTRICT"), index=True)
+    start_date: Mapped[date] = mapped_column(Date)
+    end_date: Mapped[date] = mapped_column(Date)
+    channel: Mapped[str] = mapped_column(String(20))
+    status: Mapped[str] = mapped_column(String(20), default=ApprovalStatus.REQUESTED, index=True)
+    internal_regular_minutes: Mapped[int] = mapped_column(Integer, default=0)
+    internal_overtime_minutes: Mapped[int] = mapped_column(Integer, default=0)
+    client_regular_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    client_overtime_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Who approved: a contact of the party (manual entry), or as typed on the one-click page.
+    approver_contact_id: Mapped[int | None] = mapped_column(
+        ForeignKey("party_contacts.id", ondelete="RESTRICT"), nullable=True)
+    approver_name: Mapped[str] = mapped_column(String(200), default="")
+    approver_email: Mapped[str] = mapped_column(String(255), default="")
+    note: Mapped[str] = mapped_column(Text, default="")  # the client's change request, or the admin's note
+    requested_by_email: Mapped[str] = mapped_column(String(255), default="")
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    reminders_sent: Mapped[int] = mapped_column(Integer, default=0)
+    first_reminder_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    last_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    confirmed_by_email: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
+
+
+class ClientApprovalDay(CompanyOwned, Base):
+    """The billable minutes of one day as internally approved when the request went out: what the
+    client was shown."""
+    __tablename__ = "client_approval_days"
+    __table_args__ = (UniqueConstraint("client_approval_id", "work_date", name="uq_client_approval_day"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    client_approval_id: Mapped[int] = mapped_column(ForeignKey("client_approvals.id", ondelete="CASCADE"), index=True)
+    work_date: Mapped[date] = mapped_column(Date)
+    regular_minutes: Mapped[int] = mapped_column(Integer, default=0)
+    overtime_minutes: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class ClientApprovalEvidence(CompanyOwned, Base):
+    """A file backing an approval: a signed timesheet, a portal screenshot, the client's email."""
+    __tablename__ = "client_approval_evidence"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    client_approval_id: Mapped[int] = mapped_column(ForeignKey("client_approvals.id", ondelete="RESTRICT"), index=True)
+    file_key: Mapped[str] = mapped_column(String(500))
+    filename: Mapped[str] = mapped_column(String(255), default="")
+    mime_type: Mapped[str] = mapped_column(String(100))
+    uploaded_by_email: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class ApprovalLink(CompanyOwned, Base):
+    """A one-click approval link (5b): single use, expiring, for one approval. Only the token's
+    SHA-256 is stored. A newer link (each reminder sends one) cancels the older ones."""
+    __tablename__ = "approval_links"
+    __table_args__ = (UniqueConstraint("token_hash", name="uq_approval_link_token"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    client_approval_id: Mapped[int] = mapped_column(ForeignKey("client_approvals.id", ondelete="RESTRICT"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64))
+    client_email_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # the email that carried it
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class InvoiceStatus:
+    DRAFT = "draft"          # built; lines can be rebuilt; a rejected invoice comes back here
+    READY = "ready"          # every check passed
+    SUBMITTED = "submitted"  # number, date and PDF fixed
+    ACCEPTED = "accepted"
+    PAID = "paid"            # confirmed payments cover the total (Step 8)
+    VOID = "void"            # discarded draft: its lines are free again; a number it had is never reused
+    OPEN = (DRAFT, READY)    # lines can still change
+    BILLED = (READY, SUBMITTED, ACCEPTED, PAID)
+    SENT = (SUBMITTED, ACCEPTED, PAID)  # with the client: payments can be applied (unless paid)
+
+
+class InvoiceLineKind:
+    REGULAR = "regular"
+    OVERTIME = "overtime"
+    HOLIDAY = "holiday"
+    TIME_OFF = "time_off"
+    EXPENSE = "expense"
+
+
+class Invoice(CompanyOwned, Base):
+    """One invoice (Phase 3 Step 7): a bill-to party's confirmed hours and billable expenses for one
+    billing period, on one PO or (no PO) the party's own. A supplementary invoice bills hours of the
+    same group released after the original was built. Totals count billed lines only; held lines
+    (above a PO cap) are shown, never billed. Overdue and Expired are computed, never stored.
+    The bill-to and seller details, PO number and terms are copied in at submission and stay."""
+    __tablename__ = "invoices"
+    __table_args__ = (
+        UniqueConstraint("company_id", "number", name="uq_invoice_number"),
+        CheckConstraint("period_end >= period_start", name="ck_invoice_period"),
+        CheckConstraint("status IN ('draft', 'ready', 'submitted', 'accepted', 'paid', 'void')", name="ck_invoice_status"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    party_id: Mapped[int] = mapped_column(ForeignKey("parties.id", ondelete="RESTRICT"), index=True)
+    purchase_order_id: Mapped[int | None] = mapped_column(
+        ForeignKey("purchase_orders.id", ondelete="RESTRICT"), nullable=True, index=True)
+    period_start: Mapped[date] = mapped_column(Date)
+    period_end: Mapped[date] = mapped_column(Date)
+    status: Mapped[str] = mapped_column(String(20), default=InvoiceStatus.DRAFT, index=True)
+    # Set at the first submission. With resubmission_numbering "new", a rejection voids it (kept in
+    # the submission history) and the next submission allocates a new one.
+    number: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    invoice_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    due_date: Mapped[date | None] = mapped_column(Date, nullable=True)  # None while "from receipt" terms wait
+    received_on: Mapped[date | None] = mapped_column(Date, nullable=True)  # the client received it (Step 8)
+    expired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # window missed (Step 9)
+    currency: Mapped[str] = mapped_column(String(3), default="USD")
+    total_cents: Mapped[int] = mapped_column(Integer, default=0)
+    supplements_invoice_id: Mapped[int | None] = mapped_column(
+        ForeignKey("invoices.id", ondelete="RESTRICT"), nullable=True, index=True)
+    partial: Mapped[bool] = mapped_column(Boolean, default=False)  # built before every day was confirmed
+    partial_reason: Mapped[str] = mapped_column(Text, default="")
+    prepared_by_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # who built it last
+    prepared_by_email: Mapped[str] = mapped_column(String(255), default="")
+    # Copied in at submission (never typed): who bills whom, the PO and its terms.
+    seller_name: Mapped[str] = mapped_column(String(200), default="")
+    seller_address: Mapped[str] = mapped_column(Text, default="")
+    buyer_name: Mapped[str] = mapped_column(String(200), default="")
+    buyer_address: Mapped[str] = mapped_column(Text, default="")
+    po_number: Mapped[str] = mapped_column(String(100), default="")
+    terms_text: Mapped[str] = mapped_column(String(100), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
+
+    lines: Mapped[list["InvoiceLine"]] = relationship(
+        back_populates="invoice", cascade="all, delete-orphan", order_by="InvoiceLine.position")
+
+
+class InvoiceLine(CompanyOwned, Base):
+    """Hours of one kind for one consultant at one rate, or one billable expense (cost + markup).
+    Held lines are hours above the PO cap: shown on the invoice record, not billed or counted."""
+    __tablename__ = "invoice_lines"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    invoice_id: Mapped[int] = mapped_column(ForeignKey("invoices.id", ondelete="CASCADE"), index=True)
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    kind: Mapped[str] = mapped_column(String(20))
+    assignment_id: Mapped[int] = mapped_column(ForeignKey("assignments.id", ondelete="RESTRICT"), index=True)
+    description: Mapped[str] = mapped_column(String(300), default="")
+    minutes: Mapped[int] = mapped_column(Integer, default=0)
+    rate_cents: Mapped[Decimal | None] = mapped_column(Numeric(14, 4), nullable=True)  # per hour; None = no bill rate
+    amount_cents: Mapped[int] = mapped_column(Integer, default=0)
+    held: Mapped[bool] = mapped_column(Boolean, default=False)
+    receipt_id: Mapped[int | None] = mapped_column(ForeignKey("receipts.id", ondelete="RESTRICT"), nullable=True, index=True)
+    cost_cents: Mapped[int] = mapped_column(Integer, default=0)     # expenses: the client's part
+    markup_pct: Mapped[str] = mapped_column(String(12), default="")
+
+    invoice: Mapped[Invoice] = relationship(back_populates="lines")
+    days: Mapped[list["InvoiceLineDay"]] = relationship(cascade="all, delete-orphan")
+
+
+class InvoiceLineDay(CompanyOwned, Base):
+    """The minutes an hours line bills per day: what makes an hour billable only once (later
+    invoices skip it) and lets a supplementary invoice bill only what was released since."""
+    __tablename__ = "invoice_line_days"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    invoice_line_id: Mapped[int] = mapped_column(ForeignKey("invoice_lines.id", ondelete="CASCADE"), index=True)
+    assignment_id: Mapped[int] = mapped_column(Integer, index=True)
+    work_date: Mapped[date] = mapped_column(Date)
+    kind: Mapped[str] = mapped_column(String(20))
+    minutes: Mapped[int] = mapped_column(Integer)
+
+
+class InvoiceSubmission(CompanyOwned, Base):
+    """One submission of an invoice to the client: the number and dates it carried, how it went,
+    the exact PDF sent (7b), and the client's answer. Never deleted: the invoice's history."""
+    __tablename__ = "invoice_submissions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    invoice_id: Mapped[int] = mapped_column(ForeignKey("invoices.id", ondelete="RESTRICT"), index=True)
+    attempt: Mapped[int] = mapped_column(Integer)
+    number: Mapped[str] = mapped_column(String(60))
+    invoice_date: Mapped[date] = mapped_column(Date)
+    due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    total_cents: Mapped[int] = mapped_column(Integer)
+    channel: Mapped[str] = mapped_column(String(10))  # email | portal
+    reference: Mapped[str] = mapped_column(String(200), default="")
+    submitted_by_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    submitted_by_email: Mapped[str] = mapped_column(String(255), default="")
+    submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    pdf_key: Mapped[str] = mapped_column(String(500), default="")
+    pdf_sha256: Mapped[str] = mapped_column(String(64), default="")
+    bank_confirmed: Mapped[bool] = mapped_column(Boolean, default=False)  # "Confirm" ticked after a bank change
+    outcome: Mapped[str] = mapped_column(String(10), default="")  # "" (waiting) | accepted | rejected
+    reason: Mapped[str] = mapped_column(Text, default="")
+    number_voided: Mapped[bool] = mapped_column(Boolean, default=False)
+    decided_by_email: Mapped[str] = mapped_column(String(255), default="")
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class InvoiceNumberCounter(CompanyOwned, Base):
+    """The last sequence number used in a year. Locked while a number is allocated, so numbers are
+    unique and never reused, also under concurrent submissions."""
+    __tablename__ = "invoice_number_counters"
+    __table_args__ = (UniqueConstraint("company_id", "year", name="uq_invoice_counter_year"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    year: Mapped[int] = mapped_column(Integer)
+    last_seq: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class InvoiceEvent(CompanyOwned, Base):
+    """The invoice record's timeline: what happened, who did it, when. Financial actions are also
+    in the audit trail."""
+    __tablename__ = "invoice_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    invoice_id: Mapped[int] = mapped_column(ForeignKey("invoices.id", ondelete="CASCADE"), index=True)
+    actor_email: Mapped[str] = mapped_column(String(255), default="")
+    text: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class PaymentStatus:
+    AWAITING_CHECK = "awaiting_check"  # second-person check on: counts nowhere until someone else confirms
+    CONFIRMED = "confirmed"
+    VOID = "void"                      # voided with a reason (or declined at the check): counts nowhere
+
+
+class PaymentMethod:
+    ALL = ("ach", "wire", "check", "card", "other")
+
+
+class AllocationStatus:
+    PENDING = "pending"  # waits for the second person's check: counts nowhere yet
+    ACTIVE = "active"
+    REMOVED = "removed"  # kept in the history
+
+
+class Payment(CompanyOwned, Base):
+    """Money received from a bill-to party (Phase 3 Step 8), allocated to its invoices; what isn't
+    allocated stays visible as unapplied. Never edited: a mistake is voided with a reason and
+    recorded again, the new payment linked to the one it replaces. With the second-person check on,
+    a new payment (and a void request) waits for a different admin or owner to confirm it."""
+    __tablename__ = "payments"
+    __table_args__ = (
+        CheckConstraint("amount_cents > 0", name="ck_payment_amount_positive"),
+        CheckConstraint("status IN ('awaiting_check', 'confirmed', 'void')", name="ck_payment_status"),
+        CheckConstraint("method IN ('ach', 'wire', 'check', 'card', 'other')", name="ck_payment_method"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    party_id: Mapped[int] = mapped_column(ForeignKey("parties.id", ondelete="RESTRICT"), index=True)
+    received_on: Mapped[date] = mapped_column(Date)
+    amount_cents: Mapped[int] = mapped_column(Integer)
+    currency: Mapped[str] = mapped_column(String(3))
+    method: Mapped[str] = mapped_column(String(10))
+    reference: Mapped[str] = mapped_column(String(200), default="")
+    note: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(20), index=True)
+    replaces_payment_id: Mapped[int | None] = mapped_column(
+        ForeignKey("payments.id", ondelete="RESTRICT"), nullable=True, index=True)
+    recorded_by_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    recorded_by_email: Mapped[str] = mapped_column(String(255), default="")
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    confirmed_by_email: Mapped[str] = mapped_column(String(255), default="")
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    void_reason: Mapped[str] = mapped_column(Text, default="")
+    # A void asked for with the second-person check on: the payment still counts until confirmed.
+    void_requested_by_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    void_requested_by_email: Mapped[str] = mapped_column(String(255), default="")
+    void_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    voided_by_email: Mapped[str] = mapped_column(String(255), default="")
+    voided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    allocations: Mapped[list["PaymentAllocation"]] = relationship(
+        back_populates="payment", order_by="PaymentAllocation.id")
+
+
+class PaymentAllocation(CompanyOwned, Base):
+    """Part of a payment settling one invoice. It counts toward the invoice only while active and
+    its payment is confirmed. Removing one keeps the row (removed, with who, when and why)."""
+    __tablename__ = "payment_allocations"
+    __table_args__ = (
+        CheckConstraint("amount_cents > 0", name="ck_allocation_amount_positive"),
+        CheckConstraint("status IN ('pending', 'active', 'removed')", name="ck_allocation_status"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    payment_id: Mapped[int] = mapped_column(ForeignKey("payments.id", ondelete="RESTRICT"), index=True)
+    invoice_id: Mapped[int] = mapped_column(ForeignKey("invoices.id", ondelete="RESTRICT"), index=True)
+    amount_cents: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(10))
+    created_by_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_by_email: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    confirmed_by_email: Mapped[str] = mapped_column(String(255), default="")
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    removal_reason: Mapped[str] = mapped_column(Text, default="")
+    # A removal asked for with the second-person check on: the allocation still counts until confirmed.
+    removal_requested_by_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    removal_requested_by_email: Mapped[str] = mapped_column(String(255), default="")
+    removal_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    removed_by_email: Mapped[str] = mapped_column(String(255), default="")
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    payment: Mapped[Payment] = relationship(back_populates="allocations")
+
+
+class AssignmentBillRate(CompanyOwned, Base):
+    """What the client is billed per hour on an assignment, from a date (cents per hour). The rate
+    on a day is the row with the latest effective_from on or before it; a correction is a new row
+    on the same date (the later row wins). Immutable: the database refuses UPDATE and DELETE
+    (migration 0022). Bill rates never touch pay (D-18); employees never see them."""
+    __tablename__ = "assignment_bill_rates"
+    __table_args__ = (CheckConstraint("rate_cents > 0", name="ck_bill_rate_positive"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    assignment_id: Mapped[int] = mapped_column(ForeignKey("assignments.id", ondelete="RESTRICT"), index=True)
+    rate_cents: Mapped[int] = mapped_column(Integer)
+    effective_from: Mapped[date] = mapped_column(Date)
+    reason: Mapped[str] = mapped_column(Text)
+    created_by_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_by_email: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
 
 class PolicyScope:

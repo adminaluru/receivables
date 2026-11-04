@@ -18,7 +18,7 @@ def _party(client: TestClient, headers: dict, name: str, type_: str = "client", 
 
 def _assign(client: TestClient, headers: dict, user_id: int, party_id: int, start: str, end: str | None = None):
     return client.post(ASSIGNMENTS, headers=headers,
-                       json={"user_id": user_id, "party_id": party_id, "start_date": start, "end_date": end})
+                       json={"engagement_type": "w2", "user_id": user_id, "party_id": party_id, "start_date": start, "end_date": end})
 
 
 def test_admin_adds_and_edits_clients_with_a_vendor_chain(client: TestClient, admin_headers: dict) -> None:
@@ -75,7 +75,7 @@ def test_assignments_may_overlap_and_end(client: TestClient, admin_headers: dict
     assert (second.json()["user_name"], second.json()["party_name"]) == ("jane Test", "Fabrikam")
 
     r = client.put(f"{ASSIGNMENTS}/{first.json()['id']}", headers=admin_headers,
-                   json={"user_id": uid, "party_id": contoso["id"], "start_date": "2026-09-01", "end_date": "2026-10-31"})
+                   json={"engagement_type": "w2", "user_id": uid, "party_id": contoso["id"], "start_date": "2026-09-01", "end_date": "2026-10-31"})
     assert r.status_code == 200 and r.json()["end_date"] == "2026-10-31"
     listed = client.get(ASSIGNMENTS, headers=admin_headers).json()
     assert [(a["party_name"], a["end_date"]) for a in listed] == [("Fabrikam", "2026-12-31"), ("Contoso", "2026-10-31")]
@@ -89,7 +89,7 @@ def test_bad_assignments_are_refused(client: TestClient, admin_headers: dict) ->
     assert _assign(client, admin_headers, ops_id, contoso["id"], "2026-10-01").status_code == 404  # admins aren't placed
     assert _assign(client, admin_headers, uid, 999999, "2026-10-01").status_code == 404
     assert client.put(f"{ASSIGNMENTS}/999999", headers=admin_headers,
-                      json={"user_id": uid, "party_id": contoso["id"], "start_date": "2026-10-01"}).status_code == 404
+                      json={"engagement_type": "w2", "user_id": uid, "party_id": contoso["id"], "start_date": "2026-10-01"}).status_code == 404
 
 
 def test_regular_users_cant_see_or_change_clients(client: TestClient, admin_headers: dict) -> None:

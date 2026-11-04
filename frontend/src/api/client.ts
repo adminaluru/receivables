@@ -13,9 +13,37 @@ import type {
   Assignment,
   AssignmentIn,
   AuditEntry,
+  ApprovalStatus,
+  ApprovalToRequestOut,
+  BillRateIn,
+  BankDetailsIn,
+  BillableExpenseOut,
+  BillRateOut,
+  ClientApprovalOut,
+  ClientApprovalReceivedIn,
+  ClientApprovalRequestIn,
+  ClientEmailCreate,
+  ClientEmailEdit,
+  ClientEmailOut,
+  ContactIn,
+  ContactOut,
+  InternalBccIn,
+  CompanyBillingIn,
+  CompanyBillingOut,
   CompanyBrief,
   CompanySettingsIn,
+  InvoiceBuildIn,
+  InvoiceDetailOut,
+  InvoiceOut,
+  InvoiceSubmitIn,
+  PeriodToBuildOut,
+  AgingOut,
+  AllocationIn,
+  PaymentIn,
+  PaymentOut,
   EmployeeProfileOut,
+  ExpenseBillingOption,
+  ExpenseTagIn,
   FeedItem,
   PendingCounts,
   InquiryIn,
@@ -23,6 +51,7 @@ import type {
   InquiryOut,
   MeOut,
   MonthlyOverview,
+  MyAssignmentOut,
   NewAdminAlert,
   NotificationSettingOut,
   NotificationSettings,
@@ -37,13 +66,29 @@ import type {
   PolicyScopes,
   PolicyVersionIn,
   ProfileAssignmentIn,
+  PoAmendIn,
+  PublicApprovalOut,
+  PoDetailOut,
+  PoIn,
+  PoOut,
+  ProfileClientsPreview,
+  ProfileClientsResult,
+  ImportPreview,
+  ImportResult,
+  RecipientDefaultsIn,
+  RecipientDefaultsOut,
   ProfilePersonalIn,
   RateRequestReview,
   RateStatus,
-  ReceiptDraft,
+  ReceiptBillingOut,
+  ReceiptConfirm,
   ReceiptOut,
+  ReminderTimesIn,
+  ReminderTimesOut,
   RepaymentIn,
   SubmitWeekResult,
+  TimeEntryAdminOut,
+  TimeEntryEdit,
   TimesheetHistoryRow,
   TimesheetReview,
   TimesheetStatus,
@@ -51,6 +96,7 @@ import type {
   TimesheetWeek,
   TimesheetWeekIn,
   TokenResponse,
+  UnassignedEntryOut,
   UploadAccepted,
   UserOut,
   WeeklyReport,
@@ -152,6 +198,7 @@ try {
 
 const json = (body: unknown) => JSON.stringify(body)
 const weekParam = (day?: string) => (day ? `?day=${encodeURIComponent(day)}` : '')
+const statusParam = (status?: string) => (status ? `?status_filter=${status}` : '')
 
 /** "company", "parties/3" or "assignments/7". */
 export const api = {
@@ -176,8 +223,11 @@ export const api = {
   listReceipts: () => request<ReceiptOut[]>('/api/receipts'),
   getReceipt: (id: number) => request<ReceiptOut>(`/api/receipts/${id}`),
   receiptImage: (id: number) => request<Blob>(`/api/receipts/${id}/image`),
-  confirmReceipt: (id: number, data: ReceiptDraft) =>
+  confirmReceipt: (id: number, data: ReceiptConfirm) =>
     request<ReceiptOut>(`/api/receipts/${id}/confirm`, { method: 'POST', body: json(data) }),
+  /** The user's assignments active on the date, with what each client pays for (pre-fills the tag). */
+  expenseBillingOptions: (receiptDate: string) =>
+    request<ExpenseBillingOption[]>(`/api/receipts/billing-options?receipt_date=${encodeURIComponent(receiptDate)}`),
   retryReceipt: (id: number) => request<UploadAccepted>(`/api/receipts/${id}/retry`, { method: 'POST' }),
   deleteReceipt: (id: number) => request<void>(`/api/receipts/${id}`, { method: 'DELETE' }),
   submitReceiptWeek: (week_start: string) =>
@@ -192,6 +242,8 @@ export const api = {
   saveTimesheet: (week: TimesheetWeekIn) =>
     request<TimesheetWeek>('/api/timesheets/weekly', { method: 'PUT', body: json(week) }),
   myTimesheetHistory: () => request<TimesheetHistoryRow[]>('/api/timesheets/history'),
+  /** The user's own assignments (client and dates), for picking the client on a timesheet line. */
+  myAssignments: () => request<MyAssignmentOut[]>('/api/me/assignments'),
   /** Everything the user sent or started, with its status and whose move it is. Newest first. */
   myFeed: () => request<FeedItem[]>('/api/feed'),
   /** Sent-back submissions the user hasn't acknowledged yet (shown as a pop-up). */
@@ -248,6 +300,51 @@ export const api = {
     request<ReceiptOut>(`/api/admin/users/${id}/receipts/${receiptId}`),
   userReceiptImage: (id: number, receiptId: number) =>
     request<Blob>(`/api/admin/users/${id}/receipts/${receiptId}/image`),
+  userReceiptBilling: (id: number, receiptId: number) =>
+    request<ReceiptBillingOut>(`/api/admin/users/${id}/receipts/${receiptId}/billing`),
+  setUserReceiptBilling: (id: number, receiptId: number, body: ExpenseTagIn) =>
+    request<ReceiptBillingOut>(`/api/admin/users/${id}/receipts/${receiptId}/billing`, { method: 'PUT', body: json(body) }),
+  billableExpenses: () => request<BillableExpenseOut[]>('/api/admin/billable-expenses'),
+  // admin: invoices (Phase 3 Step 7)
+  periodsToBuild: () => request<PeriodToBuildOut[]>('/api/admin/invoices/to-build'),
+  buildInvoices: (body: InvoiceBuildIn) =>
+    request<InvoiceOut[]>('/api/admin/invoices/build', { method: 'POST', body: json(body) }, 60_000),
+  invoices: () => request<InvoiceOut[]>('/api/admin/invoices'),
+  invoice: (id: number) => request<InvoiceDetailOut>(`/api/admin/invoices/${id}`),
+  markInvoiceReady: (id: number) => request<InvoiceDetailOut>(`/api/admin/invoices/${id}/ready`, { method: 'POST' }),
+  submitInvoice: (id: number, body: InvoiceSubmitIn) =>
+    request<InvoiceDetailOut>(`/api/admin/invoices/${id}/submit`, { method: 'POST', body: json(body) }, 60_000),
+  acceptInvoice: (id: number) => request<InvoiceDetailOut>(`/api/admin/invoices/${id}/accept`, { method: 'POST' }),
+  rejectInvoice: (id: number, reason: string) =>
+    request<InvoiceDetailOut>(`/api/admin/invoices/${id}/reject`, { method: 'POST', body: json({ reason }) }),
+  voidInvoice: (id: number, reason: string) =>
+    request<InvoiceDetailOut>(`/api/admin/invoices/${id}/void`, { method: 'POST', body: json({ reason }) }),
+  /** The PDF exactly as submitted (attempt 1, 2, …). */
+  invoicePdf: (id: number, attempt: number) => request<Blob>(`/api/admin/invoices/${id}/submissions/${attempt}/pdf`),
+  invoiceLineReceipt: (id: number, lineId: number) => request<Blob>(`/api/admin/invoices/${id}/lines/${lineId}/receipt`),
+  recordReceiptDate: (id: number, received_on: string, reason = '') =>
+    request<InvoiceDetailOut>(`/api/admin/invoices/${id}/receipt-date`, { method: 'POST', body: json({ received_on, reason }) }),
+  /** A payment reminder draft for an overdue invoice (an unsent one is reused). */
+  paymentReminder: (id: number) => request<ClientEmailOut>(`/api/admin/invoices/${id}/payment-reminder`, { method: 'POST' }),
+  reminderReply: (id: number, emailId: number, note: string, promisedOn: string | null = null) =>
+    request<InvoiceDetailOut>(`/api/admin/invoices/${id}/payment-reminders/${emailId}/reply`, {
+      method: 'POST', body: json({ note, promised_on: promisedOn }),
+    }),
+  // admin: payments and aging (Phase 3 Step 8)
+  payments: () => request<PaymentOut[]>('/api/admin/payments'),
+  payment: (id: number) => request<PaymentOut>(`/api/admin/payments/${id}`),
+  recordPayment: (body: PaymentIn) => request<PaymentOut>('/api/admin/payments', { method: 'POST', body: json(body) }),
+  allocatePayment: (id: number, allocations: AllocationIn[]) =>
+    request<PaymentOut>(`/api/admin/payments/${id}/allocations`, { method: 'POST', body: json({ allocations }) }),
+  removeAllocation: (id: number, allocationId: number, reason: string) =>
+    request<PaymentOut>(`/api/admin/payments/${id}/allocations/${allocationId}/remove`, { method: 'POST', body: json({ reason }) }),
+  voidPayment: (id: number, reason: string) =>
+    request<PaymentOut>(`/api/admin/payments/${id}/void`, { method: 'POST', body: json({ reason }) }),
+  confirmPayment: (id: number) => request<PaymentOut>(`/api/admin/payments/${id}/confirm`, { method: 'POST' }),
+  declinePayment: (id: number, reason: string) =>
+    request<PaymentOut>(`/api/admin/payments/${id}/decline`, { method: 'POST', body: json({ reason }) }),
+  receivablesAging: () => request<AgingOut>('/api/admin/aging/receivables'),
+  unbilledAging: () => request<AgingOut>('/api/admin/aging/unbilled'),
   // admin: pay-rate requests
   rateRequests: () => request<RateRequestReview[]>('/api/admin/rate-requests'),
   /** Send the rates the admin was shown; the server refuses (409) if the user changed them since. */
@@ -287,8 +384,19 @@ export const api = {
   notificationSettings: () => request<NotificationSettings>('/api/admin/notifications'),
   setNotifications: (adminId: number, flags: Pick<NotificationSettingOut, 'notify_timesheets' | 'notify_expenses' | 'notify_advances'>) =>
     request<NotificationSettingOut>(`/api/admin/notifications/${adminId}`, { method: 'PUT', body: json(flags) }),
+  // admins and owner: when the company's reminder emails go out (in its time zone)
+  reminderTimes: () => request<ReminderTimesOut>('/api/admin/reminder-times'),
+  setReminderTimes: (body: ReminderTimesIn) =>
+    request<ReminderTimesOut>('/api/admin/reminder-times', { method: 'PUT', body: json(body) }),
   // the signed-in user's company: branding (owner sets it; everyone sees the logo)
   companySettings: () => request<CompanyBrief>('/api/company/settings'),
+  companyBilling: () => request<CompanyBillingOut>('/api/company/billing'),
+  updateCompanyBilling: (body: CompanyBillingIn) =>
+    request<CompanyBillingOut>('/api/company/billing', { method: 'PUT', body: json(body) }),
+  setBankDetails: (body: BankDetailsIn) =>
+    request<CompanyBillingOut>('/api/company/billing/bank', { method: 'PUT', body: json(body) }),
+  removeBankDetails: (password: string) =>
+    request<CompanyBillingOut>('/api/company/billing/bank/remove', { method: 'POST', body: json({ password }) }),
   updateCompanySettings: (body: CompanySettingsIn) =>
     request<CompanyBrief>('/api/company/settings', { method: 'PUT', body: json(body) }),
   uploadCompanyLogo: (file: File) => {
@@ -308,6 +416,95 @@ export const api = {
     request<Assignment>('/api/admin/assignments', { method: 'POST', body: json(body) }),
   updateAssignment: (id: number, body: AssignmentIn) =>
     request<Assignment>(`/api/admin/assignments/${id}`, { method: 'PUT', body: json(body) }),
+  /** An assignment's bill-rate history, newest first. */
+  billRates: (assignmentId: number) => request<BillRateOut[]>(`/api/admin/assignments/${assignmentId}/bill-rates`),
+  addBillRate: (assignmentId: number, body: BillRateIn) =>
+    request<BillRateOut[]>(`/api/admin/assignments/${assignmentId}/bill-rates`, { method: 'POST', body: json(body) }),
+  contacts: (partyId: number) => request<ContactOut[]>(`/api/admin/parties/${partyId}/contacts`),
+  addContact: (partyId: number, body: ContactIn) =>
+    request<ContactOut>(`/api/admin/parties/${partyId}/contacts`, { method: 'POST', body: json(body) }),
+  updateContact: (id: number, body: ContactIn) =>
+    request<ContactOut>(`/api/admin/contacts/${id}`, { method: 'PUT', body: json(body) }),
+  recipientDefaults: (partyId: number) => request<RecipientDefaultsOut>(`/api/admin/parties/${partyId}/recipients`),
+  setRecipientDefaults: (partyId: number, body: RecipientDefaultsIn) =>
+    request<RecipientDefaultsOut>(`/api/admin/parties/${partyId}/recipients`, { method: 'PUT', body: json(body) }),
+  internalBcc: () => request<InternalBccIn>('/api/admin/internal-bcc'),
+  setInternalBcc: (body: InternalBccIn) =>
+    request<InternalBccIn>('/api/admin/internal-bcc', { method: 'PUT', body: json(body) }),
+  clientEmails: (partyId: number) => request<ClientEmailOut[]>(`/api/admin/parties/${partyId}/emails`),
+  createClientEmail: (partyId: number, body: ClientEmailCreate) =>
+    request<ClientEmailOut>(`/api/admin/parties/${partyId}/emails`, { method: 'POST', body: json(body) }),
+  editClientEmail: (id: number, body: ClientEmailEdit) =>
+    request<ClientEmailOut>(`/api/admin/client-emails/${id}`, { method: 'PUT', body: json(body) }),
+  sendClientEmail: (id: number) => request<ClientEmailOut>(`/api/admin/client-emails/${id}/send`, { method: 'POST' }),
+  purchaseOrders: () => request<PoOut[]>('/api/admin/purchase-orders'),
+  purchaseOrder: (id: number) => request<PoDetailOut>(`/api/admin/purchase-orders/${id}`),
+  createPurchaseOrder: (body: PoIn) =>
+    request<PoDetailOut>('/api/admin/purchase-orders', { method: 'POST', body: json(body) }),
+  amendPurchaseOrder: (id: number, body: PoAmendIn) =>
+    request<PoDetailOut>(`/api/admin/purchase-orders/${id}/amendments`, { method: 'POST', body: json(body) }),
+  setPurchaseOrderAssignments: (id: number, assignmentIds: number[]) =>
+    request<PoDetailOut>(`/api/admin/purchase-orders/${id}/assignments`,
+      { method: 'PUT', body: json({ assignment_ids: assignmentIds }) }),
+  setPurchaseOrderStatus: (id: number, status: 'open' | 'closed') =>
+    request<PoDetailOut>(`/api/admin/purchase-orders/${id}/status`, { method: 'POST', body: json({ status }) }),
+  resolvePurchaseOrderFlag: (id: number, kind: 'terms' | 'rate', assignmentId: number | null, note: string) =>
+    request<PoDetailOut>(`/api/admin/purchase-orders/${id}/flags/resolve`,
+      { method: 'POST', body: json({ kind, assignment_id: assignmentId, note }) }),
+  uploadPurchaseOrderDocument: (id: number, version: number, file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return request<PoDetailOut>(`/api/admin/purchase-orders/${id}/versions/${version}/document`,
+      { method: 'POST', body: form }, 60_000)
+  },
+  purchaseOrderDocument: (id: number, version: number) =>
+    request<Blob>(`/api/admin/purchase-orders/${id}/versions/${version}/document`),
+  clientApprovals: (status?: ApprovalStatus) =>
+    request<ClientApprovalOut[]>(`/api/admin/client-approvals${statusParam(status)}`),
+  approvalWeeksToRequest: () => request<ApprovalToRequestOut[]>('/api/admin/client-approvals/to-request'),
+  requestClientApproval: (body: ClientApprovalRequestIn) =>
+    request<ClientApprovalOut>('/api/admin/client-approvals', { method: 'POST', body: json(body) }),
+  recordApprovalReceived: (id: number, body: ClientApprovalReceivedIn) =>
+    request<ClientApprovalOut>(`/api/admin/client-approvals/${id}/received`, { method: 'POST', body: json(body) }),
+  uploadApprovalEvidence: (id: number, file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return request<ClientApprovalOut>(`/api/admin/client-approvals/${id}/evidence`, { method: 'POST', body: form }, 60_000)
+  },
+  approvalEvidence: (id: number, evidenceId: number) =>
+    request<Blob>(`/api/admin/client-approvals/${id}/evidence/${evidenceId}`),
+  confirmClientApproval: (id: number) =>
+    request<ClientApprovalOut>(`/api/admin/client-approvals/${id}/confirm`, { method: 'POST' }),
+  disputeClientApproval: (id: number, note: string) =>
+    request<ClientApprovalOut>(`/api/admin/client-approvals/${id}/dispute`, { method: 'POST', body: json({ note }) }),
+  withdrawClientApproval: (id: number, note: string) =>
+    request<ClientApprovalOut>(`/api/admin/client-approvals/${id}/withdraw`, { method: 'POST', body: json({ note }) }),
+  publicApproval: (token: string) => request<PublicApprovalOut>(`/api/public/approvals/${token}`),
+  publicApprove: (token: string, name: string, email: string) =>
+    request<PublicApprovalOut>(`/api/public/approvals/${token}/approve`, { method: 'POST', body: json({ name, email }) }),
+  publicRequestChanges: (token: string, name: string, email: string, note: string) =>
+    request<PublicApprovalOut>(`/api/public/approvals/${token}/request-changes`,
+      { method: 'POST', body: json({ name, email, note }) }),
+  previewProfileClients: () => request<ProfileClientsPreview>('/api/admin/profile-clients/preview', { method: 'POST' }),
+  confirmProfileClients: (previewToken: string) =>
+    request<ProfileClientsResult>('/api/admin/profile-clients/confirm',
+      { method: 'POST', body: json({ preview_token: previewToken }) }),
+  importTemplate: () => request<Blob>('/api/admin/import/template'),
+  previewImport: (file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return request<ImportPreview>('/api/admin/import/preview', { method: 'POST', body: form }, 120_000)
+  },
+  confirmImport: (file: File, previewToken: string) => {
+    const form = new FormData()
+    form.append('file', file)
+    form.append('preview_token', previewToken)
+    return request<ImportResult>('/api/admin/import/confirm', { method: 'POST', body: form }, 120_000)
+  },
+  /** Work entries since the cutoff date with no client. */
+  unassignedTimeEntries: () => request<UnassignedEntryOut[]>('/api/admin/time-entries/unassigned'),
+  editTimeEntry: (id: number, body: TimeEntryEdit) =>
+    request<TimeEntryAdminOut>(`/api/admin/time-entries/${id}`, { method: 'PATCH', body: json(body) }),
   // admin: policies (owner edits the company level; admins edit clients and assignments)
   policyFields: () => request<PolicyField[]>('/api/admin/policies/fields'),
   policyScopes: () => request<PolicyScopes>('/api/admin/policies/scopes'),

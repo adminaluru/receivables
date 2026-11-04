@@ -68,8 +68,9 @@ def test_migration_copies_old_files_under_their_company(client: TestClient, admi
     from alembic import command
 
     from app import db
+    from sqlalchemy import text
+
     from app.migrations import _config
-    from app.models import Receipt
 
     uid, h = make_user(client, admin_headers, "jane@x.com")
     receipt_id = upload(client, h)["receipt_id"]
@@ -83,10 +84,12 @@ def test_migration_copies_old_files_under_their_company(client: TestClient, admi
     with db.admin_engine() as engine:
         with engine.begin() as conn:
             command.downgrade(_config(conn), "0014")
-        with db.session_factory()() as s:
-            assert Path(s.get(Receipt, receipt_id).image_path).is_absolute()  # downgrade gave back a path
-            s.get(Receipt, receipt_id).image_path = str(old_file)
-            s.commit()
+        # Raw SQL: at 0014 the table lacks columns today's Receipt model has.
+        with engine.begin() as conn:
+            path = conn.execute(text("SELECT image_path FROM receipts WHERE id = :id"), {"id": receipt_id}).scalar()
+            assert Path(path).is_absolute()  # downgrade gave back a path
+            conn.execute(text("UPDATE receipts SET image_path = :p WHERE id = :id"),
+                         {"p": str(old_file), "id": receipt_id})
         with engine.begin() as conn:
             command.upgrade(_config(conn), "head")
 

@@ -1,14 +1,18 @@
 // Home after sign-in (/home), for every role. Real data only. Consultants get the "This week" home
 // (UI spec 4.1) with this month's overview under it; admins and the owner see what is waiting for them
-// and recent activity (4.2, until the agent inbox). Panels for features that don't exist yet are left
-// out rather than shown with made-up numbers.
+// and recent activity (4.2, until the agent inbox), "At a glance" (Phase 3 Step 9: unbilled work at
+// risk, overdue receivables, client approvals waiting, invoices lost to missed deadlines this year,
+// the pilot's key metric P5-03), plus payments awaiting their second-person
+// check by someone other than whoever recorded them (Phase 3 Step 8). Panels for features that don't exist
+// yet are left out rather than shown with made-up numbers.
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Alert, Box, Button, Card, CardContent, LinearProgress, Skeleton, Stack, Typography } from '@mui/material'
 import { Link as RouterLink } from 'react-router-dom'
 import { api } from '../api/client'
 import type {
-  ActivityEvent, AdvanceSummary, FeedItem, PendingCounts, ReceiptOut, TimesheetDay, TimesheetStatus, TimesheetWeek, UserOut,
+  ActivityEvent, AdvanceSummary, AgingOut, FeedItem, PaymentOut, PendingCounts, ReceiptOut, TimesheetDay, TimesheetStatus, TimesheetWeek,
+  UserOut,
 } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
 import { isAdminRole } from '../auth/roles'
@@ -16,8 +20,9 @@ import { StatusChip, SubmittedChip, TimesheetStatusChip } from '../components/co
 import { MonthlyOverviewView } from '../components/MonthlyOverviewView'
 import { activityLabel } from '../utils/activity'
 import {
-  addDays, ENTRY_TYPE_LABEL, formatCents, formatDay, formatWhen, parseDay, toIsoDay, weekdayShort,
+  addDays, ENTRY_TYPE_LABEL, formatCents, formatDay, formatMoney, formatMoneyShort, formatWhen, parseDay, toIsoDay, weekdayShort,
 } from '../utils/format'
+import { font } from '../tokens'
 
 const RECENT = 6
 
@@ -91,7 +96,8 @@ function statusLine(waiting: number): string {
 }
 
 function DayTile({ day, today }: { day: TimesheetDay, today: boolean }) {
-  const other = day.logged && day.entry_type !== 'work'
+  // A day with no work (only a holiday or time off) shows its type; any other day its total hours.
+  const other = day.logged && day.entries.every((e) => e.entry_type !== 'work')
   const value = !day.logged ? '–' : other ? ENTRY_TYPE_LABEL[day.entry_type] : hours(day.minutes)
   return (
     <Box sx={{ p: 1.5, borderRadius: 1, textAlign: 'center', bgcolor: day.logged ? 'brand.success.bg' : 'background.default',
@@ -233,15 +239,66 @@ function EmployeeHome({ onWaiting }: { onWaiting: (n: number) => void }) {
 }
 
 // ---------------------------------------------------------------- admins
+/** Sum of the aging cells from bucket `from` on, per currency, rounded ("$22,800 + €1,200"). */
+function agingFrom(aging: AgingOut, from: number): { text: string, any: boolean } {
+  const parts = aging.totals.map((t) => ({ c: t.cents.slice(from).reduce((s, x) => s + x, 0), currency: t.currency })).filter((x) => x.c > 0)
+  return { text: parts.length ? parts.map((x) => formatMoneyShort(x.c, x.currency)).join(' + ') : formatMoneyShort(0), any: parts.length > 0 }
+}
+
+/** "At a glance" (UI spec 4.2): a few company figures, each linking to its page. */
+function AtAGlance() {
+  const [rows, setRows] = useState<{ label: string, value: string, tone: 'error' | 'warning' | 'default', to: string }[] | null>(null)
+  useEffect(() => {
+    Promise.all([api.unbilledAging(), api.receivablesAging(), api.clientApprovals(), api.invoices()])
+      .then(([unbilled, receivables, approvals, invoices]) => {
+      // At risk: unbilled past the first aging threshold. Overdue: past the due date (after "No due date yet" and "Not yet due").
+      const risk = agingFrom(unbilled, 1)
+      const overdue = agingFrom(receivables, 2)
+      const waiting = approvals.filter((a) => !['confirmed', 'withdrawn'].includes(a.status)).length
+      // Only invoices that reached Expired (the client's window closed before submission), this
+      // calendar year in the company's time zone; voids for corrections or resubmission don't count.
+      const year = unbilled.as_of.slice(0, 4)
+      const lost = invoices.filter((i) => i.expired_on?.startsWith(year)).length
+      setRows([
+        { label: 'Unbilled work at risk', value: risk.text, tone: risk.any ? 'error' : 'default', to: '/admin/deadlines' },
+        { label: 'Overdue receivables', value: overdue.text, tone: overdue.any ? 'warning' : 'default', to: '/admin/payments' },
+        { label: 'Client approvals waiting', value: String(waiting), tone: 'default', to: '/admin/approvals' },
+        { label: 'Invoices lost to missed deadlines this year', value: String(lost), tone: lost ? 'error' : 'default', to: '/admin/invoices' },
+      ])
+      }).catch(() => setRows([]))
+  }, [])
+  if (rows !== null && rows.length === 0) return null
+  return (
+    <Panel title="At a glance">
+      {!rows ? <Loading /> : (
+        <Stack spacing={1.25}>
+          {rows.map((r) => (
+            <Stack key={r.label} component={RouterLink} to={r.to} direction="row"
+              sx={{ justifyContent: 'space-between', textDecoration: 'none', color: 'text.secondary', '&:hover': { color: 'text.primary' } }}>
+              <Typography>{r.label}</Typography>
+              <Typography sx={{ fontFamily: font.mono, fontWeight: 600, color: r.tone === 'default' ? 'text.primary' : `${r.tone}.main` }}>
+                {r.value}
+              </Typography>
+            </Stack>
+          ))}
+        </Stack>
+      )}
+    </Panel>
+  )
+}
+
 function AdminHome() {
   const [pending, setPending] = useState<PendingCounts | null>(null)
   const [recent, setRecent] = useState<ActivityEvent[] | null>(null)
+  const [toCheck, setToCheck] = useState<PaymentOut[]>([])
   const [error, setError] = useState('')
 
   useEffect(() => {
     Promise.all([api.adminPending(), api.activity(7)])
       .then(([p, a]) => { setPending(p); setRecent(a.recent) })
       .catch((e) => setError(e instanceof Error ? e.message : 'Could not load your home page'))
+    // Second-person check: payments someone else recorded (or changed) wait for this admin.
+    api.payments().then((all) => setToCheck(all.filter((p) => p.can_check))).catch(() => {})
   }, [])
 
   if (error) return <Alert severity="error">{error}</Alert>
@@ -249,6 +306,24 @@ function AdminHome() {
 
   return (
     <Box sx={{ display: 'grid', gap: 3, gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, alignItems: 'start' }}>
+      {toCheck.length > 0 && (
+        <Box sx={{ gridColumn: { md: '1 / -1' } }}>
+          <Panel title="Payments awaiting your check"
+            action={<Button component={RouterLink} to="/admin/payments" size="small">Open Payments</Button>}>
+            <Stack component="ul" spacing={1} sx={{ listStyle: 'none', m: 0, p: 0 }}>
+              {toCheck.map((p) => (
+                <Box component="li" key={p.id}>
+                  <Typography sx={{ fontWeight: 600 }}>
+                    Payment #{p.id} · {p.client_name} · {formatMoney(p.amount_cents, p.currency)}
+                  </Typography>
+                  {p.waiting_for_check.map((w) => <Typography key={w} variant="body2" color="text.secondary">{w}</Typography>)}
+                </Box>
+              ))}
+            </Stack>
+          </Panel>
+        </Box>
+      )}
+      <AtAGlance />
       <Panel title="Waiting for you">
         {!pending ? <Loading /> : (
           <>

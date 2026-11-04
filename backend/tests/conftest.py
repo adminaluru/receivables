@@ -47,6 +47,7 @@ ADMIN_PASSWORD = "admin-pass-123"
 
 # Smallest valid JPEG header bytes — enough for the type sniffer; the mock AI never decodes it.
 FAKE_JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 64
+TEST_BANK_KEY = "dGVzdC1vbmx5LWludm9pY2UtYmFuay1rZXktMzJieXQ="  # a valid Fernet key, for tests only
 
 
 @pytest.fixture()
@@ -66,6 +67,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
     for name in ("SMTP_HOST", "SMTP_USERNAME", "SMTP_PASSWORD", "SMTP_FROM", "INQUIRY_NOTIFY_TO", "APP_BASE_URL",
                  "PLATFORM_CONTACT_EMAIL"):
         monkeypatch.setenv(name, "")
+    monkeypatch.setenv("INVOICE_BANK_KEY", TEST_BANK_KEY)  # never the key in backend/.env
     monkeypatch.setenv("EMAIL_WORKER_ENABLED", "false")  # no background mail thread; tests call the services
 
     from app import config, db
@@ -118,8 +120,10 @@ def capture_mail() -> Iterator[list[dict]]:
             mp.setenv("SMTP_FROM", "hourwise@example.com")
             config.get_settings.cache_clear()
             sent: list[dict] = []
-            mp.setattr(mailer, "send", lambda to, subject, body, reply_to=None, from_name=None: sent.append(
-                {"to": to, "subject": subject, "body": body, "from_name": from_name}))
+            mp.setattr(mailer, "send", lambda to, subject, body, reply_to=None, from_name=None, cc=None, bcc=None,
+                       attachments=None: sent.append({"to": to, "subject": subject, "body": body, "from_name": from_name,
+                                                      "cc": cc or [], "bcc": bcc or [],
+                                                      "attachments": attachments or []}))
             yield sent
     finally:
         config.get_settings.cache_clear()

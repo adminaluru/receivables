@@ -71,7 +71,7 @@ def test_submit_part_of_a_week_then_the_rest(client: TestClient, admin_headers: 
     assert _save(client, h, [0, 9, 8, 8, 10, 8]).status_code == 409
     omitted = client.put("/api/timesheets/weekly", headers=h, json={  # submitted days left out: kept
         "week_start": SUNDAY.isoformat(),
-        "days": [{"work_date": "2026-10-01", "minutes": 600}, {"work_date": "2026-10-02", "minutes": 480}],
+        "entries": [{"work_date": "2026-10-01", "minutes": 600}, {"work_date": "2026-10-02", "minutes": 480}],
     })
     assert omitted.status_code == 200 and omitted.json()["total_minutes"] == 42 * H
 
@@ -113,12 +113,12 @@ def test_future_days_are_never_submitted(client: TestClient, admin_headers: dict
     today = date.today()
     ws = today - timedelta(days=(today.weekday() + 1) % 7)  # this week's Sunday
     tomorrow = today + timedelta(days=1)
-    week = {"week_start": ws.isoformat(), "days": [
+    week = {"week_start": ws.isoformat(), "entries": [
         {"work_date": today.isoformat(), "minutes": 480},
         {"work_date": tomorrow.isoformat(), "minutes": 480},
     ]}
     if tomorrow > ws + timedelta(days=6):  # today is Saturday: tomorrow is next week, log it there
-        week["days"] = week["days"][:1]
+        week["entries"] = week["entries"][:1]
     assert client.put("/api/timesheets/weekly", headers=h, json=week).status_code == 200
     _attach(client, h, week=ws)
     result = client.post(f"/api/timesheets/{ws}/submit", headers=h).json()
@@ -133,7 +133,7 @@ def test_only_future_days_cannot_be_submitted(client: TestClient, admin_headers:
     next_sunday = date.today() + timedelta(days=7 - (date.today().weekday() + 1) % 7)
     client.put("/api/timesheets/weekly", headers=h, json={
         "week_start": next_sunday.isoformat(),
-        "days": [{"work_date": (next_sunday + timedelta(days=1)).isoformat(), "minutes": 480}],
+        "entries": [{"work_date": (next_sunday + timedelta(days=1)).isoformat(), "minutes": 480}],
     })
     _attach(client, h, week=next_sunday)
     r = client.post(f"/api/timesheets/{next_sunday}/submit", headers=h)

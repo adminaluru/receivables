@@ -24,12 +24,15 @@ def development(client: TestClient, monkeypatch: pytest.MonkeyPatch):
 def _fingerprint() -> list[tuple]:
     """What the seed produced, without ids or timestamps."""
     from app.db import session_factory
-    from app.models import (Advance, Assignment, Company, Party, PolicyVersion, Receipt, TimeEntry,
+    from app.models import (Advance, Assignment, AssignmentBillRate, Company, Party, PolicyVersion, Receipt, TimeEntry,
                             TimesheetSubmission, User)
     with session_factory()() as db:
         users = {u.id: u.email for u in db.scalars(select(User).where(User.email.like("%.example")))}
+        parties = {p.id: p.name for p in db.scalars(select(Party))}
+        clients = {a.id: parties[a.party_id] for a in db.scalars(select(Assignment))}
         rows = [("user", email) for email in sorted(users.values())]
-        rows += sorted(("minutes", users[e.user_id], e.work_date.isoformat(), e.minutes, e.entry_type)
+        rows += sorted(("minutes", users[e.user_id], e.work_date.isoformat(), e.minutes, e.entry_type,
+                        clients.get(e.assignment_id, "internal" if e.internal else "not assigned"))
                        for e in db.scalars(select(TimeEntry)) if e.user_id in users)
         rows += sorted(("submission", users[s.user_id], s.week_start.isoformat(), s.status, s.regular_pay_cents or 0)
                        for s in db.scalars(select(TimesheetSubmission)) if s.user_id in users)
@@ -39,8 +42,11 @@ def _fingerprint() -> list[tuple]:
                        for a in db.scalars(select(Advance)) if a.user_id in users)
         # Policy versions named by what they belong to, not by ids (ids change on --reset).
         slugs = {c.id: c.slug for c in db.scalars(select(Company))}
-        parties = {p.id: p.name for p in db.scalars(select(Party))}
         assignments = {a.id: (users.get(a.user_id), parties[a.party_id]) for a in db.scalars(select(Assignment))}
+        rows += sorted(("assignment", str(who), client, a.engagement_type or "not set", parties.get(a.pay_to_party_id, ""))
+                       for a in db.scalars(select(Assignment)) for who, client in [assignments[a.id]] if who)
+        rows += sorted(("bill rate", str(assignments[r.assignment_id]), r.rate_cents, r.effective_from.isoformat(), r.reason)
+                       for r in db.scalars(select(AssignmentBillRate)) if assignments[r.assignment_id][0])
         rows += sorted(("policy", slugs[v.company_id], v.scope, str(parties.get(v.party_id)),
                         str(assignments.get(v.assignment_id)), v.version, v.effective_from.isoformat(),
                         json.dumps(v.values, sort_keys=True))

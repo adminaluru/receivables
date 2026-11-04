@@ -1,8 +1,8 @@
 """Data access for parties and assignments. The only module that queries those tables."""
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, select
 from sqlalchemy.orm import Session
 
-from app.models import Assignment, Party, User
+from app.models import Assignment, AssignmentBillRate, Party, User
 
 
 class PartyRepository:
@@ -29,6 +29,12 @@ class PartyRepository:
         self.db.commit()
         self.db.refresh(party)
 
+    def stage(self, party: Party) -> Party:
+        """Adds the row without committing (the caller commits several changes together)."""
+        self.db.add(party)
+        self.db.flush()
+        return party
+
 
 class AssignmentRepository:
     def __init__(self, db: Session) -> None:
@@ -46,6 +52,35 @@ class AssignmentRepository:
         ).all()
         return [(a, u, p) for a, u, p in rows]
 
+    def list_for_users(self, user_ids: list[int]) -> list[tuple[Assignment, Party]]:
+        """These people's assignments with their clients, oldest start first."""
+        if not user_ids:
+            return []
+        rows = self.db.execute(
+            select(Assignment, Party).join(Party, Assignment.party_id == Party.id)
+            .where(Assignment.user_id.in_(user_ids)).order_by(Assignment.start_date, Assignment.id)
+        ).all()
+        return [(a, p) for a, p in rows]
+
+    def bill_rates(self, assignment_ids: list[int]) -> dict[int, list[AssignmentBillRate]]:
+        """{assignment id: its rate rows, in the order they were added}."""
+        out: dict[int, list[AssignmentBillRate]] = {a: [] for a in assignment_ids}
+        if assignment_ids:
+            for r in self.db.scalars(select(AssignmentBillRate).where(AssignmentBillRate.assignment_id.in_(assignment_ids))
+                                     .order_by(AssignmentBillRate.id)):
+                out[r.assignment_id].append(r)
+        return out
+
+    def add_bill_rate(self, rate: AssignmentBillRate) -> None:
+        """Stages the row; the caller commits (with its audit entry, in one transaction)."""
+        self.db.add(rate)
+        self.db.flush()
+
+    def user_has_bill_rates(self, user_id: int) -> bool:
+        return bool(self.db.scalar(select(exists(
+            select(AssignmentBillRate.id).join(Assignment, AssignmentBillRate.assignment_id == Assignment.id)
+            .where(Assignment.user_id == user_id)))))
+
     def add(self, assignment: Assignment) -> Assignment:
         self.db.add(assignment)
         self.db.commit()
@@ -55,3 +90,8 @@ class AssignmentRepository:
     def save(self, assignment: Assignment) -> None:
         self.db.commit()
         self.db.refresh(assignment)
+
+    def stage(self, assignment: Assignment) -> None:
+        """Adds the row without committing (the caller commits several changes together)."""
+        self.db.add(assignment)
+        self.db.flush()

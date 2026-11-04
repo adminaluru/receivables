@@ -18,6 +18,10 @@ export function ReceiptDetails({ receipt }: { receipt: ReceiptOut }) {
             {receipt.receipt_date ? formatDay(receipt.receipt_date, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }) : '—'}
           </Typography>
         </div>
+        <div>
+          <Typography variant="overline" color="text.secondary">Expense</Typography>
+          <Typography>{receipt.expense_kind === 'billable' ? 'Billed to a client' : 'Reimbursable'}</Typography>
+        </div>
         {receipt.submitted_at && (
           <div>
             <Typography variant="overline" color="text.secondary">Submitted</Typography>

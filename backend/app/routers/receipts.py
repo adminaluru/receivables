@@ -1,5 +1,7 @@
 """HTTP layer for receipts (role=user). No business logic and no database access here —
 parse the request, call the workflow service, shape the response."""
+from datetime import date
+
 from fastapi import APIRouter, BackgroundTasks, Depends, UploadFile, status
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
@@ -8,9 +10,9 @@ from app.config import get_settings
 from app.db import get_db
 from app.images import mime_for
 from app.models import User
-from app.schemas import ReceiptConfirm, ReceiptOut, SubmitWeekRequest, SubmitWeekResult, UploadAccepted
+from app.schemas import ExpenseBillingOption, ReceiptConfirm, ReceiptOut, SubmitWeekRequest, SubmitWeekResult, UploadAccepted
 from app.security import require_user
-from app.services import activity, notifications, receipt_queue
+from app.services import activity, billable_expenses, notifications, receipt_queue
 from app.services import receipt_workflow as workflow
 from app.services.receipts import to_out
 
@@ -49,6 +51,14 @@ def list_receipts(
     status_filter: str | None = None, user: User = Depends(require_user), db: Session = Depends(get_db)
 ) -> list[ReceiptOut]:
     return [to_out(r) for r in workflow.list_own(db, user.id, status_filter)]
+
+
+@router.get("/billing-options", response_model=list[ExpenseBillingOption])
+def billing_options(receipt_date: date, user: User = Depends(require_user),
+                    db: Session = Depends(get_db)) -> list[ExpenseBillingOption]:
+    """The user's assignments active on the receipt's date and what each client pays for, so the
+    review screen can pre-fill "Bill to client"."""
+    return billable_expenses.options(db, user.id, receipt_date)
 
 
 @router.get("/{receipt_id}", response_model=ReceiptOut)

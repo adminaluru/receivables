@@ -25,6 +25,12 @@ const ACTION_LABEL: Record<string, string> = {
   recovery_password_reset: 'Password reset by recovery script',
   recovery_reassigned: 'Ownership transferred by recovery script',
   policy_version_created: 'Policy changed',
+  time_entry_assigned: 'Hours assigned to a client',
+  time_entry_billable_set: 'Billable changed',
+  bill_rate_added: 'Bill rate added',
+  profile_clients_converted: 'Profile clients converted',
+  bulk_import: 'Bulk import',
+  reminder_times_set: 'Reminder times changed',
 }
 
 const TARGET_LABEL: Record<AuditEntry['target_role'], string> = { ...ROLE_LABEL, policy: 'Policy' }
@@ -127,7 +133,7 @@ export function AdminAuditPage() {
                         <Chip size="small" variant="outlined" label={TARGET_LABEL[e.target_role] ?? e.target_role} />
                       </Stack>
                     </TableCell>
-                    <TableCell sx={{ color: 'text.secondary', maxWidth: 420 }}>{e.target_role === 'policy' ? describePolicyChange(e.changes) : describeChanges(e.changes)}</TableCell>
+                    <TableCell sx={{ color: 'text.secondary', maxWidth: 420 }}>{e.action === 'policy_version_created' ? describePolicyChange(e.changes) : describeChanges(e.changes)}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>

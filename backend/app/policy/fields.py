@@ -52,6 +52,9 @@ class PolicyField:
     max_length: int = 200
     max_items: int = 20
     extra: dict = field(default_factory=dict)
+    # Retired: can't be set any more and is hidden from the editor, but old versions keep their
+    # values (versions never change), so it stays in the registry to read them.
+    retired: str = ""  # why, and what replaces it
 
 
 def _f(name: str, group: str, label: str, kind: str, default: object, levels: tuple[str, ...], **kw) -> PolicyField:
@@ -83,6 +86,9 @@ FIELDS: tuple[PolicyField, ...] = (
     _f("invoice_number_format", "invoicing", "Invoice number format", "number_format", "INV-{YYYY}-{seq}", (COMPANY,),
        max_length=40, help="Must contain {YYYY} and {seq} (or {seq:4} for 0001): numbers restart each year."),
     _f("show_bank_details", "invoicing", "Show bank details on invoices", "bool", False, (COMPANY, PARTY)),
+    _f("resubmission_numbering", "invoicing", "A rejected invoice is resubmitted with", "choice", "same",
+       (COMPANY, PARTY), choices=("same", "new"),
+       help="Same: it keeps its number. New: the rejected number is voided and a new one is issued."),
     _f("dispute_window_days", "invoicing", "Dispute window (days)", "int", None, (PARTY,), nullable=True,
        minimum=1, maximum=366),
     # ---- time and rates
@@ -97,9 +103,18 @@ FIELDS: tuple[PolicyField, ...] = (
     _f("approval_channel", "approvals_pos", "Client approval by", "choice", None, (PARTY,), nullable=True,
        choices=("email", "signed_timesheet", "portal", "mixed")),
     _f("authorised_approvers", "approvals_pos", "Authorised approvers", "text_list", [], (PARTY,),
-       help="Names, emails or roles."),
+       help="Names, emails or roles.",
+       retired="Retired: approvers are now the client's contacts marked \"can approve\" (Clients page)."),
+    _f("require_client_approval", "approvals_pos", "Client approval required", "bool", True, (PARTY, ASSIGNMENT),
+       help="Off: internally approved hours are billed without the client's confirmation."),
+    _f("approval_reminder_every_days", "approvals_pos", "Remind the approver every (days)", "int", 2, (PARTY,),
+       minimum=1, maximum=30, help="Approval reminders go out automatically, at most 3, each with a new link."),
     _f("approval_due_rule", "approvals_pos", "Approval due", "text", "", (PARTY,),
        help='e.g. "Monday after week end".'),
+    _f("escalation_after_days", "approvals_pos", "Escalate reminders after (days)", "int", 2, (COMPANY, PARTY),
+       minimum=1, maximum=60,
+       help="The first reminder goes To only; after this many days without action, the next one copies in "
+            "the escalation contact."),
     _f("po_required", "approvals_pos", "A PO is required", "bool", True, (COMPANY, PARTY)),
     _f("po_cap_type", "approvals_pos", "PO cap on", "choice", None, (PARTY, ASSIGNMENT), nullable=True,
        choices=("hours", "amount", "both")),
@@ -261,6 +276,8 @@ def clean(values: dict[str, object], level: str) -> dict[str, object]:
         f = BY_NAME.get(name)
         if f is None:
             raise InvalidInput(f"Unknown policy field: {name}")
+        if f.retired:
+            raise InvalidInput(f"{f.label} can't be set any more. {f.retired}")
         if level not in f.levels:
             raise InvalidInput(f"{f.label} can't be set for {_LEVEL_WORDS[level]}")
         out[name] = _clean_one(f, value)

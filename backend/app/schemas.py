@@ -22,6 +22,10 @@ class Category(str, Enum):
     SHOPPING = "Shopping"
     ENTERTAINMENT = "Entertainment"
     UTILITIES = "Utilities & Bills"
+    # Business travel (Phase 3 Step 6), so clients' billable_expense_categories can name them.
+    AIRFARE = "Airfare"
+    LODGING = "Lodging"
+    MEALS = "Meals"  # a business meal: chosen by the employee; the AI files restaurants under Dining & Food
     OTHER = "Other"
 
 
@@ -72,10 +76,12 @@ class ReceiptDraft(BaseModel):
 
 
 class ReceiptConfirm(ReceiptDraft):
-    """User-approved data. Stricter than a draft: a date, a total and at least one item."""
+    """User-approved data. Stricter than a draft: a date, a total and at least one item.
+    bill_assignment_id: set = billable to that assignment's client; None = reimbursable only."""
     receipt_date: date
     total_cents: int = Field(gt=0)
     line_items: list[DraftLineItem] = Field(min_length=1)
+    bill_assignment_id: int | None = None
 
 
 # ---------------------------------------------------------------- auth / users
@@ -148,6 +154,7 @@ class CompanyBrief(BaseModel):
     primary_color: str  # "#rrggbb", or "" for the product's own colour
     email_sender_name: str
     time_zone: str  # IANA name, e.g. "America/Chicago"
+    assignment_cutoff_date: date  # from this date, work entries need a client assignment
 
 
 class CompanySettingsIn(BaseModel):
@@ -156,6 +163,7 @@ class CompanySettingsIn(BaseModel):
     primary_color: str = Field(default="", max_length=7)
     email_sender_name: str = Field(default="", max_length=100)
     time_zone: str | None = Field(default=None, max_length=64)  # None = keep the current one
+    assignment_cutoff_date: date | None = None  # None = keep the current one
 
 
 class MeOut(UserOut):
@@ -234,7 +242,57 @@ class ReceiptOut(BaseModel):
     draft: ReceiptDraft | None = None
     line_items: list[LineItemOut] = Field(default_factory=list)
     submitted_at: datetime | None = None  # set = sent to the admin and locked
+    expense_kind: str = "reimbursable"     # "reimbursable" | "billable"
+    bill_assignment_id: int | None = None  # billable: the assignment whose client is billed
     created_at: datetime
+
+
+class ExpenseBillingOption(BaseModel):
+    """An assignment an expense can be billed to, active on the receipt's date, with what its
+    client's policy pays for: the review screen pre-fills the tag from it."""
+    assignment_id: int
+    client_name: str
+    project_name: str
+    expenses_billable: str          # "yes" | "no" | "some"
+    billable_categories: list[str]  # used when "some"
+
+
+class ExpenseTagIn(BaseModel):
+    """An admin's change of a submitted receipt's tag. None = reimbursable only."""
+    bill_assignment_id: int | None
+    reason: str = Field(min_length=3, max_length=500)
+
+
+class ReceiptBillingOut(BaseModel):
+    """A receipt's billing as an admin sees it: the client's part, the markup, and the choices."""
+    expense_kind: str
+    bill_assignment_id: int | None
+    client_name: str             # "" when reimbursable
+    cost_cents: int              # the billable part (policy categories), tax and tip shared in
+    markup_pct: str
+    markup_cents: int
+    billed_cents: int            # cost + markup
+    currency: str
+    options: list[ExpenseBillingOption]
+
+
+class BillableExpenseOut(BaseModel):
+    """A submitted billable expense not invoiced yet, in its client's billing period."""
+    receipt_id: int
+    user_id: int
+    user_name: str
+    merchant: str
+    receipt_date: date
+    assignment_id: int
+    party_id: int
+    client_name: str
+    period_start: date
+    period_end: date
+    cost_cents: int
+    markup_pct: str
+    markup_cents: int
+    billed_cents: int
+    currency: str
 
 
 class SubmitWeekRequest(BaseModel):
@@ -286,31 +344,98 @@ class WeekSummary(BaseModel):
 EntryTypeName = Literal["work", "holiday", "time_off"]  # models.EntryType
 
 
+MAX_ENTRIES_PER_WEEK = 70  # 7 days × up to 10 lines
+
+
 class TimeEntryIn(BaseModel):
     work_date: date
+    assignment_id: int | None = None  # the client worked for
+    internal: bool = False            # true = internal work; no assignment and not internal = not assigned yet
     minutes: int = Field(ge=0, le=24 * 60)
     entry_type: EntryTypeName = "work"
     note: str = Field(default="", max_length=500)
 
+    @model_validator(mode="after")
+    def _internal_has_no_client(self) -> "TimeEntryIn":
+        if self.internal and self.assignment_id is not None:
+            raise ValueError("A line is either for a client or internal, not both")
+        return self
+
 
 class TimesheetWeekIn(BaseModel):
-    """A whole Sunday→Saturday week, saved at once. Days left out are cleared; a day sent with
-    0 minutes is kept as a logged 0-hour day (submitted and locked like any other). Saving the
-    same body twice gives the same result."""
+    """A whole Sunday→Saturday week, saved at once: every entry of the week, several a day allowed
+    (one per assignment and type). Entries left out are cleared; an entry sent with 0 minutes is
+    kept, so the day counts as logged (submitted and locked like any other). Saving the same body
+    twice gives the same result."""
     week_start: date
-    days: list[TimeEntryIn] = Field(default_factory=list, max_length=7)
+    entries: list[TimeEntryIn] = Field(default_factory=list, max_length=MAX_ENTRIES_PER_WEEK)
+
+
+class TimeEntryOut(BaseModel):
+    """One line of a day: the client (assignment), the type and the hours. Never shows rates."""
+    id: int
+    work_date: date
+    assignment_id: int | None          # None = internal work (internal true), or not assigned yet
+    internal: bool
+    client_name: str                   # the assignment's client; "" when there is none
+    entry_type: EntryTypeName
+    minutes: int
+    note: str
+    billable_override: bool | None     # None = as policy says
 
 
 class TimesheetDay(BaseModel):
+    """A day's totals (what pay and the week's overtime split use) and its entries."""
     work_date: date
-    minutes: int
-    entry_type: EntryTypeName
+    minutes: int                       # all the day's entries together
+    entry_type: EntryTypeName          # the day's main type: the one with the most minutes (work on a tie)
     regular_minutes: int
     overtime_minutes: int
-    note: str
     submission_id: int | None          # set = part of a submission waiting for / given approval
     locked: bool                       # true for submitted days; they can't be edited
     logged: bool                       # the user entered this day, even as 0 hours (false = left blank)
+    entries: list[TimeEntryOut]
+
+
+class MyAssignmentOut(BaseModel):
+    """An employee's own assignment, as the timesheet editor offers it: client and dates only."""
+    id: int
+    client_name: str
+    start_date: date
+    end_date: date | None
+
+
+class UnassignedEntryOut(BaseModel):
+    """A work entry since the company's cutoff date with no client, on a day the person had an
+    assignment: an admin picks which assignment it was (`choices` = those active that day)."""
+    id: int
+    user_id: int
+    user_name: str
+    user_email: str
+    work_date: date
+    minutes: int
+    note: str
+    submitted: bool
+    choices: list[MyAssignmentOut]
+
+
+class TimeEntryEdit(BaseModel):
+    """An admin's correction of one entry. Only the fields sent change: assignment_id (None =
+    internal, stored as such) and billable_override (None = back to policy). Billing only: pay
+    never changes."""
+    assignment_id: int | None = None
+    billable_override: bool | None = None
+
+    @model_validator(mode="after")
+    def _something(self) -> "TimeEntryEdit":
+        if not self.model_fields_set & {"assignment_id", "billable_override"}:
+            raise ValueError("Send assignment_id or billable_override")
+        return self
+
+
+class TimeEntryAdminOut(TimeEntryOut):
+    user_id: int
+    submission_id: int | None
 
 
 class PayRates(BaseModel):
@@ -385,6 +510,9 @@ class TimesheetReview(TimesheetSubmissionOut):
     """What the admin sees: a submission plus who sent it."""
     user_email: str
     user_name: str
+    # Purchase orders these hours take beyond their cap (single reviews only; lists leave it empty).
+    # Approval for pay always goes ahead: the warning says what happens on the billing side.
+    po_warnings: list[str] = []
 
 
 class WeekPay(BaseModel):
@@ -646,6 +774,9 @@ class EmployeeProfileOut(ProfilePersonalIn, ProfileAssignmentIn):
     full_name: str
     role: str
     updated_at: datetime | None
+    # True once the company converted profile client details (Phase 3 Step 3): the client fields
+    # are read-only, shown from the employee's assignment and its contacts.
+    client_from_assignment: bool = False
 
 
 # ---------------------------------------------------------------- admin email notifications
@@ -849,11 +980,17 @@ class PartyOut(BaseModel):
     created_at: datetime
 
 
+EngagementTypeName = Literal["w2", "c2c", "1099"]  # models.EngagementType
+
+
 class AssignmentIn(BaseModel):
     user_id: int
     party_id: int
     start_date: date
     end_date: date | None = None  # None = ongoing
+    engagement_type: EngagementTypeName  # required on every new or edited assignment
+    pay_to_party_id: int | None = None  # C2C only: the sub-vendor paid for the work
+    project_name: str = Field(default="", max_length=200)
 
     @model_validator(mode="after")
     def _dates_in_order(self) -> "AssignmentIn":
@@ -862,7 +999,11 @@ class AssignmentIn(BaseModel):
         return self
 
 
+SpreadStatus = Literal["ok", "c2c", "no_bill_rate", "no_pay_rate"]
+
+
 class AssignmentOut(BaseModel):
+    """An assignment as admins see it. Never sent to employees (they get MyAssignmentOut)."""
     id: int
     user_id: int
     user_name: str
@@ -871,6 +1012,426 @@ class AssignmentOut(BaseModel):
     party_name: str
     start_date: date
     end_date: date | None
+    engagement_type: EngagementTypeName | None  # None = not set yet
+    pay_to_party_id: int | None
+    pay_to_party_name: str
+    project_name: str
+    bill_rate_cents: int | None        # today's bill rate (cents per hour); None = none set
+    # Bill rate minus the employee's approved hourly pay rate, before employer costs. Computed on
+    # read, never stored. None unless spread_status is "ok" (C2C: the sub-vendor rate isn't recorded).
+    spread_cents: int | None
+    spread_status: SpreadStatus
+
+
+class BillRateIn(BaseModel):
+    rate_cents: int = Field(ge=1, le=10_000_000)
+    effective_from: date
+    reason: str = Field(min_length=1, max_length=1000)
+
+
+class BillRateOut(BaseModel):
+    id: int
+    rate_cents: int
+    effective_from: date
+    reason: str
+    created_by_email: str
+    created_at: datetime
+    replaces: int | None   # the earlier row on the same date this one corrects
+    in_force: bool         # the rate that applies today
+
+
+# ---------------------------------------------------------------- contacts and client email (Phase 3 Step 3)
+MessageTypeName = Literal["po_request", "approval_request", "invoice_submission", "payment_reminder"]  # models.MessageType
+
+
+class ContactIn(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    email: EmailStr | Literal[""] = ""  # "" = not known yet: the contact can't be active until it has one
+    role: str = Field(default="", max_length=100)
+    phone: Phone = ""
+    can_approve: bool = False
+    is_escalation: bool = False
+    active: bool = True
+
+
+class ContactOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    party_id: int
+    name: str
+    email: str | None
+    role: str
+    phone: str
+    can_approve: bool
+    is_escalation: bool
+    active: bool
+
+
+class RecipientLine(BaseModel):
+    """Contact ids on the To and CC lines."""
+    to: list[int] = Field(default_factory=list, max_length=20)
+    cc: list[int] = Field(default_factory=list, max_length=20)
+
+
+class RecipientDefaultsIn(BaseModel):
+    """The whole set for a party; a message type left out has no default recipients."""
+    defaults: dict[MessageTypeName, RecipientLine]
+
+
+class RecipientDefaultsOut(BaseModel):
+    defaults: dict[MessageTypeName, RecipientLine]
+    internal_bcc: list[str]  # the company's staff copied in BCC on every client-facing email
+
+
+class InternalBccIn(BaseModel):
+    emails: list[EmailStr] = Field(max_length=20)
+
+
+class InternalBccOut(BaseModel):
+    emails: list[str]
+
+
+class ClientEmailCreate(BaseModel):
+    message_type: MessageTypeName
+    subject: str = Field(default="", max_length=300)
+    body: str = Field(default="", max_length=20000)
+
+
+class ClientEmailEdit(BaseModel):
+    to: list[EmailStr] = Field(max_length=20)
+    cc: list[EmailStr] = Field(default_factory=list, max_length=20)
+    bcc: list[EmailStr] = Field(default_factory=list, max_length=20)
+    subject: str = Field(max_length=300)
+    body: str = Field(max_length=20000)
+
+
+class ClientEmailOut(BaseModel):
+    id: int
+    party_id: int
+    message_type: MessageTypeName
+    to: list[str]
+    cc: list[str]
+    bcc: list[str]
+    subject: str
+    body: str
+    status: Literal["draft", "sent"]
+    attachment_name: str          # e.g. the invoice PDF it carries; empty = none
+    created_by_email: str
+    sent_by_email: str
+    created_at: datetime
+    sent_at: datetime | None
+
+
+class ProfileClientParty(BaseModel):
+    name: str
+    address: str
+    new: bool  # False = a client with this name already exists
+    looks_like: list[str] = Field(default_factory=list)  # a new one: existing clients with a very similar name
+
+
+class ProfileClientContact(BaseModel):
+    party_name: str
+    name: str
+    email: str | None
+    phone: str
+    new: bool              # False = the client already has a contact with this email
+    needs_email: bool      # no email on the profile: added inactive
+    sets_can_approve: bool  # the contact will be marked "can approve"
+
+
+class ProfileClientAssignment(BaseModel):
+    user_id: int
+    user_name: str
+    party_name: str
+    start_date: date
+    end_date: date | None
+    project_name: str
+
+
+class ProfileClientSkipped(BaseModel):
+    user_name: str
+    reason: str
+
+
+class ProfileClientsPreview(BaseModel):
+    """What confirming would create. Nothing is saved by the preview."""
+    converted_at: datetime | None  # set = already done; the helper runs once
+    parties: list[ProfileClientParty]
+    contacts: list[ProfileClientContact]
+    assignments: list[ProfileClientAssignment]
+    skipped: list[ProfileClientSkipped]
+    preview_token: str  # confirm with it: refused if the profiles changed since
+
+
+class ProfileClientsConfirm(BaseModel):
+    preview_token: str = Field(min_length=1, max_length=100)
+
+
+class ProfileClientsResult(BaseModel):
+    converted_at: datetime
+    parties_created: int
+    contacts_created: int
+    contacts_marked_can_approve: int
+    assignments_created: int
+
+
+# ---------------------------------------------------------------- bulk import (Phase 3 Step 10)
+class ImportIssue(BaseModel):
+    sheet: str           # "Clients" | "Contacts" | "Assignments" | "POs", or "" for the workbook itself
+    row: int | None      # the Excel row number
+    column: str          # the column header, or ""
+    message: str
+
+
+class ImportCounts(BaseModel):
+    clients: int = 0
+    contacts: int = 0
+    recipient_defaults: int = 0
+    assignments: int = 0
+    bill_rates: int = 0
+    pos: int = 0
+
+
+class ImportCreated(BaseModel):
+    sheet: str
+    row: int
+    label: str  # e.g. "Contoso (client)", "PO 4500-1 at Contoso: 2 people"
+
+
+class ImportPreview(BaseModel):
+    """What confirming would create. Nothing is saved; any error means nothing would be."""
+    counts: ImportCounts
+    created: list[ImportCreated]
+    errors: list[ImportIssue]
+    warnings: list[ImportIssue]
+    preview_token: str  # "" while there are errors
+
+
+class ImportResult(BaseModel):
+    counts: ImportCounts
+
+
+# ---------------------------------------------------------------- purchase orders (Phase 3 Step 4)
+CapTypeName = Literal["hours", "amount", "both"]  # models.CapType
+_MAX_CAP_MINUTES = 100_000 * 60
+_MAX_CAP_CENTS = 1_000_000_000
+
+
+class PoAmendIn(BaseModel):
+    """An amendment: the cap (up or down, never below what is used), the end date (later or
+    earlier), the net terms and a reason. The cap type, number, client and start date stay fixed."""
+    cap_minutes: int | None = Field(default=None, ge=0, le=_MAX_CAP_MINUTES)
+    cap_cents: int | None = Field(default=None, ge=0, le=_MAX_CAP_CENTS)
+    end_date: date
+    net_terms_days: int | None = Field(default=None, ge=0, le=365)  # as printed; None = not printed
+    reason: str = Field(min_length=1, max_length=1000)
+
+
+class PoIn(PoAmendIn):
+    party_id: int  # the bill-to party
+    number: str = Field(min_length=1, max_length=100)
+    cap_type: CapTypeName
+    start_date: date
+    rate_cents: int | None = Field(default=None, ge=1, le=10_000_000)  # as printed; a reference only
+    assignment_ids: list[int] = Field(default_factory=list, max_length=200)
+    reason: str = Field(default="Issued", min_length=1, max_length=1000)
+
+
+class PoAssignmentsIn(BaseModel):
+    assignment_ids: list[int] = Field(max_length=200)
+
+
+class PoStatusIn(BaseModel):
+    status: Literal["open", "closed"]
+
+
+class PoFlagResolveIn(BaseModel):
+    kind: Literal["terms", "rate"]
+    assignment_id: int | None = None  # rate flags: the assignment whose bill rate differs
+    note: str = Field(min_length=1, max_length=1000)
+
+
+class PoVersionOut(BaseModel):
+    version: int
+    cap_type: CapTypeName
+    cap_minutes: int | None
+    cap_cents: int | None
+    start_date: date
+    end_date: date
+    net_terms_days: int | None
+    rate_cents: int | None
+    reason: str
+    created_by_email: str
+    created_at: datetime
+    has_document: bool
+
+
+class PoUsageOut(BaseModel):
+    used_minutes: int
+    used_cents: int
+    over_minutes: int   # beyond the cap: held or blocked (over_label)
+    over_cents: int
+
+
+class PoAssignmentOut(PoUsageOut):
+    assignment_id: int
+    user_name: str
+    start_date: date
+    end_date: date | None
+    bill_rate_cents: int | None  # today's
+
+
+class PoOverDayOut(BaseModel):
+    work_date: date
+    assignment_id: int
+    user_name: str
+    minutes: int
+    cents: int
+
+
+class PoFlagOut(BaseModel):
+    kind: Literal["terms", "rate"]
+    assignment_id: int | None
+    label: str           # e.g. "PO says Net 45; the client's policy is Net 30"
+    po_value: int
+    other_value: int
+    resolved: bool
+    note: str            # the resolution's note
+    resolved_by_email: str
+
+
+class PoOut(PoUsageOut):
+    id: int
+    party_id: int
+    party_name: str
+    number: str
+    status: Literal["open", "closed"]
+    version: int          # the latest, which applies
+    cap_type: CapTypeName
+    cap_minutes: int | None
+    cap_cents: int | None
+    start_date: date
+    end_date: date
+    net_terms_days: int | None
+    rate_cents: int | None
+    assignment_ids: list[int]
+    over_label: Literal["held", "blocked"]  # from the client's overrun_behavior
+    unpriced_minutes: int  # hours on days with no bill rate: counted, amount unknown
+    open_flags: int        # terms or rate mismatches still to resolve
+
+
+class PoDetailOut(PoOut):
+    versions: list[PoVersionOut]       # newest first
+    assignments: list[PoAssignmentOut]
+    over_days: list[PoOverDayOut]
+    flags: list[PoFlagOut]
+
+
+# ---------------------------------------------------------------- client approvals (Phase 3 Step 5)
+ApprovalChannelName = Literal["email", "signed_timesheet", "portal"]  # models.ApprovalChannel
+ApprovalStatusName = Literal["requested", "reminded", "received", "confirmed", "disputed", "withdrawn"]
+
+
+class ClientApprovalRequestIn(BaseModel):
+    """Ask the client to approve one assignment's hours over a range (a week by default). Email and
+    signed-timesheet requests are emailed to the default approval recipients; portal ones are not."""
+    assignment_id: int
+    start_date: date
+    end_date: date
+    channel: ApprovalChannelName | None = None  # None = the client's approval_channel policy (email if unset)
+
+
+class ClientApprovalReceivedIn(BaseModel):
+    """What the client approved, entered by an admin (any channel; evidence uploaded separately)."""
+    regular_minutes: int = Field(ge=0, le=24 * 60 * 31)
+    overtime_minutes: int = Field(default=0, ge=0, le=24 * 60 * 31)
+    approver_contact_id: int
+    note: str = Field(default="", max_length=2000)
+
+
+class ClientApprovalNoteIn(BaseModel):
+    note: str = Field(min_length=1, max_length=2000)
+
+
+class ApprovalDayOut(BaseModel):
+    work_date: date
+    regular_minutes: int
+    overtime_minutes: int
+
+
+class ApprovalEvidenceOut(BaseModel):
+    id: int
+    filename: str
+    mime_type: str
+    uploaded_by_email: str
+    created_at: datetime
+
+
+class ClientApprovalOut(BaseModel):
+    id: int
+    assignment_id: int
+    user_name: str
+    party_id: int
+    party_name: str
+    start_date: date
+    end_date: date
+    channel: ApprovalChannelName
+    status: ApprovalStatusName
+    internal_regular_minutes: int   # as shown to the client when requested
+    internal_overtime_minutes: int
+    current_regular_minutes: int    # internally approved now
+    current_overtime_minutes: int
+    client_regular_minutes: int | None
+    client_overtime_minutes: int | None
+    approver_name: str
+    approver_email: str
+    note: str
+    reminders_sent: int
+    requested_by_email: str
+    requested_at: datetime
+    received_at: datetime | None
+    confirmed_at: datetime | None
+    confirmed_by_email: str
+    problems: list[str]   # why it can't be confirmed (or no longer counts), in plain words
+    days: list[ApprovalDayOut]
+    evidence: list[ApprovalEvidenceOut]
+
+
+class ApprovalToRequestOut(BaseModel):
+    """A week of an assignment with internally approved hours and no client approval yet."""
+    assignment_id: int
+    user_name: str
+    party_name: str
+    start_date: date
+    end_date: date
+    regular_minutes: int
+    overtime_minutes: int
+    channel: ApprovalChannelName
+
+
+class PublicApprovalOut(BaseModel):
+    """What the one-click page shows: that timesheet only."""
+    company_name: str
+    person_name: str
+    client_name: str
+    start_date: date
+    end_date: date
+    days: list[ApprovalDayOut]
+    regular_minutes: int
+    overtime_minutes: int
+    po_numbers: list[str]
+    requested_by: str
+    expires_at: datetime
+    state: Literal["open", "approved", "changes_requested", "used", "expired"]
+
+
+class PublicApprovalIn(BaseModel):
+    name: PersonName = Field(min_length=1)
+    email: EmailStr
+
+
+class PublicChangesIn(PublicApprovalIn):
+    note: str = Field(min_length=1, max_length=2000)
 
 
 # ---------------------------------------------------------------- policies (Phase 2; app/policy)
@@ -892,6 +1453,7 @@ class PolicyFieldOut(BaseModel):
     minimum: str | None
     maximum: str | None
     help: str
+    retired: str  # non-empty = can't be set any more (why); hidden from the editor, shown in history
 
 
 class PolicyValueOut(BaseModel):
@@ -1025,3 +1587,294 @@ class PolicyPreviewOut(BaseModel):
     hours_before: BillableHoursOut     # billable hours of open items, overlaps left out
     hours_after: BillableHoursOut
     notes: list[str]
+
+
+# ---------------------------------------------------------------- invoices (Phase 3 Step 7)
+class PeriodToBuildOut(BaseModel):
+    """An ended billing period of a client with something left to bill."""
+    party_id: int
+    client_name: str
+    period_start: date
+    period_end: date
+    minutes: int          # confirmed hours not billed yet (inside PO caps)
+    people: list[str]     # whose work it is (from each piece's assignment), by name
+    amount_cents: int     # their amount (days with a bill rate)
+    expense_cents: int    # billable expenses not billed yet, markup included
+    complete: bool        # every day approved and, where required, client-confirmed
+    missing: list[str]    # what isn't, when not complete
+
+
+class InvoiceBuildIn(BaseModel):
+    party_id: int
+    period_start: date
+    partial: bool = False  # bill what is confirmed before every day is
+    reason: str = Field(default="", max_length=500)
+
+
+class InvoiceLineOut(BaseModel):
+    id: int
+    kind: str
+    assignment_id: int
+    description: str
+    minutes: int
+    rate_cents: str | None   # per hour, exact; None = no bill rate (or an expense)
+    amount_cents: int
+    held: bool               # above the PO cap: shown, not billed
+    receipt_id: int | None
+    receipt_user_id: int | None
+    cost_cents: int
+    markup_pct: str
+
+
+class InvoiceSubmissionOut(BaseModel):
+    attempt: int
+    number: str
+    invoice_date: date
+    due_date: date | None
+    total_cents: int
+    channel: str
+    reference: str
+    submitted_by_email: str
+    submitted_at: datetime
+    has_pdf: bool
+    email_draft_id: int | None    # the client email made at this submission (7b), if any
+    bank_confirmed: bool
+    outcome: str
+    reason: str
+    number_voided: bool
+    decided_by_email: str
+    decided_at: datetime | None
+
+
+class InvoiceEventOut(BaseModel):
+    at: datetime
+    actor_email: str
+    text: str
+
+
+class InvoiceOut(BaseModel):
+    """An invoice in the list. display_status: draft, blocked (a draft failing a check), ready,
+    submitted, accepted, partially_paid, overdue, paid, expired or void."""
+    id: int
+    number: str | None
+    party_id: int
+    client_name: str
+    purchase_order_id: int | None
+    po_number: str
+    period_start: date
+    period_end: date
+    status: str
+    display_status: str
+    total_cents: int
+    held_cents: int
+    currency: str
+    invoice_date: date | None
+    due_date: date | None
+    received_on: date | None          # the client received it ("from receipt" terms: sets the due date)
+    expired_at: datetime | None = None  # its client's submission window closed before it was submitted
+    expired_on: date | None = None    # that day, in the company's time zone (for "this year")
+    people: list[str] = []            # the consultants on its lines, by name
+    paid_cents: int                   # confirmed payments allocated to it
+    balance_cents: int
+    submission_deadline: date | None
+    supplements_invoice_id: int | None
+    partial: bool
+    partial_reason: str
+    prepared_by_email: str
+    problems: list[str]  # why it can't be Ready (open invoices only)
+
+
+class InvoiceDetailOut(InvoiceOut):
+    lines: list[InvoiceLineOut]
+    rules: list[str]                  # the rules applied, in plain language
+    submissions: list[InvoiceSubmissionOut]
+    events: list[InvoiceEventOut]     # newest first
+    default_channel: str              # the client's submission_channel
+    bank_confirmation_needed: bool    # bank details changed since this client's last confirmed invoice (7b)
+    bank_changed_on: date | None
+    terms_from_receipt: bool          # the due date waits for the receipt date (Step 8)
+    payments: list["InvoicePaymentOut"]
+    reminders: list["PaymentReminderOut"]  # newest first
+    reminder_block: str               # why a payment reminder can't be drafted now ("" = it can)
+
+
+class InvoiceSubmitIn(BaseModel):
+    channel: Literal["email", "portal"]
+    reference: str = Field(default="", max_length=200)  # the portal's invoice id, or a note
+    confirm_bank_details: bool = False
+    email_draft: bool = False  # 7b: also prepare an email draft to the invoice recipients
+
+
+class InvoiceReasonIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=1000)
+
+
+# ---------------------------------------------------------------- payments and aging (Phase 3 Step 8)
+class InvoicePaymentOut(BaseModel):
+    """One allocation of a payment to this invoice."""
+    payment_id: int
+    allocation_id: int
+    received_on: date
+    method: str
+    reference: str
+    amount_cents: int
+    state: str  # counted | awaiting_check | removal_requested | void_requested | removed | void
+
+
+class PaymentReminderOut(BaseModel):
+    email_id: int
+    status: str            # draft | sent
+    to: list[str]
+    cc: list[str]
+    created_by_email: str
+    sent_by_email: str
+    sent_at: datetime | None
+    replied: bool          # a reply from the client was recorded on it
+    promised_on: date | None = None  # the payment date promised in the latest reply, if any
+
+
+class ReceiptDateIn(BaseModel):
+    """The day the client received the invoice ("from receipt" terms). Correcting it needs a reason."""
+    received_on: date
+    reason: str = Field(default="", max_length=1000)
+
+
+class ReminderReplyIn(BaseModel):
+    """The client's answer to a reminder, with the payment date they promised (optional)."""
+    note: str = Field(min_length=1, max_length=2000)
+    promised_on: date | None = None
+
+
+PaymentMethodName = Literal["ach", "wire", "check", "card", "other"]  # models.PaymentMethod
+
+
+class AllocationIn(BaseModel):
+    invoice_id: int
+    amount_cents: int = Field(gt=0, le=100_000_000_000)
+
+
+class PaymentIn(BaseModel):
+    party_id: int
+    received_on: date
+    amount_cents: int = Field(gt=0, le=100_000_000_000)
+    currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")  # None: the client's currency
+    method: PaymentMethodName
+    reference: str = Field(default="", max_length=200)
+    note: str = Field(default="", max_length=1000)
+    allocations: list[AllocationIn] = Field(default_factory=list, max_length=200)
+    replaces_payment_id: int | None = None  # a void payment this one records again
+
+
+class AllocationsIn(BaseModel):
+    allocations: list[AllocationIn] = Field(min_length=1, max_length=200)
+
+
+class PaymentReasonIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=1000)
+
+
+class AllocationOut(BaseModel):
+    id: int
+    invoice_id: int
+    invoice_number: str | None
+    amount_cents: int
+    status: str                 # pending | active | removed
+    removal_requested: bool     # waiting for the second person's check
+    removal_reason: str
+    created_by_email: str
+    created_at: datetime
+    removed_by_email: str
+    removed_at: datetime | None
+
+
+class PaymentOut(BaseModel):
+    id: int
+    party_id: int
+    client_name: str
+    received_on: date
+    amount_cents: int
+    currency: str
+    method: str
+    reference: str
+    note: str
+    status: str                 # awaiting_check | confirmed | void
+    void_requested: bool
+    void_reason: str
+    void_requested_by_email: str
+    replaces_payment_id: int | None
+    replaced_by_ids: list[int]
+    recorded_by_email: str
+    recorded_at: datetime
+    confirmed_by_email: str
+    confirmed_at: datetime | None
+    voided_by_email: str
+    voided_at: datetime | None
+    allocated_cents: int        # allocations not removed
+    unapplied_cents: int        # what is left to allocate (0 for a void payment)
+    allocations: list[AllocationOut]
+    waiting_for_check: list[str]  # what waits for the second person, in plain words
+    can_check: bool             # the viewer may confirm it: someone else asked for all of it
+
+
+class AgingRowOut(BaseModel):
+    party_id: int | None        # None: every client
+    client_name: str
+    currency: str
+    cents: list[int]            # per bucket, in the order of AgingOut.labels
+    total_cents: int
+    minutes: int = 0            # unbilled aging: hours not on a sent invoice (with or without a bill rate)
+    held_cents: int = 0         # unbilled aging: of the total, above a PO cap
+
+
+class AgingOut(BaseModel):
+    as_of: date
+    labels: list[str]
+    rows: list[AgingRowOut]
+    totals: list[AgingRowOut]   # one per currency
+
+
+InvoiceDetailOut.model_rebuild()  # payments and reminders are defined after it
+
+
+class CompanyBillingIn(BaseModel):
+    """The seller on invoices, and the second-person check. Owner only."""
+    legal_name: str = Field(default="", max_length=200)
+    address: str = Field(default="", max_length=1000)
+    second_person_check: bool = False
+
+
+class BankDetailsIn(BaseModel):
+    """The bank details printed on invoices. Owner only, with their password re-entered."""
+    password: str = Field(min_length=1, max_length=200)
+    account_name: str = Field(min_length=1, max_length=200)
+    bank_name: str = Field(min_length=1, max_length=200)
+    account_number: str = Field(min_length=4, max_length=40)   # up to an IBAN
+    routing_number: str = Field(default="", max_length=30)     # ABA routing number, sort code, …
+    swift: str = Field(default="", max_length=11)
+    bank_address: str = Field(default="", max_length=500)
+
+
+class PasswordConfirmIn(BaseModel):
+    password: str = Field(min_length=1, max_length=200)
+
+
+class CompanyBillingOut(CompanyBillingIn):
+    has_bank_details: bool
+    bank_last4: str               # the only digits of the account number the app shows
+    bank_changed_at: datetime | None
+    bank_changed_by_email: str
+
+
+DayCode = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]  # config.DAY_CODES
+
+
+class ReminderTimesIn(BaseModel):
+    """When the company's reminder emails go out (Admin › Reminders, owner and admins). No days = none."""
+    timesheet_reminder_days: list[DayCode] = Field(max_length=7)
+    timesheet_reminder_hour: int = Field(ge=0, le=23)
+    admin_digest_days: list[DayCode] = Field(max_length=7)
+    admin_digest_hour: int = Field(ge=0, le=23)
+
+
+class ReminderTimesOut(ReminderTimesIn):
+    time_zone: str  # the hours are in it; only the owner changes it (Company page)

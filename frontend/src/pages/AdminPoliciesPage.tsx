@@ -102,7 +102,7 @@ function ScopeList({ scopes, selected, openParty, onSelect }: {
         CLIENTS
       </Typography>
       {scopes.parties.length === 0 && (
-        <Typography variant="body2" color="text.secondary">No clients yet. Add them under Billing › Clients and assignments.</Typography>
+        <Typography variant="body2" color="text.secondary">No clients yet. Add them under Billing › Assignments and POs.</Typography>
       )}
       {scopes.parties.map((p) => (
         <Stack key={p.scope_id} spacing={1}>
@@ -147,7 +147,8 @@ function ScopeDetail({ selected, fields, onSaved }: { selected: Selected, fields
   if (error) return <Alert severity="error">{error}</Alert>
   if (!detail) return <LinearProgress />
 
-  const shown = fields.filter((f) => f.levels.includes(selected.scope))
+  // A retired field can't be set; old versions still show it in the history (byName).
+  const shown = fields.filter((f) => f.levels.includes(selected.scope) && !f.retired)
   const groups = [...new Map(shown.map((f) => [f.group, f.group_label])).entries()]
   const values = new Map(detail.values.map((v) => [v.name, v]))
 

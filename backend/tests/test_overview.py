@@ -61,12 +61,12 @@ def test_hours_by_approval_and_pay(client: TestClient, admin_headers: dict) -> N
     uid, h = make_worker(client, admin_headers, "u@x.com", 2000, 3000)
     client.put("/api/timesheets/weekly", headers=h, json={  # Mon 10h, Tue 8h (weekly overtime rule: all regular)
         "week_start": "2026-10-04",
-        "days": [{"work_date": "2026-10-05", "minutes": 600}, {"work_date": "2026-10-06", "minutes": 480}],
+        "entries": [{"work_date": "2026-10-05", "minutes": 600}, {"work_date": "2026-10-06", "minutes": 480}],
     })
     client.post("/api/timesheets/2026-10-04/attachments", headers=h, files={"file": ("s.png", io.BytesIO(PNG), "image/png")})
     client.post("/api/timesheets/2026-10-04/submit", headers=h)  # Mon + Tue submitted
     client.put("/api/timesheets/weekly", headers=h, json={
-        "week_start": "2026-10-04", "days": [{"work_date": "2026-10-07", "minutes": 300}],  # Wed, not submitted
+        "week_start": "2026-10-04", "entries": [{"work_date": "2026-10-07", "minutes": 300}],  # Wed, not submitted
     })
     o = _overview(client, h, "2026-10-07")
     assert o["hours_by_approval"] == {"approved_minutes": 0, "submitted_minutes": 18 * H, "not_submitted_minutes": 5 * H}
@@ -93,14 +93,14 @@ def test_overview_pay_matches_the_frozen_submissions(client: TestClient, admin_h
     uid, h = make_worker(client, admin_headers, "u@x.com", 2000, 3000)
     ws = "2026-09-06"  # Sun 6 – Sat 12 Sep, entirely inside September
     shot = lambda b: {"file": ("s.png", io.BytesIO(PNG + b), "image/png")}  # noqa: E731
-    client.put("/api/timesheets/weekly", headers=h, json={"week_start": ws, "days": [
+    client.put("/api/timesheets/weekly", headers=h, json={"week_start": ws, "entries": [
         {"work_date": f"2026-09-{d:02d}", "minutes": 480} for d in range(8, 13)]})  # Tue–Sat 8h = 40h
     client.post(f"/api/timesheets/{ws}/attachments", headers=h, files=shot(b"a"))
     a = client.post(f"/api/timesheets/{ws}/submit", headers=h).json()["submissions"][0]
     assert a["total_pay_cents"] == 40 * 2000
 
     approve_rates(client, admin_headers, uid, h, 2500, 4000)  # new rates, then the forgotten Monday
-    client.put("/api/timesheets/weekly", headers=h, json={"week_start": ws, "days": [
+    client.put("/api/timesheets/weekly", headers=h, json={"week_start": ws, "entries": [
         {"work_date": "2026-09-07", "minutes": 480}]})
     client.post(f"/api/timesheets/{ws}/attachments", headers=h, files=shot(b"b"))
     b = client.post(f"/api/timesheets/{ws}/submit", headers=h).json()["submissions"][1]

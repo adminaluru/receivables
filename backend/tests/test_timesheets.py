@@ -16,7 +16,7 @@ def _week(hours: list[float], week_start: date = SUNDAY, notes: dict[int, str] |
     notes = notes or {}
     return {
         "week_start": week_start.isoformat(),
-        "days": [
+        "entries": [
             {"work_date": (week_start + timedelta(days=i)).isoformat(), "minutes": int(h * 60), "note": notes.get(i, "")}
             for i, h in enumerate(hours)
             if h or notes.get(i) or i in zero_days
@@ -34,9 +34,13 @@ def test_save_and_read_week_with_overtime(client: TestClient, admin_headers: dic
     assert week["total_minutes"] == 46 * 60
     assert week["regular_minutes"] == 40 * 60 and week["overtime_minutes"] == 6 * 60
     # Weekly rule only: the 10-hour Monday is all regular; overtime starts once the week passes 40h (Friday).
-    assert week["days"][1] == {"work_date": "2026-09-28", "minutes": 600, "entry_type": "work", "regular_minutes": 600,
-                               "overtime_minutes": 0, "note": "release night",
-                               "submission_id": None, "locked": False, "logged": True}
+    monday = week["days"][1]
+    assert {k: v for k, v in monday.items() if k != "entries"} == {
+        "work_date": "2026-09-28", "minutes": 600, "entry_type": "work", "regular_minutes": 600, "overtime_minutes": 0,
+        "submission_id": None, "locked": False, "logged": True}
+    assert [{k: v for k, v in e.items() if k != "id"} for e in monday["entries"]] == [{
+        "work_date": "2026-09-28", "assignment_id": None, "internal": False, "client_name": "", "entry_type": "work", "minutes": 600,
+        "note": "release night", "billable_override": None}]
     assert (week["days"][5]["regular_minutes"], week["days"][5]["overtime_minutes"]) == (360, 120)
     assert week["days"][6]["regular_minutes"] == 0 and week["days"][6]["overtime_minutes"] == 240
     assert len(week["days"]) == 7 and week["daily_regular_minutes"] is None
@@ -76,11 +80,11 @@ def test_rejects_invalid_weeks(client: TestClient, admin_headers: dict) -> None:
     assert client.put("/api/timesheets/weekly", headers=h, json=not_sunday).status_code == 400
 
     outside = _week([8])
-    outside["days"][0]["work_date"] = (SUNDAY + timedelta(days=7)).isoformat()
+    outside["entries"][0]["work_date"] = (SUNDAY + timedelta(days=7)).isoformat()
     assert client.put("/api/timesheets/weekly", headers=h, json=outside).status_code == 400
 
     duplicate = _week([8, 8])
-    duplicate["days"][1]["work_date"] = duplicate["days"][0]["work_date"]
+    duplicate["entries"][1]["work_date"] = duplicate["entries"][0]["work_date"]
     assert client.put("/api/timesheets/weekly", headers=h, json=duplicate).status_code == 400
 
     too_long = _week([25])

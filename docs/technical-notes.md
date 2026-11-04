@@ -335,4 +335,6 @@ python -m scripts.eval_providers --images C:\path\to\receipts --labels C:\path\t
 - One day type per day: a mixed day (work + time off) is recorded as its main type with a note (P2-14).
 - Vendor chains are stored but not followed: a prime vendor's policy is not inherited by its clients.
 - Dry-run results for overlapping assignments are approximate until time entries link to assignments.
-- Reminder emails use the global `REMINDER_TIMEZONE`, not each company's time zone (P2-13).
+- ~~Reminder emails use the global `REMINDER_TIMEZONE`, not each company's time zone (P2-13).~~ Done in
+  Phase 3 Step 11: each company has its own reminder times (Admin › Reminders) in its own time zone;
+  `REMINDER_TIMEZONE` is retired, and the `.env` days and hours are only the defaults for a new company.

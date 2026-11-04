@@ -1,12 +1,15 @@
-// The owner's Company page: display name, logo, primary colour, email sender name and time zone.
-// Everyone in the company sees the result in the app bar and in the app's colour; emails go out as
-// "<sender name> via Hourwisely". Every policy date (billing periods, deadlines, due dates) uses the time zone.
+// The owner's Company page: display name, logo, primary colour, email sender name, time zone and the
+// date from which hours need a client. Everyone in the company sees the result in the app bar and in
+// the app's colour; emails go out as "<sender name> via Hourwisely". Every policy date (billing
+// periods, deadlines, due dates) uses the time zone. Below: the seller on invoices and the bank details
+// (components/CompanyBillingCard.tsx).
 import { useEffect, useRef, useState } from 'react'
 import type { ChangeEvent, FormEvent } from 'react'
 import { Alert, Autocomplete, Box, Button, Card, CardContent, LinearProgress, Stack, TextField, Typography } from '@mui/material'
 import { api } from '../api/client'
 import type { CompanyBrief } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
+import { CompanyBillingCard } from '../components/CompanyBillingCard'
 import { PoweredBy, useCompanyLogo } from '../components/CompanyBrand'
 import { PageHeader } from '../components/PageHeader'
 
@@ -32,6 +35,7 @@ export function AdminCompanyPage() {
   const [color, setColor] = useState('')
   const [sender, setSender] = useState('')
   const [timeZone, setTimeZone] = useState('')
+  const [cutoff, setCutoff] = useState('')
   const [error, setError] = useState('')
   const [saved, setSaved] = useState('')
   const [busy, setBusy] = useState(false)
@@ -44,6 +48,7 @@ export function AdminCompanyPage() {
     setColor(c.primary_color)
     setSender(c.email_sender_name)
     setTimeZone(c.time_zone)
+    setCutoff(c.assignment_cutoff_date)
   }
 
   useEffect(() => {
@@ -69,6 +74,7 @@ export function AdminCompanyPage() {
     e.preventDefault()
     void run(() => api.updateCompanySettings({
       display_name: displayName, primary_color: color, email_sender_name: sender, time_zone: timeZone,
+      assignment_cutoff_date: cutoff,
     }), 'Saved.')
   }
 
@@ -84,7 +90,7 @@ export function AdminCompanyPage() {
   return (
     <Stack spacing={3}>
       <PageHeader title="Company"
-        subtitle="Your company’s name, logo and colour in the app, the sender name on its emails, and its time zone." />
+        subtitle="Your company’s name, logo and colour in the app, the sender name on its emails, its time zone, from when hours need a client, and how it appears on invoices." />
       {error && <Alert severity="error">{error}</Alert>}
       {saved && <Alert severity="success">{saved}</Alert>}
       {company === null && !error && <LinearProgress />}
@@ -126,7 +132,7 @@ export function AdminCompanyPage() {
           <Card component="form" onSubmit={save}>
             <CardContent>
               <Stack spacing={2.5}>
-                <Typography variant="h6">Name, colour, email and time zone</Typography>
+                <Typography variant="h6">Name, colour, email, time zone and client hours</Typography>
                 <TextField label="Company name shown in the app" value={displayName} required
                   onChange={(e) => setDisplayName(e.target.value)} slotProps={{ htmlInput: { maxLength: 200 } }} />
                 <Stack direction="row" spacing={1.5} sx={{ alignItems: 'flex-start' }}>
@@ -157,15 +163,20 @@ export function AdminCompanyPage() {
                     <TextField {...params} label="Time zone" required
                       helperText="Billing periods, deadlines and due dates use this time zone." />
                   )} />
+                <TextField label="Hours need a client from" type="date" value={cutoff} required
+                  onChange={(e) => setCutoff(e.target.value)} slotProps={{ inputLabel: { shrink: true } }}
+                  helperText="From this date, work hours need a client. Hours without one are listed under Billing › Assignments and POs. Earlier days are left as they are." />
                 <Box>
                   <Button type="submit" variant="contained"
-                    disabled={busy || !colorValid || tooLight || !displayName.trim() || !timeZone}>
+                    disabled={busy || !colorValid || tooLight || !displayName.trim() || !timeZone || !cutoff}>
                     Save
                   </Button>
                 </Box>
               </Stack>
             </CardContent>
           </Card>
+
+          <CompanyBillingCard />
         </>
       )}
     </Stack>

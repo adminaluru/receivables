@@ -65,7 +65,10 @@ def test_pre_alembic_database_is_adopted_and_upgraded(tmp_path: Path, monkeypatc
         assert "activity_events" in insp.get_table_names()
         assert "submitted_at" in {c["name"] for c in insp.get_columns("receipts")}
         with engine.connect() as conn:
-            assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0019"
+            assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0031"
+            # the one-entry-per-slot expression index survives SQLite's table rebuilds (0020, 0021)
+            assert conn.execute(text("SELECT count(*) FROM sqlite_master WHERE type = 'index' "
+                                     "AND name = 'uq_time_entry_slot'")).scalar() == 1
             row = conn.execute(text(
                 "SELECT hourly_rate_cents, overtime_rate_cents, requested_hourly_rate_cents, "
                 "requested_overtime_rate_cents, rate_admin_comment FROM users WHERE id = 5")).one()

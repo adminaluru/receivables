@@ -46,7 +46,7 @@ def fields() -> list[PolicyFieldOut]:
         name=f.name, group=f.group, group_label=GROUPS[f.group], label=f.label, kind=f.kind, default=f.default,
         levels=list(f.levels), choices=list(f.choices), nullable=f.nullable,
         minimum=None if f.minimum is None else str(f.minimum), maximum=None if f.maximum is None else str(f.maximum),
-        help=f.help,
+        help=f.help, retired=f.retired,
     ) for f in FIELDS]
 
 
@@ -236,11 +236,14 @@ def _prepare(db: Session, actor: User, scope: str, scope_id: int | None, body: P
         if name not in old:
             label = BY_NAME[name].label if name in BY_NAME else name
             raise InvalidInput(f"{label} isn’t set at this level, so there is nothing to reset")
-    new = clean({**{k: v for k, v in old.items() if k not in body.reset}, **body.changes}, scope)
+    # A retired field is not carried into the new version: it can no longer be set (the old
+    # version keeps its value).
+    current = {k: v for k, v in old.items() if not (k in BY_NAME and BY_NAME[k].retired)}
+    new = clean({**{k: v for k, v in current.items() if k not in body.reset}, **body.changes}, scope)
 
     live, _ = live_versions(versions)
     replaces = [v for v in live if v.effective_from >= body.effective_from]
-    if new == old and not replaces:
+    if new == current and not replaces:
         raise InvalidInput("Nothing changed")
 
     version = PolicyVersion(
