@@ -364,6 +364,7 @@ class AuditAction:
     TIME_ENTRY_ASSIGNED = "time_entry_assigned"              # an admin set an entry's client (target: the employee)
     TIME_ENTRY_BILLABLE_SET = "time_entry_billable_set"      # an admin overrode an entry's billable flag
     PROFILE_CLIENTS_CONVERTED = "profile_clients_converted"  # target_role "policy": the one-time helper
+    BULK_IMPORT = "bulk_import"                              # target_role "policy": a workbook imported (Step 10)
     PO_CREATED = "po_created"                                # target_role "policy": purchase orders (Step 4)
     PO_AMENDED = "po_amended"
     PO_ASSIGNMENTS_SET = "po_assignments_set"

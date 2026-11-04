@@ -88,6 +88,12 @@ export function ProfileClientsHelper({ onConverted }: { onConverted: () => void 
                   <Chip key={p.name} label={`${p.name}${p.new ? ' (new)' : ' (exists)'}`} color={p.new ? 'primary' : 'default'} />
                 ))}
               </Stack>
+              {preview.parties.filter((p) => p.looks_like.length > 0).map((p) => (
+                <Alert key={p.name} severity="warning" sx={{ mt: 1 }}>
+                  {p.name} looks like {p.looks_like.join(' or ')}, which already exists. If it is the same client,
+                  correct the name on the employee profile first: only an exact name is merged.
+                </Alert>
+              ))}
             </Section>
             <Section title="Contacts that can approve" count={preview.contacts.length}>
               <Table size="small">

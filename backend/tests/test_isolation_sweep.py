@@ -59,6 +59,9 @@ OWN_DATA = {
     ("PUT", "/api/admin/internal-bcc"), ("PUT", "/api/company/billing"),
     ("PUT", "/api/company/billing/bank"), ("POST", "/api/company/billing/bank/remove"),
     ("POST", "/api/admin/profile-clients/preview"), ("POST", "/api/admin/profile-clients/confirm"),
+    # The bulk import names clients and people, never ids; another company's are "not found"
+    # (test_bulk_import.py::test_another_companys_clients_and_people_are_never_found).
+    ("GET", "/api/admin/import/template"), ("POST", "/api/admin/import/preview"), ("POST", "/api/admin/import/confirm"),
     # The one-click approval page: no sign-in; the link's random token is the only key (unknown → 404).
     ("GET", "/api/public/approvals/{token}"), ("POST", "/api/public/approvals/{token}/approve"),
     ("POST", "/api/public/approvals/{token}/request-changes"),

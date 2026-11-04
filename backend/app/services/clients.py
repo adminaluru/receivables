@@ -10,7 +10,15 @@ Nothing is deleted: an assignment ends by getting an end date. Every change is i
 Phase 3 Step 2: every new or edited assignment needs an engagement type (W2 / C2C / 1099; older
 ones read "not set" until edited); C2C needs a pay-to sub-vendor. Bill rates are dated rows added
 here (services/billing_rates.py), each one audited.
+
+Likely duplicates (`similar_names`): names that match once case, punctuation, spaces and endings
+such as Inc or LLC are set aside, or are about 85% alike. Only a warning: the bulk import and the
+profile helper show it; nothing is merged on a near match.
 """
+import re
+from datetime import date
+from difflib import SequenceMatcher
+
 from sqlalchemy.orm import Session
 
 from app.errors import Conflict, InvalidInput, NotFound
@@ -24,6 +32,24 @@ from app.services.users import get_managed_user
 from app.timeutil import as_utc
 
 MAX_CHAIN = 10  # a vendor chain longer than this is a data mistake
+SIMILAR = 0.85  # names at least this alike (after name_key) are flagged as likely duplicates
+_ENDINGS = {"inc", "incorporated", "llc", "ltd", "limited", "corp", "corporation", "co", "company", "plc", "llp", "lp"}
+
+
+def name_key(name: str) -> str:
+    """A party name reduced for matching: lower case, letters and digits only, company endings dropped."""
+    words = re.sub(r"[^a-z0-9]+", " ", name.lower()).split()
+    while len(words) > 1 and words[-1] in _ENDINGS:
+        words.pop()
+    return "".join(words)
+
+
+def similar_names(name: str, others: list[str]) -> list[str]:
+    """The names in `others` that look like the same party as `name` (a warning, never a merge).
+    The same name ignoring case is left out: that is an exact match, not a likely one."""
+    key = name_key(name)
+    return [o for o in others if o.lower() != name.lower()
+            and (name_key(o) == key or SequenceMatcher(None, key, name_key(o)).ratio() >= SIMILAR)]
 
 
 def _party(db: Session, party_id: int) -> Party:
@@ -65,12 +91,18 @@ def list_parties(db: Session) -> list[Party]:
     return PartyRepository(db).list()
 
 
-def create_party(db: Session, actor: User, body: PartyIn) -> Party:
+def stage_party(db: Session, body: PartyIn) -> Party:
+    """Check and stage a new party; the caller commits (or rolls back)."""
     name, legal_name, address = _clean(body)
     _unique_name(db, name, None)
     _check_parent(db, None, body.parent_party_id)
-    party = PartyRepository(db).add(Party(name=name, type=body.type, legal_name=legal_name, address=address,
-                                          parent_party_id=body.parent_party_id))
+    return PartyRepository(db).stage(Party(name=name, type=body.type, legal_name=legal_name, address=address,
+                                           parent_party_id=body.parent_party_id))
+
+
+def create_party(db: Session, actor: User, body: PartyIn) -> Party:
+    party = stage_party(db, body)
+    PartyRepository(db).save(party)
     activity.record(actor.id, "party_created", party_id=party.id)
     return party
 
@@ -125,11 +157,19 @@ def _parts(db: Session, body: AssignmentIn) -> tuple[User, Party, int | None]:
     return get_managed_user(db, body.user_id), _party(db, body.party_id), pay_to.id if pay_to else None
 
 
-def create_assignment(db: Session, actor: User, body: AssignmentIn) -> AssignmentOut:
+def stage_assignment(db: Session, body: AssignmentIn) -> tuple[Assignment, User, Party]:
+    """Check and stage a new assignment; the caller commits (or rolls back)."""
     user, party, pay_to = _parts(db, body)
-    assignment = AssignmentRepository(db).add(Assignment(
-        user_id=user.id, party_id=party.id, start_date=body.start_date, end_date=body.end_date,
-        engagement_type=body.engagement_type, pay_to_party_id=pay_to, project_name=body.project_name.strip()))
+    assignment = Assignment(user_id=user.id, party_id=party.id, start_date=body.start_date, end_date=body.end_date,
+                            engagement_type=body.engagement_type, pay_to_party_id=pay_to,
+                            project_name=body.project_name.strip())
+    AssignmentRepository(db).stage(assignment)
+    return assignment, user, party
+
+
+def create_assignment(db: Session, actor: User, body: AssignmentIn) -> AssignmentOut:
+    assignment, user, party = stage_assignment(db, body)
+    AssignmentRepository(db).save(assignment)
     activity.record(actor.id, "assignment_created", assignment_id=assignment.id, target_user_id=user.id)
     return _out(db, assignment, user, party)
 
@@ -185,21 +225,29 @@ def add_bill_rate(db: Session, actor: User, assignment_id: int, body: BillRateIn
     Once invoices exist (Step 7), a rate already used on a submitted invoice can't be replaced for
     those dates: corrections go through the invoice (tracker P3-04a note)."""
     assignment, user, party = _assignment(db, assignment_id)
-    reason = body.reason.strip()
+    rows = AssignmentRepository(db).bill_rates([assignment.id])[assignment.id]
+    rate = stage_bill_rate(db, actor, assignment, user, party, body.rate_cents, body.effective_from, body.reason)
+    db.commit()
+    activity.record(actor.id, "bill_rate_added", assignment_id=assignment.id)
+    return _history(db, assignment, rows + [rate])
+
+
+def stage_bill_rate(db: Session, actor: User, assignment: Assignment, user: User, party: Party, rate_cents: int,
+                    effective_from: date, reason: str) -> AssignmentBillRate:
+    """Check and stage a dated rate with its audit entry; the caller commits (or rolls back)."""
+    reason = reason.strip()
     if not reason:
         raise InvalidInput("Say why the rate is set or changed, e.g. \"Contract signed\"")
     repo = AssignmentRepository(db)
     rows = repo.bill_rates([assignment.id])[assignment.id]
-    replaces = next((r for r in reversed(rows) if r.effective_from == body.effective_from), None)
-    rate = AssignmentBillRate(company_id=assignment.company_id, assignment_id=assignment.id, rate_cents=body.rate_cents,
-                              effective_from=body.effective_from, reason=reason, created_by_id=actor.id,
+    replaces = next((r for r in reversed(rows) if r.effective_from == effective_from), None)
+    rate = AssignmentBillRate(company_id=assignment.company_id, assignment_id=assignment.id, rate_cents=rate_cents,
+                              effective_from=effective_from, reason=reason, created_by_id=actor.id,
                               created_by_email=actor.email)
     repo.add_bill_rate(rate)
     audit.record_policy(db, actor, AuditAction.BILL_RATE_ADDED,
                         f"Bill rate: {user.full_name or user.email} at {party.name}", rate.id, {
-                            "assignment_id": assignment.id, "rate_cents": body.rate_cents,
-                            "effective_from": body.effective_from.isoformat(), "reason": reason,
+                            "assignment_id": assignment.id, "rate_cents": rate_cents,
+                            "effective_from": effective_from.isoformat(), "reason": reason,
                             "replaces_rate_cents": replaces.rate_cents if replaces else None})
-    db.commit()
-    activity.record(actor.id, "bill_rate_added", assignment_id=assignment.id)
-    return _history(db, assignment, rows + [rate])
+    return rate

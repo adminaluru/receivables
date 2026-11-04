@@ -1126,6 +1126,7 @@ class ProfileClientParty(BaseModel):
     name: str
     address: str
     new: bool  # False = a client with this name already exists
+    looks_like: list[str] = Field(default_factory=list)  # a new one: existing clients with a very similar name
 
 
 class ProfileClientContact(BaseModel):
@@ -1172,6 +1173,42 @@ class ProfileClientsResult(BaseModel):
     contacts_created: int
     contacts_marked_can_approve: int
     assignments_created: int
+
+
+# ---------------------------------------------------------------- bulk import (Phase 3 Step 10)
+class ImportIssue(BaseModel):
+    sheet: str           # "Clients" | "Contacts" | "Assignments" | "POs", or "" for the workbook itself
+    row: int | None      # the Excel row number
+    column: str          # the column header, or ""
+    message: str
+
+
+class ImportCounts(BaseModel):
+    clients: int = 0
+    contacts: int = 0
+    recipient_defaults: int = 0
+    assignments: int = 0
+    bill_rates: int = 0
+    pos: int = 0
+
+
+class ImportCreated(BaseModel):
+    sheet: str
+    row: int
+    label: str  # e.g. "Contoso (client)", "PO 4500-1 at Contoso: 2 people"
+
+
+class ImportPreview(BaseModel):
+    """What confirming would create. Nothing is saved; any error means nothing would be."""
+    counts: ImportCounts
+    created: list[ImportCreated]
+    errors: list[ImportIssue]
+    warnings: list[ImportIssue]
+    preview_token: str  # "" while there are errors
+
+
+class ImportResult(BaseModel):
+    counts: ImportCounts
 
 
 # ---------------------------------------------------------------- purchase orders (Phase 3 Step 4)

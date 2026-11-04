@@ -73,6 +73,8 @@ import type {
   PoOut,
   ProfileClientsPreview,
   ProfileClientsResult,
+  ImportPreview,
+  ImportResult,
   RecipientDefaultsIn,
   RecipientDefaultsOut,
   ProfilePersonalIn,
@@ -481,6 +483,18 @@ export const api = {
   confirmProfileClients: (previewToken: string) =>
     request<ProfileClientsResult>('/api/admin/profile-clients/confirm',
       { method: 'POST', body: json({ preview_token: previewToken }) }),
+  importTemplate: () => request<Blob>('/api/admin/import/template'),
+  previewImport: (file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return request<ImportPreview>('/api/admin/import/preview', { method: 'POST', body: form }, 120_000)
+  },
+  confirmImport: (file: File, previewToken: string) => {
+    const form = new FormData()
+    form.append('file', file)
+    form.append('preview_token', previewToken)
+    return request<ImportResult>('/api/admin/import/confirm', { method: 'POST', body: form }, 120_000)
+  },
   /** Work entries since the cutoff date with no client. */
   unassignedTimeEntries: () => request<UnassignedEntryOut[]>('/api/admin/time-entries/unassigned'),
   editTimeEntry: (id: number, body: TimeEntryEdit) =>

@@ -23,6 +23,9 @@ pypdfium2==5.14.0        # render page 1 of a PDF receipt for the AI
 reportlab==5.1.0         # the invoice PDF (Manrope, app/assets/fonts)
 cryptography==50.0.2     # bank details encrypted at rest (INVOICE_BANK_KEY)
 
+# --- Bulk import ---
+openpyxl==3.1.5          # the Excel import template and workbook (Phase 3 Step 10)
+
 # --- Agents ---
 langchain==1.4.3
 langchain-core==1.6.7

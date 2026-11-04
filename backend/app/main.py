@@ -19,8 +19,8 @@ from app.errors import DomainError
 from app.frontend import mount_frontend
 from app.migrations import migrate
 from app.routers import (
-    admin, advances, auth, client_approvals, clients, company, feed, inquiries, invoices, leads, overview, payments,
-    policies, profile, purchase_orders, receipts, reports, timesheets,
+    admin, advances, auth, bulk_import, client_approvals, clients, company, feed, inquiries, invoices, leads, overview,
+    payments, policies, profile, purchase_orders, receipts, reports, timesheets,
 )
 from app.services import mail_worker, receipt_queue, users
 
@@ -106,6 +106,7 @@ app.include_router(company.router)
 app.include_router(clients.router)
 app.include_router(policies.router)
 app.include_router(purchase_orders.router)
+app.include_router(bulk_import.router)
 app.include_router(client_approvals.router)
 app.include_router(client_approvals.public_router)
 app.include_router(invoices.router)

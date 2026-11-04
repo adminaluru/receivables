@@ -72,13 +72,17 @@ def _apply(db: Session, contact: PartyContact, body: ContactIn) -> None:
         repo.drop_contact_from_defaults(contact.id)
 
 
-def add_contact(db: Session, actor: User, party_id: int, body: ContactIn) -> PartyContact:
+def stage_contact(db: Session, party_id: int, body: ContactIn) -> PartyContact:
+    """Check and stage a new contact; the caller commits (or rolls back)."""
     _party(db, party_id)
-    repo = ContactRepository(db)
     contact = PartyContact(party_id=party_id)
     _apply(db, contact, body)
-    repo.add(contact)
-    repo.save()
+    return ContactRepository(db).add(contact)
+
+
+def add_contact(db: Session, actor: User, party_id: int, body: ContactIn) -> PartyContact:
+    contact = stage_contact(db, party_id, body)
+    ContactRepository(db).save()
     activity.record(actor.id, "contact_added", party_id=party_id, contact_id=contact.id)
     return contact
 
@@ -126,6 +130,20 @@ def set_recipient_defaults(db: Session, actor: User, party_id: int, body: Recipi
     repo.save()
     activity.record(actor.id, "recipient_defaults_set", party_id=party_id)
     return recipient_defaults(db, party_id)
+
+
+def stage_added_defaults(db: Session, contact: PartyContact, slots: dict[str, str]) -> None:
+    """Add one contact to its party's default recipients ({message type: "to" | "cc"}), keeping
+    every default already there. The contact must be active with an email. The caller commits."""
+    if not slots:
+        return
+    if not (contact.active and contact.email):
+        raise InvalidInput("Only an active contact with an email can be a default recipient")
+    repo = ContactRepository(db)
+    taken = {(r.message_type, r.contact_id) for r in repo.defaults(contact.party_id)}
+    repo.add_defaults([PartyRecipientDefault(party_id=contact.party_id, message_type=message_type, contact_id=contact.id,
+                                             slot=slot)
+                       for message_type, slot in slots.items() if (message_type, contact.id) not in taken])
 
 
 def default_addresses(db: Session, party_id: int, message_type: str) -> tuple[list[str], list[str], list[str]]:

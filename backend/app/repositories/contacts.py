@@ -43,6 +43,11 @@ class ContactRepository:
         self.db.add_all(rows)
         self.db.flush()
 
+    def add_defaults(self, rows: list[PartyRecipientDefault]) -> None:
+        """Stages rows next to the party's existing defaults; the caller commits."""
+        self.db.add_all(rows)
+        self.db.flush()
+
     def drop_contact_from_defaults(self, contact_id: int) -> None:
         self.db.execute(delete(PartyRecipientDefault).where(PartyRecipientDefault.contact_id == contact_id))
 

@@ -848,6 +848,8 @@ export interface ProfileClientParty {
   address: string
   /** false = a client with this name already exists. */
   new: boolean
+  /** A new one: existing clients with a very similar name (a warning; only an exact name is merged). */
+  looks_like: string[]
 }
 
 export interface ProfileClientContact {
@@ -885,6 +887,43 @@ export interface ProfileClientsResult {
   contacts_created: number
   contacts_marked_can_approve: number
   assignments_created: number
+}
+
+// ---------------------------------------------------------------- bulk import (Phase 3 Step 10)
+export interface ImportIssue {
+  /** "Clients" | "Contacts" | "Assignments" | "POs", or "" for the workbook itself. */
+  sheet: string
+  row: number | null
+  column: string
+  message: string
+}
+
+export interface ImportCounts {
+  clients: number
+  contacts: number
+  recipient_defaults: number
+  assignments: number
+  bill_rates: number
+  pos: number
+}
+
+export interface ImportCreated {
+  sheet: string
+  row: number
+  label: string
+}
+
+export interface ImportPreview {
+  counts: ImportCounts
+  created: ImportCreated[]
+  errors: ImportIssue[]
+  warnings: ImportIssue[]
+  /** "" while there are errors. */
+  preview_token: string
+}
+
+export interface ImportResult {
+  counts: ImportCounts
 }
 
 // ---------------------------------------------------------------- purchase orders (Phase 3 Step 4)

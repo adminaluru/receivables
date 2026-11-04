@@ -13,6 +13,7 @@ import { api } from '../api/client'
 import type { Assignment, Party, PoOut, UserOut } from '../api/types'
 import { AssignmentBoard } from '../components/AssignmentBoard'
 import { BillableExpensesCard } from '../components/BillableExpensesCard'
+import { BulkImport } from '../components/BulkImport'
 import { AssignmentDialog, BillRatesDialog, PartyDialog } from '../components/ClientDialogs'
 import { InternalBccCard } from '../components/InternalBccCard'
 import { PageHeader } from '../components/PageHeader'
@@ -36,6 +37,7 @@ export function AdminClientsPage() {
   const [onlyNotSet, setOnlyNotSet] = useState(false)
   const [today] = useState(() => toIsoDay(new Date()))
   const [loads, setLoads] = useState(0) // a new or changed assignment can change the hours without a client
+  const [imports, setImports] = useState(0) // the PO card loads its own list: remount it after an import
 
   async function load() {
     setLoads((n) => n + 1)
@@ -87,7 +89,9 @@ export function AdminClientsPage() {
         </>
       )}
 
-      {parties && assignments && <PurchaseOrdersCard parties={parties} assignments={assignments} onLoaded={onPos} />}
+      {parties && assignments && (
+        <PurchaseOrdersCard key={imports} parties={parties} assignments={assignments} onLoaded={onPos} />
+      )}
 
       {parties && (
         <Card>
@@ -138,6 +142,7 @@ export function AdminClientsPage() {
         </Card>
       )}
 
+      {parties && <BulkImport onImported={() => { setImports((n) => n + 1); void load() }} />}
       {parties && <BillableExpensesCard />}
       {parties && <InternalBccCard />}
 

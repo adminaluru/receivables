@@ -5,7 +5,9 @@ Preview: from every profile that names a client, what confirming would create. A
 by name (ignoring case), a contact by email within the client. The client manager becomes a contact
 that can approve; one with no email is added inactive ("needs an email"). An employee with no
 assignment at that client gets one from the profile's assignment dates (engagement type not set,
-for an admin to fill in); with no start date they are listed as skipped. The preview saves nothing.
+for an admin to fill in); with no start date they are listed as skipped. A new client whose name
+is very like an existing one (services/clients.similar_names) carries a "looks like" warning; only
+the same name ignoring case is merged. The preview saves nothing.
 
 Confirm: an admin sends back the preview's token (refused if the profiles or clients changed
 since), everything is created in one transaction with one audit entry, and the company is marked
@@ -29,6 +31,7 @@ from app.schemas import (
     ProfileClientsResult,
 )
 from app.services import activity, audit
+from app.services.clients import similar_names
 from app.services.contacts import normalise
 
 ALREADY_DONE = "The profiles' client details have already been converted"
@@ -63,6 +66,7 @@ def _company(db: Session, company_id: int) -> Company:
 def _plan(db: Session) -> _Plan:
     plan = _Plan()
     existing = {p.name.lower(): p for p in PartyRepository(db).list()}
+    names = [p.name for p in existing.values()]
     profiles = ProfileRepository(db).with_client_details()
     placed = {(a.user_id, a.party_id) for a, _ in AssignmentRepository(db).list_for_users([u.id for _, u in profiles])}
     contacts = ContactRepository(db)
@@ -74,7 +78,8 @@ def _plan(db: Session) -> _Plan:
         if key not in plan.parties:
             plan.parties[key] = ProfileClientParty(name=party.name if party else client,
                                                    address=party.address if party else profile.client_address.strip(),
-                                                   new=party is None)
+                                                   new=party is None,
+                                                   looks_like=[] if party else similar_names(client, names))
             if party is not None:
                 plan.party_ids[key] = party.id
         party_name = plan.parties[key].name

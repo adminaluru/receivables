@@ -230,7 +230,9 @@ def _terms_dict(v: PurchaseOrderVersion) -> dict[str, object]:
 
 
 # ---------------------------------------------------------------- changes
-def create_po(db: Session, actor: User, body: PoIn) -> PoDetailOut:
+def stage_po(db: Session, actor: User, body: PoIn) -> tuple[PurchaseOrder, PurchaseOrderVersion, list[int]]:
+    """Check everything, then stage the PO, its first version, its assignments and the audit entry.
+    Nothing is staged when a check fails. The caller commits (or rolls back)."""
     party = _party(db, body.party_id)
     number = body.number.strip()
     if not number:
@@ -239,18 +241,48 @@ def create_po(db: Session, actor: User, body: PoIn) -> PoDetailOut:
     if repo.find(party.id, number) is not None:
         raise Conflict(f"{party.name} already has PO {number}")
     caps = _caps(body.cap_type, body.cap_minutes, body.cap_cents)
+    if body.end_date < body.start_date:
+        raise InvalidInput("The PO can't end before it starts")
     po = PurchaseOrder(party_id=party.id, number=number, status=PoStatus.OPEN, created_by_email=actor.email)
+    linked = _assignments(db, po, body.assignment_ids, body.start_date, body.end_date)
     repo.stage(po)
     version = _version(po, 1, body.cap_type, caps, body.start_date, body.end_date, body.net_terms_days,
                        body.rate_cents, body.reason, actor)
-    linked = _assignments(db, po, body.assignment_ids, body.start_date, body.end_date)
     repo.stage(version)
     repo.replace_assignments(po.id, linked)
     audit.record_policy(db, actor, AuditAction.PO_CREATED, _label(po, party), po.id, {
         "number": number, "cap_type": body.cap_type, **_terms_dict(version), "start_date": body.start_date.isoformat(),
         "rate_cents": body.rate_cents, "assignment_ids": linked, "reason": version.reason})
+    return po, version, linked
+
+
+def create_po(db: Session, actor: User, body: PoIn) -> PoDetailOut:
+    po, _, _ = stage_po(db, actor, body)
     db.commit()
     return get_po(db, actor, po.id)
+
+
+def cap_overrun_warning(db: Session, po: PurchaseOrder, version: PurchaseOrderVersion, linked: list[int],
+                        today: date) -> str:
+    """For a new PO whose cap is already below the hours approved on its assignments: what that
+    means under the client's overrun_behavior. "" when everything fits."""
+    used = usage(db, po, version, linked).total
+    if not (used.over_minutes or used.over_cents):
+        return ""
+    if version.cap_minutes is not None and used.over_minutes:
+        already, beyond = hours(used.used_minutes + used.over_minutes), hours(used.over_minutes)
+    else:
+        already, beyond = money(used.used_cents + used.over_cents), money(used.over_cents)
+    if overrun_behavior(db, po.party_id, today) == BLOCK:
+        return (f"{already} already used exceed this cap; {beyond} can't be client-confirmed or invoiced "
+                "until the PO is amended")
+    return f"{already} already used exceed this cap; {beyond} will be held until the PO is amended"
+
+
+def staged_flags(db: Session, po: PurchaseOrder, version: PurchaseOrderVersion, linked: list[int],
+                 today: date) -> list[str]:
+    """The terms and rate differences a new PO would open (they keep its invoices from Ready)."""
+    return [f.label for f in _flags(db, po, version, linked, _names(db, linked), today)]
 
 
 def _open(po: PurchaseOrder) -> None:
