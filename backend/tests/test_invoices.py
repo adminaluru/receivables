@@ -12,6 +12,7 @@ from sqlalchemy import text
 from tests.conftest import FAKE_JPEG, make_admin, make_worker, upload
 from tests.test_clients import _party
 from tests.test_purchase_orders import H, _amend, _assign, _po, _work
+from tests.test_time_entries import _line, _put, _submit_and_approve
 
 INV = "/api/admin/invoices"
 SEPT = [date(2026, 9, 6), date(2026, 9, 13), date(2026, 9, 20)]  # weeks wholly in September (Mon–Fri)
@@ -91,6 +92,30 @@ def test_a_period_is_built_once_it_has_ended_with_one_line_per_consultant(client
     assert len(client.get(INV, headers=admin_headers).json()) == 1
 
 
+def test_one_person_one_day_on_two_clients_is_billed_on_two_separate_invoices(client: TestClient,
+                                                                                admin_headers: dict) -> None:
+    """Worked example: 4 h for client A + 4 h for client B on the same day → two invoices, each
+    billing exactly its own 4 h; neither can bill the other's."""
+    _seller(client, admin_headers)
+    uid, h = make_worker(client, admin_headers, "jane@x.com")
+    a_party, b_party = _client(client, admin_headers, "Contoso"), _client(client, admin_headers, "Litware")
+    a, b = _assign(client, admin_headers, uid, a_party, rate=5000), _assign(client, admin_headers, uid, b_party, rate=6000)
+    week = SEPT[0]
+    assert _put(client, h, _line(1, 4, a, week=week), _line(1, 4, b, week=week), week=week).status_code == 200
+    _submit_and_approve(client, admin_headers, h, week)
+
+    [on_a] = _build(client, admin_headers, a_party).json()
+    [on_b] = _build(client, admin_headers, b_party).json()
+    assert on_a["id"] != on_b["id"]
+    lines = {inv["client_name"]: [(x["minutes"], x["amount_cents"]) for x in _get(client, admin_headers, inv["id"])["lines"]]
+             for inv in (on_a, on_b)}
+    assert lines == {"Contoso": [(4 * H, 20_000)], "Litware": [(4 * H, 24_000)]}
+    for inv in (on_a, on_b):
+        _ready_and_submit(client, admin_headers, inv["id"])
+    assert _build(client, admin_headers, a_party).status_code == 409  # nothing of either left to bill again
+    assert _build(client, admin_headers, b_party).status_code == 409
+
+
 def test_one_invoice_per_po_and_one_for_hours_without_a_po(client: TestClient, admin_headers: dict) -> None:
     s = _setup(client, admin_headers)
     uid2, h2 = make_worker(client, admin_headers, "sam@x.com")
@@ -134,7 +159,6 @@ def test_a_period_not_fully_confirmed_needs_a_reason(client: TestClient, admin_h
 
 def test_unapproved_hours_make_a_period_partial(client: TestClient, admin_headers: dict) -> None:
     s = _setup(client, admin_headers)
-    from tests.test_time_entries import _line, _put
     assert _put(client, s["h"], _line(1, 8, s["a"], week=date(2026, 9, 27)), week=date(2026, 9, 27)).status_code == 200
     r = _build(client, admin_headers, s["party"])
     assert r.status_code == 409 and "1 day with hours not approved yet" in r.json()["detail"]

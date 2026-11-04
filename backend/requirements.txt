@@ -26,6 +26,9 @@ cryptography==50.0.2     # bank details encrypted at rest (INVOICE_BANK_KEY)
 # --- Bulk import ---
 openpyxl==3.1.5          # the Excel import template and workbook (Phase 3 Step 10)
 
+# --- Demo seed ---
+freezegun==1.5.1         # scripts/seed.py runs each past step of the billing month on that day's clock
+
 # --- Agents ---
 langchain==1.4.3
 langchain-core==1.6.7
