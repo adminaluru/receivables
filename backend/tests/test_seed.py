@@ -2,6 +2,7 @@
 app has, deterministic, and never touching Kalven."""
 import json
 from datetime import date, timedelta
+from collections import Counter
 
 import pytest
 from fastapi.testclient import TestClient
@@ -24,8 +25,8 @@ def development(client: TestClient, monkeypatch: pytest.MonkeyPatch):
 def _fingerprint() -> list[tuple]:
     """What the seed produced, without ids or timestamps."""
     from app.db import session_factory
-    from app.models import (Advance, Assignment, AssignmentBillRate, Company, Party, PolicyVersion, Receipt, TimeEntry,
-                            TimesheetSubmission, User)
+    from app.models import (Advance, Assignment, AssignmentBillRate, Company, Invoice, Party, Payment, PolicyVersion,
+                            Receipt, TimeEntry, TimesheetSubmission, User)
     with session_factory()() as db:
         users = {u.id: u.email for u in db.scalars(select(User).where(User.email.like("%.example")))}
         parties = {p.id: p.name for p in db.scalars(select(Party))}
@@ -51,6 +52,11 @@ def _fingerprint() -> list[tuple]:
                         str(assignments.get(v.assignment_id)), v.version, v.effective_from.isoformat(),
                         json.dumps(v.values, sort_keys=True))
                        for v in db.scalars(select(PolicyVersion)) if slugs[v.company_id] != "kalven")
+        rows += sorted(("invoice", slugs[i.company_id], parties[i.party_id], i.period_start.isoformat(), i.status,
+                        str(i.number), i.total_cents, str(i.invoice_date), str(i.due_date), str(i.received_on))
+                       for i in db.scalars(select(Invoice)) if slugs[i.company_id] != "kalven")
+        rows += sorted(("payment", slugs[p.company_id], parties[p.party_id], p.received_on.isoformat(), p.amount_cents)
+                       for p in db.scalars(select(Payment)) if slugs[p.company_id] != "kalven")
         return rows
 
 
@@ -187,3 +193,73 @@ def test_seeds_varied_policies_and_day_types(client: TestClient, development) ->
 
             types = {e.entry_type for e in db.scalars(select(TimeEntry).where(TimeEntry.company_id == company.id))}
             assert types == {"work", "holiday", "time_off"}
+
+
+# ------------------------------------------------------------------ Phase 3 Step 12: the billing month
+@pytest.mark.parametrize("today", ["2026-11-04", "2026-11-01", "2026-03-04"])
+def test_seeds_a_full_billing_month_whatever_day_it_runs(client: TestClient, development, today: str) -> None:
+    """The last full month confirmed and invoiced in both companies. Nov 4: the brief's dates;
+    Nov 1: a Sunday that starts a month (only today is after the billing month); Mar 4: a February
+    of exactly four weeks, too short for 162 h without overtime (160 h, the PO 2 h short of it)."""
+    from freezegun import freeze_time
+
+    from app.db import session_factory
+    from app.models import Company, TimesheetSubmission
+    from scripts import seed
+    with freeze_time(f"{today} 14:00:00"):  # 8:00 or 9:00 in Chicago
+        assert seed.main([]) == 0
+    run_day = date.fromisoformat(today)
+    month_hours = 160 if today == "2026-03-04" else 162
+
+    for owner, prefix in ((NW_OWNER, ""), (BP_OWNER, "BP-")):
+        h = login(client, owner, seed.SEED_PASSWORD)
+        listed = client.get("/api/admin/invoices", headers=h).json()
+        by_client: dict[str, list[dict]] = {}
+        for i in listed:
+            by_client.setdefault(i["client_name"], []).append(i)
+        assert all(i["number"].startswith(prefix) for i in listed if i["number"])
+
+        # Fabrikam: the cap billed, 2 h held; +2 h amended into a supplementary invoice; Net 45 from receipt
+        [main] = [i for i in by_client["Fabrikam Logistics"] if i["supplements_invoice_id"] is None]
+        [extra] = [i for i in by_client["Fabrikam Logistics"] if i["supplements_invoice_id"] == main["id"]]
+        assert (main["total_cents"], main["held_cents"]) == ((month_hours - 2) * 5000, 2 * 5000)
+        assert (extra["total_cents"], extra["held_cents"], extra["status"]) == (10000, 0, "submitted")
+        assert main["received_on"] and date.fromisoformat(main["due_date"]) == \
+            date.fromisoformat(main["received_on"]) + timedelta(days=45)
+        assert (extra["received_on"], extra["due_date"]) == (None, None)  # no receipt date yet: no due date
+        assert main["paid_cents"] == 500_000 and main["balance_cents"] == main["total_cents"] - 500_000
+        assert main["display_status"] in ("partially_paid", "overdue")
+        if today == "2026-11-04":  # the brief's worked example, to the day
+            assert (main["period_start"], main["invoice_date"], main["received_on"], main["due_date"]) == (
+                "2026-10-01", "2026-11-01", "2026-11-03", "2026-12-18")
+            assert (main["total_cents"], extra["total_cents"]) == (800_000, 10_000)
+
+        # Contoso: an expired week, a rejected one resubmitted under its number, paid weeks, 2 h held
+        contoso = by_client["Contoso Health"]
+        statuses = Counter(i["display_status"] for i in contoso)
+        assert statuses["expired"] == 1 and statuses["paid"] >= 2, statuses
+        assert sum(i["held_cents"] for i in contoso) == 2 * 7000
+        resubmitted = [d for d in (client.get(f"/api/admin/invoices/{i['id']}", headers=h).json() for i in contoso)
+                       if len(d["submissions"]) == 2]
+        assert len(resubmitted) == 1
+        assert resubmitted[0]["submissions"][0]["number"] == resubmitted[0]["submissions"][1]["number"]
+        assert resubmitted[0]["status"] == "submitted"
+        payments = client.get("/api/admin/payments", headers=h).json()
+        assert any(p["client_name"] == "Contoso Health" and len(p["allocations"]) == 2 for p in payments)
+
+        # Litware: every half month invoiced, none paid, the oldest overdue
+        litware = by_client["Litware Bank"]
+        assert len(litware) == 4 and all(i["paid_cents"] == 0 for i in litware)
+        assert any(i["display_status"] == "overdue" for i in litware)
+
+        # nothing dated after the day it ran; the month's invoices dated after it ended
+        assert all(date.fromisoformat(i["invoice_date"]) <= run_day for i in listed if i["invoice_date"])
+        assert all(date.fromisoformat(i["invoice_date"]) > date.fromisoformat(i["period_end"])
+                   for i in listed if i["invoice_date"])
+
+    with session_factory()() as db:  # the in-progress stories exist even on the 1st
+        for slug in seed.SEED_SLUGS:
+            company_id = db.scalar(select(Company.id).where(Company.slug == slug))
+            found = {s.status for s in db.scalars(select(TimesheetSubmission).where(
+                TimesheetSubmission.company_id == company_id))}
+            assert {"approved", "submitted", "returned"} <= found, (slug, found)
