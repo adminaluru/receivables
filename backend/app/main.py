@@ -6,6 +6,7 @@ Layers:  routers (HTTP)  →  services (use cases)  →  repositories (SQLAlchem
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -53,6 +54,23 @@ def database_login_problems(s: Settings) -> list[str]:
     return problems
 
 
+_LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
+
+
+def app_base_url_problem(base_url: str) -> str | None:
+    """Every link in an email is APP_BASE_URL + a path (notifications._link). Outside development it
+    must be set, https, and not a local address, so no email ever points at someone's laptop."""
+    parts = urlsplit(base_url.strip())
+    host = (parts.hostname or "").lower()
+    if not base_url.strip():
+        return "APP_BASE_URL is not set: emails would go out without links"
+    if parts.scheme != "https" or not host:
+        return "APP_BASE_URL must be an https:// address"
+    if host in _LOCAL_HOSTS or host.endswith(".localhost") or host.startswith("127."):
+        return f"APP_BASE_URL points at this machine ({host})"
+    return None
+
+
 def _startup_checks() -> None:
     s = get_settings()
     if s.jwt_secret in _INSECURE_SECRETS or len(s.jwt_secret) < 32:
@@ -69,6 +87,9 @@ def _startup_checks() -> None:
         if problems:
             raise RuntimeError("Refusing to start outside development: " + "; ".join(problems)
                                + ". Fix the database logins in backend/.env.")
+        problem = app_base_url_problem(s.app_base_url)
+        if problem:
+            raise RuntimeError(f"Refusing to start outside development: {problem}. Fix it in backend/.env.")
     elif app_url == db_url and db_url.get_backend_name() != "sqlite":
         logger.warning("APP_DB_USER is not set: the app connects with the admin login %s, which skips "
                        "row-level security. Set APP_DB_USER / APP_DB_PASSWORD in backend/.env.", db_url.username)

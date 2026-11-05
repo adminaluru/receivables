@@ -1,5 +1,6 @@
 """Hardening for a public URL (P4-06): startup guards, API docs and security headers outside
 development. The startup checks only read settings; no database needed for them."""
+import re
 from pathlib import Path
 
 import pytest
@@ -7,9 +8,10 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app import config
+from tests.conftest import capture_mail
 from app.config import Settings
 from app.frontend import mount_frontend
-from app.main import _startup_checks, api_docs, database_login_problems
+from app.main import _startup_checks, api_docs, app_base_url_problem, database_login_problems
 from app.security_headers import add_security_headers
 
 ADMIN_PASSWORD = "Adm1n-Str0ng-Pass"
@@ -27,7 +29,7 @@ def production(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """A complete, valid production configuration; tests break one setting at a time."""
     env = {"APP_ENV": "production", "JWT_SECRET": "x" * 40, "DATABASE_URL": "",
            "POSTGRES_DB": "hourwisely", "POSTGRES_USER": "hw_admin", "POSTGRES_PASSWORD": ADMIN_PASSWORD,
-           "APP_DB_USER": "hw_app", "APP_DB_PASSWORD": APP_PASSWORD,
+           "APP_DB_USER": "hw_app", "APP_DB_PASSWORD": APP_PASSWORD, "APP_BASE_URL": "https://demo.example.com",
            "UPLOAD_DIR": str(tmp_path / "uploads"), "CHECKPOINT_DB_PATH": str(tmp_path / "ckpt.db")}
     for name, value in env.items():
         monkeypatch.setenv(name, value)
@@ -128,3 +130,37 @@ def test_the_built_ui_carries_the_headers_too(tmp_path: Path, monkeypatch: pytes
     assert page.status_code == 200 and page.headers["referrer-policy"] == "no-referrer"
     assert "content-security-policy" in page.headers and "strict-transport-security" in page.headers
     config.get_settings.cache_clear()
+
+
+# ------------------------------------------------------------- email links
+@pytest.mark.parametrize("base_url", ["", "  ", "http://demo.example.com", "demo.example.com", "https://",
+                                      "https://localhost:5173", "https://127.0.0.1", "https://127.0.1.1:8000",
+                                      "https://[::1]", "https://0.0.0.0", "https://app.localhost", "https://LOCALHOST"])
+def test_a_missing_or_local_app_base_url_refuses_to_start(production: pytest.MonkeyPatch, base_url: str) -> None:
+    assert app_base_url_problem(base_url)
+    with pytest.raises(RuntimeError, match="APP_BASE_URL"):
+        _start(production, APP_BASE_URL=base_url)
+
+
+@pytest.mark.parametrize("base_url", ["https://demo.hourwisely.com", "https://demo.hourwisely.com/"])
+def test_a_public_https_app_base_url_starts(production: pytest.MonkeyPatch, base_url: str) -> None:
+    _start(production, APP_BASE_URL=base_url)
+
+
+def test_development_allows_a_local_app_base_url(production: pytest.MonkeyPatch) -> None:
+    _start(production, APP_ENV="development", APP_BASE_URL="http://localhost:5173")
+
+
+def test_email_links_use_app_base_url_and_never_localhost(client: TestClient, admin_headers: dict,
+                                                          monkeypatch: pytest.MonkeyPatch) -> None:
+    """A client approval request (the email whose link a stranger clicks): every link in it is
+    APP_BASE_URL + a path."""
+    from tests.test_client_approvals import CA, _setup
+    s = _setup(client, admin_headers, monkeypatch)
+    monkeypatch.setenv("APP_BASE_URL", "https://demo.example.com/")
+    config.get_settings.cache_clear()
+    with capture_mail() as sent:
+        assert client.post(CA, headers=admin_headers, json=s["range"]).status_code == 201
+    links = [link for mail in sent for link in re.findall(r"https?://\S+", mail["body"])]
+    assert links and all(link.startswith("https://demo.example.com/approve/") for link in links)
+    assert not any(local in mail["body"] for mail in sent for local in ("localhost", "127.0.0.1"))
