@@ -3,7 +3,7 @@
 // client, type, hours and note (e.g. 4h for one client + 4h for another). Shows pay from the
 // user's hourly and OT rates. The regular/OT split and all pay maths happen on the backend, on
 // each day's total.
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import { Fragment, useRef, useState } from 'react'
 import type { ChangeEvent } from 'react'
 import {
   Alert, Button, Card, CardContent, Dialog, DialogActions, DialogContent, DialogTitle, Divider, IconButton, MenuItem,
@@ -14,6 +14,7 @@ import AttachFileIcon from '@mui/icons-material/AttachFile'
 import CloseIcon from '@mui/icons-material/Close'
 import { useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
+import { useLoad } from '../api/useLoad'
 import type {
   EntryType, MyAssignmentOut, RateStatus, TimeEntryIn, TimesheetDay, TimesheetHistoryRow, TimesheetSubmission,
   TimesheetWeek,
@@ -92,11 +93,28 @@ export function TimesheetPage() {
   const [params] = useSearchParams()
   // Opens on ?week= when linked from Notifications, otherwise on this week.
   const [day, setDay] = useState(() => weekFromLink(params.get('week')) ?? toIsoDay(new Date()))
-  const [week, setWeek] = useState<TimesheetWeek | null>(null)
-  const [assignments, setAssignments] = useState<MyAssignmentOut[]>([])
+  const [today] = useState(() => toIsoDay(new Date()))
+  // The week and the person's assignments; `loaded` marks each fetch, so the editable rows are
+  // rebuilt from a fresh load but not when an action's response replaces the week.
+  const weekLoad = useLoad(async () => {
+    const [w, mine] = await Promise.all([api.myTimesheet(day), api.myAssignments()])
+    return { week: w, assignments: mine, loaded: {} }
+  }, [day], 'Could not load the timesheet')
+  const week = weekLoad.data?.week ?? null
+  const assignments = weekLoad.data?.assignments ?? []
+  const loadError = weekLoad.error
+  const loadWeek = weekLoad.reload
+  const setWeek = (w: TimesheetWeek) => weekLoad.setData((x) => x && { ...x, week: w })
   const [lines, setLines] = useState<Line[]>([])
-  const [history, setHistory] = useState<TimesheetHistoryRow[]>([])
-  const [loadError, setLoadError] = useState('')
+  const [linesFrom_, setLinesFrom] = useState<object | null>(null)
+  if (weekLoad.data && weekLoad.data.loaded !== linesFrom_) {
+    setLinesFrom(weekLoad.data.loaded)
+    setLines(linesFrom(weekLoad.data.week, weekLoad.data.assignments))
+  }
+  // History is secondary: the week grid still works without it.
+  const historyLoad = useLoad(() => api.myTimesheetHistory().catch(() => [] as TimesheetHistoryRow[]), [])
+  const history = historyLoad.data ?? []
+  const loadHistory = historyLoad.reload
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
@@ -104,33 +122,9 @@ export function TimesheetPage() {
   const [submitOpen, setSubmitOpen] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
 
-  const loadWeek = useCallback(async () => {
-    setLoadError('')
-    try {
-      const [w, mine] = await Promise.all([api.myTimesheet(day), api.myAssignments()])
-      setAssignments(mine)
-      setWeek(w)
-      setLines(linesFrom(w, mine))
-    } catch (e) {
-      setLoadError(e instanceof Error ? e.message : 'Could not load the timesheet')
-    }
-  }, [day])
-
-  const loadHistory = useCallback(async () => {
-    try {
-      setHistory(await api.myTimesheetHistory())
-    } catch {
-      setHistory([]) // history is secondary; the week grid still works without it
-    }
-  }, [])
-
-  useEffect(() => { void loadWeek() }, [loadWeek])
-  useEffect(() => { void loadHistory() }, [loadHistory])
-
   if (loadError) return <Alert severity="error" action={<Button onClick={loadWeek}>Retry</Button>}>{loadError}</Alert>
   if (!week) return <Skeleton variant="rounded" height={420} />
 
-  const today = toIsoDay(new Date())
   const dayOf = new Map(week.days.map((d) => [d.work_date, d]))
   const editableDay = (workDate: string) => !dayOf.get(workDate)?.locked
   const editableLines = lines.filter((l) => editableDay(l.work_date))
@@ -206,7 +200,6 @@ export function TimesheetPage() {
     if (dirty && !window.confirm('Discard unsaved hours for this week?')) return
     setNotice('')
     setError('')
-    setWeek(null)
     setDay(newDay)
   }
 
@@ -564,21 +557,11 @@ export function TimesheetPage() {
 /** The user's pay rates: the admin-approved ones (used for pay), and a form to request new ones.
  *  A request waits for the admin; until then the approved rates stay in force. */
 function PayRatesCard({ onChanged }: { onChanged: () => void }) {
-  const [status, setStatus] = useState<RateStatus | null>(null)
+  const { data: status, setData: setStatus, error, setError } = useLoad(api.myRates, [], 'Could not load pay rates')
   const [hourly, setHourly] = useState('')
   const [overtime, setOvertime] = useState('')
-  const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
-
-  const load = useCallback(async () => {
-    try {
-      setStatus(await api.myRates())
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not load pay rates')
-    }
-  }, [])
-  useEffect(() => { void load() }, [load])
 
   const hourlyCents = inputToCents(hourly)
   const overtimeCents = inputToCents(overtime)

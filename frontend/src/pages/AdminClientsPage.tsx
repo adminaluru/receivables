@@ -2,7 +2,7 @@
 // card per assignment with its PO usage ring (components/AssignmentBoard.tsx); the purchase orders;
 // then the clients, each linking to its client page (contacts, recipients, POs and assignments).
 // Admins and the owner only: employees never see bill rates or the margin.
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useState } from 'react'
 import {
   Alert, Button, Card, CardContent, Chip, FormControlLabel, LinearProgress, Link, Stack, Switch, Table, TableBody,
   TableCell, TableContainer, TableHead, TableRow, Typography,
@@ -10,7 +10,8 @@ import {
 import AddIcon from '@mui/icons-material/Add'
 import { Link as RouterLink } from 'react-router-dom'
 import { api } from '../api/client'
-import type { Assignment, Party, PoOut, UserOut } from '../api/types'
+import { useLoad } from '../api/useLoad'
+import type { Assignment, Party, PoOut } from '../api/types'
 import { AssignmentBoard } from '../components/AssignmentBoard'
 import { BillableExpensesCard } from '../components/BillableExpensesCard'
 import { BulkImport } from '../components/BulkImport'
@@ -23,14 +24,15 @@ import { UnassignedHoursCard } from '../components/UnassignedHoursCard'
 import { PARTY_TYPES } from '../utils/clients'
 import { toIsoDay } from '../utils/format'
 
-const message = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback)
-
 export function AdminClientsPage() {
-  const [parties, setParties] = useState<Party[] | null>(null)
-  const [assignments, setAssignments] = useState<Assignment[] | null>(null)
+  const { data, error, setError, reload } = useLoad(async () => {
+    const [parties, assignments, users] = await Promise.all([api.parties(), api.assignments(), api.listUsers()])
+    return { parties, assignments, people: users.filter((x) => x.role === 'user') }
+  }, [], 'Could not load clients')
+  const parties = data?.parties ?? null
+  const assignments = data?.assignments ?? null
+  const people = data?.people ?? []
   const [pos, setPos] = useState<PoOut[]>([])
-  const [people, setPeople] = useState<UserOut[]>([])
-  const [error, setError] = useState('')
   const [editingParty, setEditingParty] = useState<Party | 'new' | null>(null)
   const [editingAssignment, setEditingAssignment] = useState<Assignment | 'new' | null>(null)
   const [rates, setRates] = useState<Assignment | null>(null)
@@ -41,17 +43,8 @@ export function AdminClientsPage() {
 
   async function load() {
     setLoads((n) => n + 1)
-    try {
-      const [p, a, u] = await Promise.all([api.parties(), api.assignments(), api.listUsers()])
-      setParties(p)
-      setAssignments(a)
-      setPeople(u.filter((x) => x.role === 'user'))
-    } catch (e) {
-      setError(message(e, 'Could not load clients'))
-    }
+    await reload()
   }
-
-  useEffect(() => { void load() }, [])
   const onPos = useCallback((p: PoOut[]) => setPos(p), [])
 
   const names = new Map((parties ?? []).map((p) => [p.id, p.name]))

@@ -1,6 +1,6 @@
 // Account management for admins and the owner. Only actions the signed-in role may perform
 // are shown (auth/roles.ts mirrors backend/app/permissions.py); the server enforces every rule.
-import { useCallback, useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import {
   Alert, Box, Button, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, LinearProgress,
@@ -9,8 +9,9 @@ import {
 import ContentCopyIcon from '@mui/icons-material/ContentCopy'
 import { Link as RouterLink } from 'react-router-dom'
 import { api } from '../api/client'
+import { useLoad } from '../api/useLoad'
 import type { AccountWithPassword, AccountListItem } from '../api/types'
-import { useAuth } from '../auth/AuthContext'
+import { useAuth } from '../auth/useAuth'
 import { can, ROLE_LABEL } from '../auth/roles'
 import { PageHeader } from '../components/PageHeader'
 
@@ -29,9 +30,12 @@ interface Pending {
 
 export function AdminUsersPage() {
   const { user: me } = useAuth()
-  const [users, setUsers] = useState<AccountListItem[] | null>(null)
-  const [admins, setAdmins] = useState<AccountListItem[] | null>(null)
-  const [error, setError] = useState('')
+  const { data, error, setError, reload: load } = useLoad(async () => {
+    const [users, admins] = await Promise.all([api.listUsers(), api.listAdmins()])
+    return { users, admins }
+  }, [], 'Could not load accounts')
+  const users = data?.users ?? null
+  const admins = data?.admins ?? null
   const [notice, setNotice] = useState('')
   const [createKind, setCreateKind] = useState<Kind | null>(null)
   const [editing, setEditing] = useState<AccountListItem | null>(null)
@@ -39,16 +43,6 @@ export function AdminUsersPage() {
   const [issued, setIssued] = useState<{ title: string; result: AccountWithPassword } | null>(null)
   const [pending, setPending] = useState<Pending | null>(null)
 
-  const load = useCallback(async () => {
-    try {
-      const [u, a] = await Promise.all([api.listUsers(), api.listAdmins()])
-      setUsers(u)
-      setAdmins(a)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not load accounts')
-    }
-  }, [])
-  useEffect(() => { void load() }, [load])
 
   if (!me) return null
   const isOwner = me.role === 'owner'

@@ -1,16 +1,18 @@
 // Pieces shared by the payment screens (Phase 3 Step 8): the status chip, the Record payment dialog
 // (allocates to the client's open invoices, oldest due first, partial amounts allowed; what is left
 // stays unapplied) and the aging table. Step 9 brings the screens to the board designs.
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
   Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Grid, LinearProgress, MenuItem, Stack,
   Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography,
 } from '@mui/material'
 import { api } from '../api/client'
-import type { AgingOut, InvoiceOut, ClientPaymentMethod, Party, PaymentOut } from '../api/types'
+import { useLoad } from '../api/useLoad'
+import type { AgingOut, ClientPaymentMethod, InvoiceOut, PaymentOut } from '../api/types'
 import { centsToInput, formatMinutes, formatMoney, formatMoneyShort, inputToCents, toIsoDay } from '../utils/format'
 import { agingRamp, font } from '../tokens'
 import { PAYMENT_METHOD, invoiceName, message, payable } from '../utils/invoices'
+import { useOpened } from './useOpened'
 
 export function PaymentStatusChip({ payment }: { payment: PaymentOut }) {
   if (payment.status === 'void') return <Chip size="small" variant="outlined" label="Void" />
@@ -38,33 +40,36 @@ export function RecordPaymentDialog({ open, partyId, invoiceId, replaces, onClos
   open: boolean, partyId?: number, invoiceId?: number, replaces?: PaymentOut | null,
   onClose: () => void, onSaved: (p: PaymentOut) => void
 }) {
-  const [parties, setParties] = useState<Party[]>([])
-  const [invoices, setInvoices] = useState<InvoiceOut[] | null>(null)
+  // Loaded each time it opens: the clients (not sub-vendors) and the invoices.
+  const loaded = useLoad(async () => {
+    if (!open) return null
+    const [parties, invoices] = await Promise.all([api.parties(), api.invoices()])
+    return { parties: parties.filter((x) => x.type !== 'sub_vendor'), invoices }
+  }, [open], 'Could not load the clients and invoices')
+  const parties = loaded.data?.parties ?? []
+  const invoices = loaded.data?.invoices ?? null
   const [party, setParty] = useState<number | ''>('')
-  const [receivedOn, setReceivedOn] = useState(() => toIsoDay(new Date()))
+  const [today] = useState(() => toIsoDay(new Date()))
+  const [receivedOn, setReceivedOn] = useState(today)
   const [amount, setAmount] = useState('')
   const [method, setMethod] = useState<ClientPaymentMethod>('ach')
   const [reference, setReference] = useState('')
   const [note, setNote] = useState('')
   const [split, setSplit] = useState<Record<number, string>>({})
-  const [error, setError] = useState('')
+  const [failed, setError] = useState('')
+  const error = failed || loaded.error
   const [busy, setBusy] = useState(false)
 
-  useEffect(() => {
-    if (!open) return
+  if (useOpened(open)) {
     setError('')
     setParty(replaces?.party_id ?? partyId ?? '')
-    setReceivedOn(replaces?.received_on ?? toIsoDay(new Date()))
+    setReceivedOn(replaces?.received_on ?? today)
     setAmount(replaces ? centsToInput(replaces.amount_cents) : '')
     setMethod(replaces?.method ?? 'ach')
     setReference(replaces?.reference ?? '')
     setNote('')
     setSplit({})
-    setInvoices(null)
-    Promise.all([api.parties(), api.invoices()])
-      .then(([p, i]) => { setParties(p.filter((x) => x.type !== 'sub_vendor')); setInvoices(i) })
-      .catch((e) => setError(message(e, 'Could not load the clients and invoices')))
-  }, [open, partyId, replaces])
+  }
 
   const open_ = useMemo(() => payable((invoices ?? []).filter((i) => i.party_id === party)), [invoices, party])
   const cents = inputToCents(amount) ?? 0

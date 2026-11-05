@@ -1,6 +1,6 @@
 // Admin reviews one submission: the days it covers, hours and pay as submitted, the attached files
 // that back them up, and Approve / Send back (with a comment the user will see).
-import { useCallback, useEffect, useState } from 'react'
+import { useState } from 'react'
 import {
   Alert, Button, Card, CardContent, Dialog, DialogActions, DialogContent, DialogTitle, Divider, LinearProgress, Stack,
   TextField, Typography,
@@ -9,6 +9,7 @@ import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import { useNavigate, useParams } from 'react-router-dom'
 import { api } from '../api/client'
 import type { TimesheetReview } from '../api/types'
+import { useLoad } from '../api/useLoad'
 import { HoursStat, MoneyStat, TimesheetStatusChip } from '../components/common'
 import { PageHeader } from '../components/PageHeader'
 import { ScreenshotGallery } from '../components/ScreenshotGallery'
@@ -19,20 +20,12 @@ const formatWhen = (iso: string) => new Date(iso).toLocaleString('en-US', { date
 export function AdminTimesheetReviewPage() {
   const submissionId = Number(useParams().submissionId)
   const navigate = useNavigate()
-  const [review, setReview] = useState<TimesheetReview | null>(null)
-  const [error, setError] = useState('')
+  const { data: review, setData: setReview, error, setError } = useLoad(() => api.timesheetReview(submissionId),
+    [submissionId])
   const [busy, setBusy] = useState(false)
   const [returnOpen, setReturnOpen] = useState(false)
   const [comment, setComment] = useState('')
 
-  const load = useCallback(async () => {
-    try {
-      setReview(await api.timesheetReview(submissionId))
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not load')
-    }
-  }, [submissionId])
-  useEffect(() => { void load() }, [load])
 
   async function decide(action: () => Promise<TimesheetReview>) {
     setBusy(true)

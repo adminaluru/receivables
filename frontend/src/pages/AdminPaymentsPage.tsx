@@ -13,7 +13,9 @@ import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
 import ExpandLessIcon from '@mui/icons-material/ExpandLess'
 import { Link as RouterLink } from 'react-router-dom'
 import { api } from '../api/client'
-import type { AgingOut, AllocationOut, InvoiceOut, PaymentOut } from '../api/types'
+import { useLoad } from '../api/useLoad'
+import { useOpened } from '../components/useOpened'
+import type { AgingOut, AllocationOut, PaymentOut } from '../api/types'
 import { AgingTable, PaymentStatusChip, RecordPaymentDialog } from '../components/PaymentParts'
 import { PageHeader } from '../components/PageHeader'
 import { StageStrip } from '../components/BoardParts'
@@ -37,7 +39,7 @@ function ReasonDialog({ title, action, open, onClose, onConfirm }: {
   title: string, action: string, open: boolean, onClose: () => void, onConfirm: (reason: string) => void
 }) {
   const [reason, setReason] = useState('')
-  useEffect(() => { if (open) setReason('') }, [open])
+  if (useOpened(open)) setReason('')
   return (
     <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
       <DialogTitle>{title}</DialogTitle>
@@ -59,23 +61,18 @@ function ReasonDialog({ title, action, open, onClose, onConfirm }: {
 function AllocateDialog({ payment, onClose, onSaved }: {
   payment: PaymentOut | null, onClose: () => void, onSaved: (p: PaymentOut) => void
 }) {
-  const [invoices, setInvoices] = useState<InvoiceOut[] | null>(null)
   const [split, setSplit] = useState<Record<number, string>>({})
-  const [error, setError] = useState('')
-  useEffect(() => {
-    if (!payment) return
-    setInvoices(null)
-    setSplit({})
-    setError('')
-    api.invoices().then((all) => {
-      const rows = payable(all.filter((i) => i.party_id === payment.party_id && i.currency === payment.currency))
-      setInvoices(rows)
-      let left = payment.unapplied_cents
-      const filled: Record<number, string> = {}
-      rows.forEach((i) => { const take = Math.min(left, i.balance_cents); filled[i.id] = take > 0 ? centsToInput(take) : ''; left -= take })
-      setSplit(filled)
-    }).catch((e) => setError(message(e, 'Could not load the invoices')))
-  }, [payment])
+  // The client's payable invoices in the payment's currency, with what is unapplied spread oldest first.
+  const { data: invoices, error, setError } = useLoad(async () => {
+    if (!payment) return null
+    const all = await api.invoices()
+    const rows = payable(all.filter((i) => i.party_id === payment.party_id && i.currency === payment.currency))
+    let left = payment.unapplied_cents
+    const filled: Record<number, string> = {}
+    rows.forEach((i) => { const take = Math.min(left, i.balance_cents); filled[i.id] = take > 0 ? centsToInput(take) : ''; left -= take })
+    setSplit(filled)
+    return rows
+  }, [payment?.id, payment?.unapplied_cents], 'Could not load the invoices')
   if (!payment) return null
   const allocations = (invoices ?? []).map((i) => ({ invoice_id: i.id, amount_cents: inputToCents(split[i.id] ?? '') ?? 0 }))
     .filter((a) => a.amount_cents > 0)

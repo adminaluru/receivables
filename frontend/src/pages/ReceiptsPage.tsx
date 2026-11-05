@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useState } from 'react'
 import {
   Alert, Button, Card, LinearProgress, Stack, Tab, Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
   Tabs, Typography,
@@ -6,6 +6,7 @@ import {
 import { Link as RouterLink } from 'react-router-dom'
 import { api } from '../api/client'
 import type { ReceiptOut } from '../api/types'
+import { useLoad } from '../api/useLoad'
 import { StatusChip, SubmittedChip } from '../components/common'
 import { PageHeader } from '../components/PageHeader'
 import { formatCents, formatDay } from '../utils/format'
@@ -13,18 +14,8 @@ import { formatCents, formatDay } from '../utils/format'
 type Filter = 'attention' | 'unsubmitted' | 'submitted' | 'all'
 
 export function ReceiptsPage() {
-  const [receipts, setReceipts] = useState<ReceiptOut[] | null>(null)
-  const [error, setError] = useState('')
+  const { data: receipts, error, setError, reload: load } = useLoad(api.listReceipts, [])
   const [filter, setFilter] = useState<Filter>('attention')
-
-  const load = useCallback(async () => {
-    try {
-      setReceipts(await api.listReceipts())
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not load')
-    }
-  }, [])
-  useEffect(() => { void load() }, [load])
 
   async function remove(r: ReceiptOut) {
     if (!window.confirm('Delete this receipt? This cannot be undone.')) return

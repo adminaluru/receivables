@@ -3,7 +3,7 @@ import type { FormEvent } from 'react'
 import { Alert, Button, Stack, TextField, Typography } from '@mui/material'
 import { Navigate, useNavigate } from 'react-router-dom'
 import { api } from '../api/client'
-import { useAuth } from '../auth/AuthContext'
+import { useAuth } from '../auth/useAuth'
 import { homeFor } from '../auth/roles'
 import { AuthShell } from '../components/AuthShell'
 

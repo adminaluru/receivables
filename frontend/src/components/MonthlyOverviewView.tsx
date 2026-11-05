@@ -2,7 +2,7 @@
 // view of a user. Hours and money have different units, so they get separate charts (never a dual
 // axis). Every week of the month is always drawn — on day one the charts are empty frames that
 // fill in as the user logs.
-import { useCallback, useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { Alert, Box, Button, Card, CardContent, IconButton, Skeleton, Stack, Table, TableBody, TableCell,
   TableContainer, TableFooter, TableHead, TableRow, Typography } from '@mui/material'
@@ -10,6 +10,7 @@ import ChevronLeftIcon from '@mui/icons-material/ChevronLeft'
 import ChevronRightIcon from '@mui/icons-material/ChevronRight'
 import { Link as RouterLink } from 'react-router-dom'
 import type { AdvanceSummary, MonthlyOverview, OverviewWeek } from '../api/types'
+import { useLoad } from '../api/useLoad'
 import { HBarList } from './Charts'
 import { ChartLegend, DonutChart, StackedColumnChart } from './OverviewCharts'
 import { CHART } from '../utils/chartColors'
@@ -56,25 +57,14 @@ interface Props {
 }
 
 export function MonthlyOverviewView({ load, forAdmin = false, advances }: Props) {
-  const [day, setDay] = useState(() => toIsoDay(new Date()))
-  const [data, setData] = useState<MonthlyOverview | null>(null)
-  const [error, setError] = useState('')
+  const [today] = useState(() => toIsoDay(new Date()))
+  const [day, setDay] = useState(today)
+  const { data, error, reload: fetchMonth } = useLoad(() => load(day), [load, day], 'Could not load the overview')
   const [showTable, setShowTable] = useState(false)
-
-  const fetchMonth = useCallback(async () => {
-    setError('')
-    try {
-      setData(await load(day))
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not load the overview')
-    }
-  }, [load, day])
-  useEffect(() => { void fetchMonth() }, [fetchMonth])
 
   if (error) return <Alert severity="error" action={<Button onClick={fetchMonth}>Retry</Button>}>{error}</Alert>
   if (!data) return <Skeleton variant="rounded" height={520} />
 
-  const today = toIsoDay(new Date())
   const isCurrentMonth = today >= data.month_start && today <= data.month_end
   const nothingYet = data.total_minutes === 0 && data.expense_cents === 0
   const isThisWeek = (w: OverviewWeek) => today >= w.week_start && today <= w.week_end

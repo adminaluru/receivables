@@ -1,7 +1,7 @@
 // Everything the employee has sent or started — timesheets, expenses, advances, pay rates — with
 // where it stands and whose move it is, so they can review it all in one place and then act.
 // The feed is built on the server from the same records the other pages show.
-import { useCallback, useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { ReactElement } from 'react'
 import {
   Alert, Box, Button, Card, CardContent, Chip, Skeleton, Stack, Tab, Tabs, Typography,
@@ -12,6 +12,7 @@ import ReceiptLongOutlinedIcon from '@mui/icons-material/ReceiptLongOutlined'
 import ScheduleOutlinedIcon from '@mui/icons-material/ScheduleOutlined'
 import { Link as RouterLink } from 'react-router-dom'
 import { api } from '../api/client'
+import { useLoad } from '../api/useLoad'
 import type { FeedItem } from '../api/types'
 import { PageHeader } from '../components/PageHeader'
 import { formatWhen } from '../utils/format'
@@ -32,21 +33,13 @@ const NEXT: Record<FeedItem['next_action'], { label: string; color: 'warning' | 
 }
 
 export function NotificationsPage() {
-  const [items, setItems] = useState<FeedItem[] | null>(null)
-  const [error, setError] = useState('')
+  const { data: items, error, setError, reload } = useLoad(api.myFeed, [], 'Could not load notifications')
   const [filter, setFilter] = useState<Filter | null>(null) // null until loaded: then pick a sensible tab
-
-  const load = useCallback(async () => {
+  if (items && filter === null) setFilter(items.some((r) => r.next_action === 'you') ? 'you' : 'all')
+  async function load() {
     setError('')
-    try {
-      const rows = await api.myFeed()
-      setItems(rows)
-      setFilter((f) => f ?? (rows.some((r) => r.next_action === 'you') ? 'you' : 'all'))
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not load notifications')
-    }
-  }, [])
-  useEffect(() => { void load() }, [load])
+    await reload()
+  }
 
   const count = (n: FeedItem['next_action']) => items?.filter((i) => i.next_action === n).length ?? 0
   const shown = (items ?? []).filter((i) => filter === 'all' || i.next_action === filter)

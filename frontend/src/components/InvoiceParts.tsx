@@ -10,6 +10,7 @@ import { api } from '../api/client'
 import type { InvoiceDisplayStatus, InvoiceOut, PeriodToBuildOut } from '../api/types'
 import { formatCents, formatMinutes, formatMoney } from '../utils/format'
 import { INVOICE_STATUS, message, period } from '../utils/invoices'
+import { useOpened } from './useOpened'
 
 type ChipInvoice = Pick<InvoiceOut, 'display_status' | 'paid_cents' | 'balance_cents' | 'total_cents' | 'currency'>
 
@@ -28,7 +29,7 @@ export function PartialBuildDialog({ open, missing, onCancel, onConfirm }: {
   open: boolean, missing: string[], onCancel: () => void, onConfirm: (reason: string) => void
 }) {
   const [reason, setReason] = useState('')
-  useEffect(() => { if (open) setReason('') }, [open])
+  if (useOpened(open)) setReason('')
   return (
     <Dialog open={open} onClose={onCancel} fullWidth maxWidth="sm">
       <DialogTitle>Invoice before every day is confirmed?</DialogTitle>

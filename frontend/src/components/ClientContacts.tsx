@@ -3,7 +3,7 @@
 // field) is flagged "needs an email". Default recipients: To and CC per message type, from active
 // contacts with an email; BCC is always the company's internal list. Emails open as drafts with
 // those defaults, edited in the shared EmailDraftEditor before sending.
-import { useCallback, useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { FormEvent } from 'react'
 import {
   Alert, Box, Button, Card, CardContent, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Divider, FormControlLabel,
@@ -11,6 +11,7 @@ import {
 } from '@mui/material'
 import AddIcon from '@mui/icons-material/Add'
 import { api } from '../api/client'
+import { useLoad } from '../api/useLoad'
 import type {
   ClientEmailOut, ContactIn, ContactOut, MessageType, Party, RecipientDefaultsOut, RecipientLine,
 } from '../api/types'
@@ -29,24 +30,19 @@ const message = (e: unknown, fallback: string) => (e instanceof Error ? e.messag
 const EMPTY: ContactIn = { name: '', email: '', role: '', phone: '', can_approve: false, is_escalation: false, active: true }
 
 export function ClientContactsPanel({ party }: { party: Party }) {
-  const [contacts, setContacts] = useState<ContactOut[] | null>(null)
-  const [defaults, setDefaults] = useState<RecipientDefaultsOut | null>(null)
-  const [emails, setEmails] = useState<ClientEmailOut[]>([])
   const [editing, setEditing] = useState<ContactOut | 'new' | null>(null)
   const [openEmail, setOpenEmail] = useState<ClientEmailOut | null>(null)
-  const [error, setError] = useState('')
-
-  const load = useCallback(async () => {
-    try {
-      const [c, d, e] = await Promise.all([api.contacts(party.id), api.recipientDefaults(party.id), api.clientEmails(party.id)])
-      setContacts(c)
-      setDefaults(d)
-      setEmails(e)
-    } catch (err) {
-      setError(message(err, 'Could not load the contacts'))
-    }
-  }, [party.id])
-  useEffect(() => { void load() }, [load])
+  const { data, setData, error, setError, reload: load } = useLoad(async () => {
+    const [contacts, defaults, emails] = await Promise.all(
+      [api.contacts(party.id), api.recipientDefaults(party.id), api.clientEmails(party.id)])
+    return { contacts, defaults, emails }
+  }, [party.id], 'Could not load the contacts')
+  const contacts = data?.contacts ?? null
+  const defaults = data?.defaults ?? null
+  const emails = data?.emails ?? []
+  const setDefaults = (d: RecipientDefaultsOut) => setData((x) => x && { ...x, defaults: d })
+  const setEmails = (change: (list: ClientEmailOut[]) => ClientEmailOut[]) =>
+    setData((x) => x && { ...x, emails: change(x.emails) })
 
   async function newEmail(type: MessageType) {
     setError('')

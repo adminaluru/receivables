@@ -2,36 +2,31 @@
 // cutoff date with no client and not marked internal, on days the person had an assignment. An
 // admin picks which assignment each one was, or marks it internal. Changes billing only (pay is unchanged), works on submitted hours too, and is audited.
 // Hidden when there is nothing to assign.
-import { useCallback, useEffect, useState } from 'react'
+import { useState } from 'react'
 import {
   Alert, Button, Card, CardContent, Chip, MenuItem, Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
   TextField, Typography,
 } from '@mui/material'
 import { api } from '../api/client'
+import { useLoad } from '../api/useLoad'
 import type { UnassignedEntryOut } from '../api/types'
 import { formatDay, formatMinutes } from '../utils/format'
 
 const INTERNAL = 'internal'
 
 export function UnassignedHoursCard({ refreshKey }: { refreshKey: number }) {
-  const [rows, setRows] = useState<UnassignedEntryOut[]>([])
-  const [picked, setPicked] = useState<Record<number, string>>({})
-  const [error, setError] = useState('')
+  const { data, error, setError, reload: load } = useLoad(api.unassignedTimeEntries, [refreshKey],
+    'Could not load hours without a client')
+  const rows = data ?? []
+  const [chosen, setPicked] = useState<Record<number, string>>({})
+  // With exactly one assignment that day, it is the obvious choice.
+  const picked: Record<number, string> = {
+    ...Object.fromEntries(rows.filter((r) => r.choices.length === 1).map((r) => [r.id, String(r.choices[0].id)])),
+    ...chosen,
+  }
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState<number | null>(null)
 
-  const load = useCallback(async () => {
-    try {
-      const list = await api.unassignedTimeEntries()
-      setRows(list)
-      // With exactly one assignment that day, it is the obvious choice.
-      setPicked(Object.fromEntries(list.filter((r) => r.choices.length === 1).map((r) => [r.id, String(r.choices[0].id)])))
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not load hours without a client')
-    }
-  }, [])
-
-  useEffect(() => { void load() }, [load, refreshKey])
 
   async function assign(row: UnassignedEntryOut) {
     setBusy(row.id)
