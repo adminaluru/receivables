@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 
 from app.agents.receipt_graph import close_graph, get_graph
 from app.branding import PRODUCT_NAME
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.db import admin_engine, session_factory
 from app.errors import DomainError
 from app.frontend import mount_frontend
@@ -28,6 +28,28 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 logger = logging.getLogger("receipt_app")
 
 _INSECURE_SECRETS = {"", "change-me-in-env"}
+# Compared case-insensitively. Blank counts too: a database login must always have a password.
+_WEAK_DB_PASSWORDS = {"", "admin", "changeme", "change-me", "password", "postgres"}
+
+
+def database_login_problems(s: Settings) -> list[str]:
+    """Outside development the app must connect with its own restricted login, never the admin one.
+    Compares the raw configured values (APP_DB_USER / APP_DB_PASSWORD against POSTGRES_USER /
+    POSTGRES_PASSWORD, or the login in DATABASE_URL): refused if the user names match (any case)
+    OR the passwords match. Messages never include a password."""
+    admin = s.sqlalchemy_url()
+    admin_user, admin_password = admin.username or "", admin.password or ""
+    problems = []
+    if not s.app_db_user:
+        problems.append("APP_DB_USER is not set: the app would connect with the admin login")
+    elif s.app_db_user.lower() == admin_user.lower():
+        problems.append(f"APP_DB_USER is the admin login ({admin_user})")
+    if s.app_db_password and s.app_db_password == admin_password:
+        problems.append("APP_DB_PASSWORD is the same as the admin login's password")
+    for name, password in (("APP_DB_PASSWORD", s.app_db_password), ("the admin login's password", admin_password)):
+        if password.strip().lower() in _WEAK_DB_PASSWORDS:
+            problems.append(f"{name} is blank or a well-known default")
+    return problems
 
 
 def _startup_checks() -> None:
@@ -41,7 +63,12 @@ def _startup_checks() -> None:
     # Log where we connect, never the password.
     logger.info("Database: %s (app login: %s, migrations: %s)",
                 app_url.render_as_string(hide_password=True), app_url.username, db_url.username)
-    if app_url == db_url and db_url.get_backend_name() != "sqlite":
+    if s.app_env != "development":
+        problems = database_login_problems(s)
+        if problems:
+            raise RuntimeError("Refusing to start outside development: " + "; ".join(problems)
+                               + ". Fix the database logins in backend/.env.")
+    elif app_url == db_url and db_url.get_backend_name() != "sqlite":
         logger.warning("APP_DB_USER is not set: the app connects with the admin login %s, which skips "
                        "row-level security. Set APP_DB_USER / APP_DB_PASSWORD in backend/.env.", db_url.username)
     logger.info("LLM provider=%s model=%s", s.llm_provider, s.llm_model)

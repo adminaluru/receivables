@@ -1,0 +1,85 @@
+"""Hardening for a public URL (P4-06): startup guards outside development. No database needed: the
+checks only read settings."""
+from pathlib import Path
+
+import pytest
+
+from app import config
+from app.config import Settings
+from app.main import _startup_checks, database_login_problems
+
+ADMIN_PASSWORD = "Adm1n-Str0ng-Pass"
+APP_PASSWORD = "App-Str0ng-Pass-9"
+
+
+def _settings(**kw) -> Settings:
+    base = {"app_env": "production", "postgres_db": "hourwisely", "postgres_user": "hw_admin",
+            "postgres_password": ADMIN_PASSWORD, "app_db_user": "hw_app", "app_db_password": APP_PASSWORD}
+    return Settings(_env_file=None, **(base | kw))
+
+
+@pytest.fixture()
+def production(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """A complete, valid production configuration; tests break one setting at a time."""
+    env = {"APP_ENV": "production", "JWT_SECRET": "x" * 40, "DATABASE_URL": "",
+           "POSTGRES_DB": "hourwisely", "POSTGRES_USER": "hw_admin", "POSTGRES_PASSWORD": ADMIN_PASSWORD,
+           "APP_DB_USER": "hw_app", "APP_DB_PASSWORD": APP_PASSWORD,
+           "UPLOAD_DIR": str(tmp_path / "uploads"), "CHECKPOINT_DB_PATH": str(tmp_path / "ckpt.db")}
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    config.get_settings.cache_clear()
+    yield monkeypatch
+    config.get_settings.cache_clear()
+
+
+def _start(monkeypatch: pytest.MonkeyPatch, **env: str) -> None:
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    config.get_settings.cache_clear()
+    _startup_checks()
+
+
+# ------------------------------------------------------------- database logins
+def test_separate_strong_logins_start(production: pytest.MonkeyPatch) -> None:
+    _start(production)
+
+
+@pytest.mark.parametrize("app_user", ["hw_admin", "HW_ADMIN", "Hw_Admin"])
+def test_app_login_with_the_admin_user_name_refuses_to_start(production: pytest.MonkeyPatch, app_user: str) -> None:
+    with pytest.raises(RuntimeError, match="APP_DB_USER is the admin login"):
+        _start(production, APP_DB_USER=app_user)
+
+
+def test_blank_app_login_refuses_to_start(production: pytest.MonkeyPatch) -> None:
+    with pytest.raises(RuntimeError, match="APP_DB_USER is not set"):
+        _start(production, APP_DB_USER="")
+
+
+def test_app_login_with_the_admin_password_refuses_to_start(production: pytest.MonkeyPatch) -> None:
+    with pytest.raises(RuntimeError, match="same as the admin login's password") as err:
+        _start(production, APP_DB_PASSWORD=ADMIN_PASSWORD)
+    assert ADMIN_PASSWORD not in str(err.value)  # never print a password
+
+
+def test_database_url_admin_login_is_compared_decoded(production: pytest.MonkeyPatch) -> None:
+    """DATABASE_URL percent-encodes the password; the comparison uses the raw value."""
+    password = "p@ss:w/rd#1-Strong"
+    url = "postgresql+pg8000://hw_admin:p%40ss%3Aw%2Frd%231-Strong@db:5432/hourwisely"
+    with pytest.raises(RuntimeError, match="same as the admin login's password"):
+        _start(production, DATABASE_URL=url, APP_DB_PASSWORD=password)
+
+
+@pytest.mark.parametrize("weak", ["admin", "changeme", "change-me", "password", "postgres", "Password", " admin ", ""])
+@pytest.mark.parametrize("field", ["postgres_password", "app_db_password"])
+def test_blank_or_default_passwords_are_refused(field: str, weak: str) -> None:
+    problems = database_login_problems(_settings(**{field: weak}))
+    assert any("blank or a well-known default" in p for p in problems)
+
+
+def test_weak_password_refuses_to_start(production: pytest.MonkeyPatch) -> None:
+    with pytest.raises(RuntimeError, match="APP_DB_PASSWORD is blank or a well-known default"):
+        _start(production, APP_DB_PASSWORD="changeme")
+
+
+def test_development_only_warns_about_a_shared_login(production: pytest.MonkeyPatch) -> None:
+    _start(production, APP_ENV="development", APP_DB_USER="", POSTGRES_PASSWORD="postgres")
