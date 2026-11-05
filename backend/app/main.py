@@ -22,6 +22,7 @@ from app.routers import (
     admin, advances, auth, bulk_import, client_approvals, clients, company, feed, inquiries, invoices, leads, overview,
     payments, policies, profile, purchase_orders, receipts, reminder_times, reports, timesheets,
 )
+from app.security_headers import add_security_headers
 from app.services import mail_worker, receipt_queue, users
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -118,6 +119,7 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["Authorization", "Content-Type"],
 )
+add_security_headers(app)
 
 
 @app.exception_handler(DomainError)

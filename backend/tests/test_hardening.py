@@ -8,7 +8,9 @@ from fastapi.testclient import TestClient
 
 from app import config
 from app.config import Settings
+from app.frontend import mount_frontend
 from app.main import _startup_checks, api_docs, database_login_problems
+from app.security_headers import add_security_headers
 
 ADMIN_PASSWORD = "Adm1n-Str0ng-Pass"
 APP_PASSWORD = "App-Str0ng-Pass-9"
@@ -92,3 +94,37 @@ def test_development_only_warns_about_a_shared_login(production: pytest.MonkeyPa
 def test_api_docs_are_off_outside_development(path: str) -> None:
     assert TestClient(FastAPI(**api_docs("production"))).get(path).status_code == 404
     assert TestClient(FastAPI(**api_docs("development"))).get(path).status_code == 200
+
+
+# ------------------------------------------------------------- security headers
+def test_every_response_carries_the_security_headers(client: TestClient) -> None:
+    for response in (client.get("/api/health"), client.get("/api/receipts")):  # 200 and 401
+        h = response.headers
+        assert h["x-content-type-options"] == "nosniff" and h["x-frame-options"] == "DENY"
+        assert h["referrer-policy"] == "no-referrer"
+        assert "camera=(self)" in h["permissions-policy"]
+        csp = h["content-security-policy"]
+        assert "default-src 'self'" in csp and "frame-ancestors 'none'" in csp and "object-src 'none'" in csp
+        assert "img-src 'self' data: blob:" in csp  # previews and the Step 6 camera photo
+        assert "strict-transport-security" not in h  # development: no HSTS
+
+
+def test_hsts_outside_development_is_max_age_only(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("APP_ENV", "production")
+    config.get_settings.cache_clear()
+    assert client.get("/api/health").headers["strict-transport-security"] == "max-age=31536000"
+
+
+def test_the_built_ui_carries_the_headers_too(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<div id=root></div>")
+    monkeypatch.setenv("APP_ENV", "production")
+    config.get_settings.cache_clear()
+    app = FastAPI()
+    add_security_headers(app)
+    mount_frontend(app, dist)
+    page = TestClient(app).get("/approve/some-token")
+    assert page.status_code == 200 and page.headers["referrer-policy"] == "no-referrer"
+    assert "content-security-policy" in page.headers and "strict-transport-security" in page.headers
+    config.get_settings.cache_clear()
