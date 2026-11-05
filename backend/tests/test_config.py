@@ -8,7 +8,7 @@ TRICKY = "p@ss:w/rd#%?&123@"
 
 def _settings(**kw) -> Settings:
     # _env_file=None: ignore the developer's real backend/.env during tests
-    return Settings(_env_file=None, **kw)
+    return Settings(_env_file=None, app_env="production", **kw)
 
 
 def test_parts_build_url_with_special_characters() -> None:

@@ -228,8 +228,9 @@ Edit `backend\.env`: set `JWT_SECRET` (generate with
 (no URL encoding); wrap it in single quotes if it contains `#` or spaces.
 On startup the log prints `Database: postgresql+pg8000://user:***@host:port/db (app login: …, migrations: …)`
 — check it: the app login should be `APP_DB_USER`, not `postgres`.
-`APP_ENV` is `production` unless set; on your own laptop set `APP_ENV=development`. Tools that create
-or wipe data (the seed script) refuse to run otherwise. The log prints `Environment: …` at startup.
+`APP_ENV` is required: exactly `production` or `development` (missing, blank or anything else refuses
+to start). On your own laptop set `APP_ENV=development`. Tools that create or wipe data (the seed
+script) refuse to run otherwise. The log prints `Environment: …` at startup.
 
 **Demo data** (development only): `python -m scripts.seed` adds two fictional companies beside Kalven —
 Northwind Staffing (owner, admin, 5 employees) and Bluepeak Consulting (owner, admin, 6 employees) — with

@@ -31,9 +31,10 @@ def day_codes(value: str) -> str:
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=ENV_FILE, env_file_encoding="utf-8", extra="ignore")
 
-    # "production" (the default, so a forgotten setting is the safe one) or "development". Tools that
-    # create or wipe data (the seed script) run only in development: see require_development().
-    app_env: str = Field(default="production", pattern="^(production|development)$")
+    # "production" or "development", spelt exactly. No default: a missing, blank or unknown value
+    # refuses to start (fail closed). Only "development" relaxes the startup guards and allows tools
+    # that create or wipe data (the seed script): see require_development().
+    app_env: str = Field(pattern="^(production|development)$")
 
     # --- Database (PostgreSQL via the pure-Python pg8000 driver) ---
     # Preferred: separate parts. The URL is built in code, so passwords may contain
