@@ -8,10 +8,13 @@ Three cases:
     then Alembic continues from there. This happens once per database.
 """
 import logging
+from functools import lru_cache
 from pathlib import Path
 
 from alembic.config import Config
-from sqlalchemy import Engine, inspect
+from alembic.runtime.migration import MigrationContext
+from alembic.script import ScriptDirectory
+from sqlalchemy import Connection, Engine, inspect
 
 from alembic import command
 from app.db import Base
@@ -50,3 +53,14 @@ def migrate(engine: Engine) -> None:
         _adopt_legacy_database(engine)
     with engine.begin() as conn:
         command.upgrade(_config(conn), "head")
+
+
+@lru_cache
+def head_revision() -> str | None:
+    """The latest migration in the code (read once: the files don't change while the app runs)."""
+    return ScriptDirectory.from_config(_config(None)).get_current_head()
+
+
+def current_revision(connection: Connection) -> str | None:
+    """The migration the database is at (None: never migrated)."""
+    return MigrationContext.configure(connection).get_current_revision()
