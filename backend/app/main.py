@@ -103,7 +103,14 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         close_graph()  # only once no receipt is mid-read (closing it under the worker would fail that receipt)
 
 
-app = FastAPI(title=PRODUCT_NAME, version="0.2.0", lifespan=lifespan)
+def api_docs(app_env: str) -> dict[str, str | None]:
+    """/docs, /redoc and /openapi.json map the whole API: development only."""
+    if app_env == "development":
+        return {}
+    return {"docs_url": None, "redoc_url": None, "openapi_url": None}
+
+
+app = FastAPI(title=PRODUCT_NAME, version="0.2.0", lifespan=lifespan, **api_docs(get_settings().app_env))
 app.add_middleware(
     CORSMiddleware,
     allow_origins=get_settings().cors_origin_list,

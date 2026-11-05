@@ -1,12 +1,14 @@
-"""Hardening for a public URL (P4-06): startup guards outside development. No database needed: the
-checks only read settings."""
+"""Hardening for a public URL (P4-06): startup guards, API docs and security headers outside
+development. The startup checks only read settings; no database needed for them."""
 from pathlib import Path
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 from app import config
 from app.config import Settings
-from app.main import _startup_checks, database_login_problems
+from app.main import _startup_checks, api_docs, database_login_problems
 
 ADMIN_PASSWORD = "Adm1n-Str0ng-Pass"
 APP_PASSWORD = "App-Str0ng-Pass-9"
@@ -83,3 +85,10 @@ def test_weak_password_refuses_to_start(production: pytest.MonkeyPatch) -> None:
 
 def test_development_only_warns_about_a_shared_login(production: pytest.MonkeyPatch) -> None:
     _start(production, APP_ENV="development", APP_DB_USER="", POSTGRES_PASSWORD="postgres")
+
+
+# ------------------------------------------------------------- API docs
+@pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json"])
+def test_api_docs_are_off_outside_development(path: str) -> None:
+    assert TestClient(FastAPI(**api_docs("production"))).get(path).status_code == 404
+    assert TestClient(FastAPI(**api_docs("development"))).get(path).status_code == 200
