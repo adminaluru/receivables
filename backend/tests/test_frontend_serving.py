@@ -48,3 +48,10 @@ def test_no_files_outside_the_build_folder(site: TestClient) -> None:
 def test_missing_build_fails_fast(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError, match="npm run build"):
         mount_frontend(FastAPI(), tmp_path / "nothing")
+
+
+def test_cache_headers_hashed_assets_forever_pages_always_rechecked(site: TestClient) -> None:
+    asset = site.get("/assets/index-abc.js")
+    assert asset.headers["cache-control"] == "public, max-age=31536000, immutable"
+    for path in ("/", "/admin/activity", "/favicon.svg"):
+        assert site.get(path).headers["cache-control"] == "no-cache"
