@@ -58,7 +58,11 @@ Five wrong passwords for one account within 15 minutes block that account for th
 (even the right password is refused); twenty failures from one IP block that IP. Unknown emails are
 counted the same way, so the lock never reveals which accounts exist. Failed attempts store the
 email only as a hash. Limits are in `.env` (`LOGIN_*`); behind Cloudflare Tunnel set
-`TRUST_CF_CONNECTING_IP=true` so the limit applies per visitor rather than to the tunnel.
+`TRUST_CF_CONNECTING_IP=true` and `TRUSTED_PROXY_NETWORKS` (cloudflared's address or network) so the
+limit applies per visitor rather than to the tunnel. The header is ignored on requests from anywhere
+else, and the startup log says which source the app uses. A password reset by an admin (or
+`scripts.recover_owner reset-password`) also clears that account's failed attempts, noted in the audit
+entry, so the new temporary password works at once.
 
 **Advances** (money an employee takes ahead of time: salary, travel, accommodation, expenses, other):
 the employee requests one from Overview (or an admin records one already given); an admin approves or
@@ -285,9 +289,10 @@ requests at once. For the long-term pilot move to a *named tunnel* (needs a doma
    ```
    SERVE_FRONTEND=true
    TRUST_CF_CONNECTING_IP=true
+   TRUSTED_PROXY_NETWORKS=127.0.0.1
    ```
-   (`TRUST_CF_CONNECTING_IP` is safe here because the server below listens on 127.0.0.1 only —
-   the tunnel is the only way in.)
+   (The header is believed only on requests from `TRUSTED_PROXY_NETWORKS`, here cloudflared on the
+   same machine; the server below also listens on 127.0.0.1 only, so the tunnel is the only way in.)
 3. Windows power settings → *When plugged in, put my device to sleep after*: **Never**. Users can
    only reach the app while the laptop is on, awake and online (and Ollama is running).
 

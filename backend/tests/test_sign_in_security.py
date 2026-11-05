@@ -105,17 +105,59 @@ def test_lock_expires_after_the_window(client: TestClient, admin_headers: dict, 
     assert datetime.now(timezone.utc) < Later.now(timezone.utc)
 
 
-def test_ip_limit_across_accounts(client: TestClient, admin_headers: dict, monkeypatch: pytest.MonkeyPatch) -> None:
+CLOUDFLARED = ("172.30.0.5", 40000)  # inside TRUSTED_PROXY_NETWORKS below
+
+
+def _behind_the_tunnel(client: TestClient, monkeypatch: pytest.MonkeyPatch, trust: str = "true") -> TestClient:
+    """The same app, reached from cloudflared's network (the fixture already ran its startup)."""
     from app import config
 
-    monkeypatch.setenv("TRUST_CF_CONNECTING_IP", "true")
+    monkeypatch.setenv("TRUST_CF_CONNECTING_IP", trust)
+    monkeypatch.setenv("TRUSTED_PROXY_NETWORKS", "172.30.0.0/24")
     monkeypatch.setenv("LOGIN_MAX_FAILURES_PER_IP", "6")
     config.get_settings.cache_clear()
+    return TestClient(client.app, client=CLOUDFLARED)
+
+
+def test_ip_limit_across_accounts(client: TestClient, admin_headers: dict, monkeypatch: pytest.MonkeyPatch) -> None:
     make_user(client, admin_headers, "u@x.com")
+    tunnel = _behind_the_tunnel(client, monkeypatch)
     for i in range(6):  # spread over accounts so no single account locks
-        assert _login(client, f"guess{i % 3}@x.com", "nope", ip="203.0.113.7").status_code == 401
-    assert _login(client, "u@x.com", "real-pass-12", ip="203.0.113.7").status_code == 429
-    assert _login(client, "u@x.com", "real-pass-12", ip="198.51.100.2").status_code == 200  # other visitors fine
+        assert _login(tunnel, f"guess{i % 3}@x.com", "nope", ip="203.0.113.7").status_code == 401
+    assert _login(tunnel, "u@x.com", "real-pass-12", ip="203.0.113.7").status_code == 429
+    assert _login(tunnel, "u@x.com", "real-pass-12", ip="198.51.100.2").status_code == 200  # other visitors fine
+
+
+def test_two_visitors_behind_the_tunnel_are_counted_separately(client: TestClient, admin_headers: dict,
+                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.db import session_factory
+    from app.models import LoginFailure
+
+    tunnel = _behind_the_tunnel(client, monkeypatch)
+    _login(tunnel, "a@x.com", "nope", ip="203.0.113.7")
+    _login(tunnel, "b@x.com", "nope", ip="198.51.100.2")
+    with session_factory()() as db:
+        assert sorted(f.ip for f in db.query(LoginFailure)) == ["198.51.100.2", "203.0.113.7"]
+
+
+def test_a_spoofed_cf_header_from_outside_the_trusted_network_is_ignored(client: TestClient, admin_headers: dict,
+                                                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    _behind_the_tunnel(client, monkeypatch)
+    outsider = TestClient(client.app, client=("203.0.113.66", 50000))  # straight to the app, not via cloudflared
+    for i in range(6):
+        _login(outsider, f"guess{i % 3}@x.com", "nope", ip=f"10.0.0.{i}")  # a new fake IP every time
+    assert _login(outsider, ADMIN_EMAIL, ADMIN_PASSWORD, ip="10.0.0.99").status_code == 429  # still one IP
+
+
+def test_with_the_setting_off_the_header_is_ignored_even_from_cloudflared(client: TestClient, admin_headers: dict,
+                                                                          monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.db import session_factory
+    from app.models import LoginFailure
+
+    tunnel = _behind_the_tunnel(client, monkeypatch, trust="false")
+    _login(tunnel, "a@x.com", "nope", ip="203.0.113.7")
+    with session_factory()() as db:
+        assert [f.ip for f in db.query(LoginFailure)] == [CLOUDFLARED[0]]
 
 
 def test_cf_header_ignored_unless_trusted(client: TestClient, admin_headers: dict, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -93,6 +93,14 @@ def _startup_checks() -> None:
     elif app_url == db_url and db_url.get_backend_name() != "sqlite":
         logger.warning("APP_DB_USER is not set: the app connects with the admin login %s, which skips "
                        "row-level security. Set APP_DB_USER / APP_DB_PASSWORD in backend/.env.", db_url.username)
+    if s.trust_cf_connecting_ip and not s.trusted_proxy_network_list:
+        raise RuntimeError("TRUST_CF_CONNECTING_IP=true needs TRUSTED_PROXY_NETWORKS (cloudflared's network, "
+                           "e.g. 172.30.0.0/24) in backend/.env; otherwise the header can't be trusted.")
+    if s.trust_cf_connecting_ip:
+        logger.info("Visitor IP (sign-in limits, form brakes): CF-Connecting-IP on requests from %s; "
+                    "the connection address otherwise", s.trusted_proxy_networks)
+    else:
+        logger.info("Visitor IP (sign-in limits, form brakes): the connection address; CF-Connecting-IP ignored")
     logger.info("LLM provider=%s model=%s", s.llm_provider, s.llm_model)
 
 

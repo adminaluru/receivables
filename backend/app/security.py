@@ -12,7 +12,7 @@ from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 
-from app.config import get_settings
+from app.config import get_settings, is_in_networks
 from app.db import get_db
 from app.models import Company, CompanyStatus, Role, User
 from app.repositories.users import UserRepository
@@ -24,13 +24,17 @@ _BCRYPT_MAX_BYTES = 72  # bcrypt ignores bytes beyond 72; reject rather than sil
 
 
 def client_ip(request: Request) -> str:
-    """The visitor's IP, for sign-in limits and the inquiry spam brake. Behind Cloudflare Tunnel
-    (TRUST_CF_CONNECTING_IP=true) it comes from Cloudflare's header; otherwise from the connection."""
-    if get_settings().trust_cf_connecting_ip:
+    """The visitor's IP, for sign-in limits and the landing-form spam brakes. Behind Cloudflare Tunnel
+    it comes from Cloudflare's header, but only on requests from cloudflared itself
+    (TRUST_CF_CONNECTING_IP=true and the sender inside TRUSTED_PROXY_NETWORKS); otherwise from the
+    connection, so a faked header from anywhere else changes nothing."""
+    peer = request.client.host if request.client else "unknown"
+    s = get_settings()
+    if s.trust_cf_connecting_ip and is_in_networks(peer, s.trusted_proxy_network_list):
         forwarded = request.headers.get("cf-connecting-ip", "").strip()
         if forwarded:
             return forwarded[:64]
-    return request.client.host if request.client else "unknown"
+    return peer
 
 
 def hash_password(plain: str) -> str:

@@ -164,3 +164,26 @@ def test_email_links_use_app_base_url_and_never_localhost(client: TestClient, ad
     links = [link for mail in sent for link in re.findall(r"https?://\S+", mail["body"])]
     assert links and all(link.startswith("https://demo.example.com/approve/") for link in links)
     assert not any(local in mail["body"] for mail in sent for local in ("localhost", "127.0.0.1"))
+
+
+# ------------------------------------------------------------- visitor IP behind the tunnel
+def test_trusting_cf_connecting_ip_needs_the_trusted_networks(production: pytest.MonkeyPatch) -> None:
+    with pytest.raises(RuntimeError, match="TRUSTED_PROXY_NETWORKS"):
+        _start(production, TRUST_CF_CONNECTING_IP="true", TRUSTED_PROXY_NETWORKS="")
+    _start(production, TRUST_CF_CONNECTING_IP="true", TRUSTED_PROXY_NETWORKS="172.30.0.0/24")
+
+
+@pytest.mark.parametrize("networks", ["172.30.0.0/33", "not-a-network", "172.30.0.0/24, 300.1.1.1"])
+def test_a_misspelt_trusted_network_refuses_to_start(networks: str) -> None:
+    with pytest.raises(ValueError):
+        _settings(trusted_proxy_networks=networks)
+
+
+def test_the_visitor_ip_source_is_logged(production: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level("INFO", logger="receipt_app"):
+        _start(production, TRUST_CF_CONNECTING_IP="true", TRUSTED_PROXY_NETWORKS="172.30.0.0/24")
+    assert "CF-Connecting-IP on requests from 172.30.0.0/24" in caplog.text
+    caplog.clear()
+    with caplog.at_level("INFO", logger="receipt_app"):
+        _start(production, TRUST_CF_CONNECTING_IP="false")
+    assert "the connection address; CF-Connecting-IP ignored" in caplog.text
