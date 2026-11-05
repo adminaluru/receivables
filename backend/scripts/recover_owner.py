@@ -29,7 +29,7 @@ from app.models import AuditAction, Company, Role, User
 from app.repositories.companies import CompanyRepository
 from app.repositories.users import UserRepository
 from app.security import hash_password
-from app.services import audit, notifications
+from app.services import audit, login_limits, notifications
 from app.services.users import issue_temp_password, normalise_email
 
 MIN_LENGTH = 8
@@ -85,8 +85,9 @@ def reset_password(slug: str) -> int:
         print(f"Resetting the password for {company.name}'s owner {owner.email}.")
         issued = issue_temp_password(owner)  # also signs them out everywhere
         owner.is_active = True
+        cleared = login_limits.stage_unlock(db, owner.email)
         audit.record(db, audit.SYSTEM_RECOVERY_SCRIPT, AuditAction.RECOVERY_PASSWORD_RESET, owner,
-                     {"temporary_password_expires_at": issued.expires_at})
+                     {"temporary_password_expires_at": issued.expires_at, "failed_sign_ins_cleared": cleared})
         repo.save()
         owner_id, owner_email = owner.id, owner.email
     print("Done. The owner has been signed out everywhere.")

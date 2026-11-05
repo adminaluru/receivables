@@ -1,8 +1,10 @@
 """Session revocation (password change/reset signs out other devices) and sign-in limits."""
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.conftest import ADMIN_EMAIL, ADMIN_PASSWORD, login, make_user
+from tests.conftest import ADMIN_EMAIL, ADMIN_PASSWORD, capture_mail, emailed_password, login, make_user
 
 ME = "/api/auth/me"
 
@@ -135,3 +137,51 @@ def test_failed_logins_store_no_email(client: TestClient) -> None:
     with session_factory()() as db:
         rows = db.query(LoginFailure).all()
     assert len(rows) == 1 and "secret" not in rows[0].email_hash and len(rows[0].email_hash) == 64
+
+
+# ------------------------------------------------------------------ unlocking (Fix A)
+def _lock(client: TestClient, email: str) -> None:
+    for _ in range(5):
+        _login(client, email, "wrong-guess")
+    assert _login(client, email, "wrong-guess").status_code == 429
+
+
+def _changes(entry: dict) -> dict:
+    changes = entry["changes"]
+    return json.loads(changes) if isinstance(changes, str) else changes
+
+
+def test_an_admin_reset_lifts_the_sign_in_block(client: TestClient, admin_headers: dict) -> None:
+    uid, _ = make_user(client, admin_headers, "u@x.com")
+    _lock(client, "u@x.com")
+    temp = client.post(f"/api/admin/users/{uid}/reset-password", headers=admin_headers).json()["temporary_password"]
+    assert _login(client, "u@x.com", temp).status_code == 200  # no 15-minute wait
+    [entry] = [e for e in client.get("/api/admin/audit", headers=admin_headers).json()
+               if e["action"] == "temporary_password_issued"]
+    assert _changes(entry)["failed_sign_ins_cleared"] == 5
+    assert temp not in json.dumps(entry)  # never the password
+
+
+def test_the_recovery_script_lifts_the_owners_sign_in_block(client: TestClient, admin_headers: dict) -> None:
+    from scripts import recover_owner
+    _lock(client, ADMIN_EMAIL)
+    with capture_mail() as sent:
+        assert recover_owner.reset_password("kalven") == 0
+    temp = emailed_password(sent, ADMIN_EMAIL)
+    first = login(client, ADMIN_EMAIL, temp)  # no 15-minute wait
+    assert client.post("/api/auth/change-password", headers=first,
+                       json={"current_password": temp, "new_password": "owner-pass-456"}).status_code == 200
+    owner = login(client, ADMIN_EMAIL, "owner-pass-456")
+    [entry] = [e for e in client.get("/api/admin/audit", headers=owner).json()
+               if e["action"] == "recovery_password_reset"]
+    assert _changes(entry)["failed_sign_ins_cleared"] == 5
+    assert temp not in json.dumps(entry)
+
+
+def test_a_reset_leaves_other_accounts_blocked(client: TestClient, admin_headers: dict) -> None:
+    uid, _ = make_user(client, admin_headers, "u@x.com")
+    make_user(client, admin_headers, "v@x.com")
+    _lock(client, "u@x.com")
+    _lock(client, "v@x.com")
+    client.post(f"/api/admin/users/{uid}/reset-password", headers=admin_headers)
+    assert _login(client, "v@x.com", "real-pass-12").status_code == 429

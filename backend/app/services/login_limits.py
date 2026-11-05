@@ -53,3 +53,10 @@ def record_failure(db: Session, email_hash: str, ip: str) -> bool:
 
 def record_success(db: Session, email_hash: str) -> None:
     LoginFailureRepository(db).clear_email(email_hash)
+
+
+def stage_unlock(db: Session, normalised_email: str) -> int:
+    """A password reset by an admin or the recovery script also lifts the sign-in block, so the person
+    can use the new temporary password straight away. Staged in the caller's transaction, beside its
+    audit entry. Returns how many failed attempts were cleared."""
+    return LoginFailureRepository(db).stage_clear_email(email_key(normalised_email))

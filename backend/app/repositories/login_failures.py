@@ -36,3 +36,7 @@ class LoginFailureRepository:
     def clear_email(self, email_hash: str) -> None:
         self.db.execute(delete(LoginFailure).where(LoginFailure.email_hash == email_hash))
         self.db.commit()
+
+    def stage_clear_email(self, email_hash: str) -> int:
+        """Delete the account's failures in the caller's transaction (the caller commits). Returns how many."""
+        return self.db.execute(delete(LoginFailure).where(LoginFailure.email_hash == email_hash)).rowcount or 0

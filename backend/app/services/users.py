@@ -241,8 +241,9 @@ def reset_password(db: Session, actor: User, user_id: int) -> tuple[User, Issued
     authorize(actor, Perm.RESET_PASSWORD, target)
     _require_mail_for(target.role)
     issued = issue_temp_password(target)
+    cleared = login_limits.stage_unlock(db, target.email)
     audit.record(db, actor, AuditAction.TEMPORARY_PASSWORD_ISSUED, target,
-                 {"temporary_password_expires_at": issued.expires_at})
+                 {"temporary_password_expires_at": issued.expires_at, "failed_sign_ins_cleared": cleared})
     UserRepository(db).save()
     return target, issued
 
