@@ -9,6 +9,7 @@ import {
   Stack, Switch, TextField, Typography,
 } from '@mui/material'
 import { api } from '../api/client'
+import { useOpened } from './useOpened'
 import type { BankDetailsIn, CompanyBillingOut } from '../api/types'
 import { formatWhen } from '../utils/format'
 
@@ -23,7 +24,7 @@ function BankDialog({ open, mode, onClose, onSaved }: {
   const [form, setForm] = useState<BankDetailsIn>(EMPTY_BANK)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  useEffect(() => { if (open) { setForm(EMPTY_BANK); setError('') } }, [open])
+  if (useOpened(open)) { setForm(EMPTY_BANK); setError('') }
   const set = (patch: Partial<BankDetailsIn>) => setForm((f) => ({ ...f, ...patch }))
 
   async function save(e: FormEvent) {

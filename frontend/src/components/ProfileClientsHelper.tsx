@@ -1,14 +1,14 @@
 // The one-time helper (Phase 3 Step 3): turns the client name, project, manager and dates on the
 // employee profiles into clients, contacts and assignments. Preview first (nothing is saved), then
 // an admin confirms; the server audits it. Afterwards the profile client fields are read-only.
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { ReactNode } from 'react'
 import {
   Alert, Box, Button, Card, CardContent, Chip, LinearProgress, Stack, Table, TableBody, TableCell, TableHead, TableRow,
   Typography,
 } from '@mui/material'
 import { api } from '../api/client'
-import type { ProfileClientsPreview } from '../api/types'
+import { useLoad } from '../api/useLoad'
 import { formatDay } from '../utils/format'
 
 const message = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback)
@@ -24,21 +24,16 @@ function Section({ title, count, children }: { title: string, count: number, chi
 }
 
 export function ProfileClientsHelper({ onConverted }: { onConverted: () => void }) {
-  const [preview, setPreview] = useState<ProfileClientsPreview | null>(null)
+  const { data: preview, error, setError, reload } = useLoad(api.previewProfileClients, [],
+    'Could not preview the conversion')
   const [showing, setShowing] = useState(false)
-  const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
 
   async function load() {
     setError('')
-    try {
-      setPreview(await api.previewProfileClients())
-    } catch (e) {
-      setError(message(e, 'Could not preview the conversion'))
-    }
+    await reload()
   }
-  useEffect(() => { void load() }, [])
 
   async function confirm() {
     if (!preview) return

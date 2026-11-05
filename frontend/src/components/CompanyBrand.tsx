@@ -1,41 +1,15 @@
 // The signed-in company's look: its logo (or name) in the app bar with a small "Powered by Hourwisely"
 // mark, and its primary colour applied to the signed-in app. The sign-in page and the Kalven site
 // keep their own look.
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import type { ReactNode } from 'react'
 import { Box, Stack, ThemeProvider, Typography } from '@mui/material'
 import type { Theme } from '@mui/material'
-import { api } from '../api/client'
 import type { CompanyBrief } from '../api/types'
 import { APP_NAME } from '../brand'
+import { useCompanyLogo } from './useCompanyLogo'
 
 const PRODUCT_MARK = '/brand/hourwisely-mark.svg'
-
-/** An object URL for the company's logo, or null. Fetched with the sign-in token (like receipt
- *  images); fetched again whenever `company` changes (e.g. after the owner uploads a new one). */
-export function useCompanyLogo(company: CompanyBrief | null): string | null {
-  const [url, setUrl] = useState<string | null>(null)
-  useEffect(() => {
-    if (!company?.has_logo) {
-      setUrl(null)
-      return
-    }
-    let objectUrl: string | null = null
-    let cancelled = false
-    api.companyLogo()
-      .then((blob) => {
-        if (cancelled) return
-        objectUrl = URL.createObjectURL(blob)
-        setUrl(objectUrl)
-      })
-      .catch(() => !cancelled && setUrl(null)) // no logo after all: the name is shown instead
-    return () => {
-      cancelled = true
-      if (objectUrl) URL.revokeObjectURL(objectUrl)
-    }
-  }, [company])
-  return url
-}
 
 export function CompanyBrand({ company }: { company: CompanyBrief }) {
   const logo = useCompanyLogo(company)

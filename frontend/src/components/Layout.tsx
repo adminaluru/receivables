@@ -15,7 +15,7 @@ import NotificationsOutlinedIcon from '@mui/icons-material/NotificationsOutlined
 import { Link as RouterLink, Navigate, Outlet, useLocation } from 'react-router-dom'
 import { api } from '../api/client'
 import type { PendingCounts } from '../api/types'
-import { useAuth } from '../auth/AuthContext'
+import { useAuth } from '../auth/useAuth'
 import { homeFor, isAdminRole } from '../auth/roles'
 import { groupLink, isActive, locate, MENU_PAGES, visibleNav } from '../navigation'
 import type { Counts, NavGroup, Portal } from '../navigation'

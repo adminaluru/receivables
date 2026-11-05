@@ -1,17 +1,19 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { api, setUnauthorizedHandler, tokenStore } from '../api/client'
 import type { MeOut } from '../api/types'
+import { AuthContext } from './useAuth'
 
-interface AuthState {
-  user: MeOut | null
-  loading: boolean
-  login: (email: string, password: string) => Promise<MeOut>
-  logout: () => void
-  refresh: () => Promise<void>
+/** Who is signed in: null without a token, or when the token no longer works (then it is cleared). */
+async function currentUser(): Promise<MeOut | null> {
+  if (!tokenStore.get()) return null
+  try {
+    return await api.me()
+  } catch {
+    tokenStore.clear()
+    return null
+  }
 }
-
-const AuthContext = createContext<AuthState | null>(null)
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<MeOut | null>(null)
@@ -23,22 +25,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const refresh = useCallback(async () => {
-    if (!tokenStore.get()) {
-      setUser(null)
-      return
-    }
-    try {
-      setUser(await api.me())
-    } catch {
-      tokenStore.clear()
-      setUser(null)
-    }
+    setUser(await currentUser())
   }, [])
 
   useEffect(() => {
     setUnauthorizedHandler(logout)
-    refresh().finally(() => setLoading(false))
-  }, [logout, refresh])
+    void currentUser().then((u) => {
+      setUser(u)
+      setLoading(false)
+    })
+  }, [logout])
 
   const login = useCallback(async (email: string, password: string) => {
     const tok = await api.login(email, password)
@@ -50,10 +46,4 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo(() => ({ user, loading, login, logout, refresh }), [user, loading, login, logout, refresh])
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
-}
-
-export function useAuth(): AuthState {
-  const ctx = useContext(AuthContext)
-  if (!ctx) throw new Error('useAuth must be used inside <AuthProvider>')
-  return ctx
 }

@@ -1,12 +1,13 @@
 // The weekly report screen, shared by the user dashboard and the admin's per-user view.
 // The caller passes a loader; `children` renders extra sections (the user's receipt list).
-import { useCallback, useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { Alert, Box, Button, Card, CardContent, Skeleton, Stack, Typography } from '@mui/material'
 import TrendingUpIcon from '@mui/icons-material/TrendingUp'
 import TrendingDownIcon from '@mui/icons-material/TrendingDown'
 import { Link as RouterLink } from 'react-router-dom'
 import type { WeeklyReport } from '../api/types'
+import { useLoad } from '../api/useLoad'
 import { formatCents, formatDay, percentChange, toIsoDay, weekdayShort } from '../utils/format'
 import { ColumnChart, HBarList } from './Charts'
 import { WeekNavigator } from './WeekNavigator'
@@ -23,24 +24,10 @@ interface Props {
 }
 
 export function WeeklyReportView({ load, reviewLink, children, reloadKey = 0, initialDay }: Props) {
-  const [day, setDay] = useState(() => initialDay ?? toIsoDay(new Date()))
-  const [report, setReport] = useState<WeeklyReport | null>(null)
-  const [error, setError] = useState('')
-
-  const fetchReport = useCallback(async () => {
-    setError('')
-    try {
-      setReport(await load(day))
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not load the report')
-    }
-  }, [load, day])
-
-  useEffect(() => {
-    void fetchReport()
-  }, [fetchReport, reloadKey])
-
-  const today = toIsoDay(new Date())
+  const [today] = useState(() => toIsoDay(new Date()))
+  const [day, setDay] = useState(() => initialDay ?? today)
+  const { data: report, error, reload: fetchReport } = useLoad(() => load(day), [load, day, reloadKey],
+    'Could not load the report')
 
   if (error) return <Alert severity="error" action={<Button onClick={fetchReport}>Retry</Button>}>{error}</Alert>
   if (!report) return <Skeleton variant="rounded" height={420} />

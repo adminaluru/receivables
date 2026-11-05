@@ -10,7 +10,7 @@ import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp'
 import ReplyIcon from '@mui/icons-material/Reply'
 import { api } from '../api/client'
 import type { InquiryEmailStatus, InquiryOut } from '../api/types'
-import { useAuth } from '../auth/AuthContext'
+import { useAuth } from '../auth/useAuth'
 import { PageHeader } from '../components/PageHeader'
 
 type Filter = 'open' | 'handled' | 'all'

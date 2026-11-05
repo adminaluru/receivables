@@ -14,7 +14,7 @@ import type {
   ActivityEvent, AdvanceSummary, AgingOut, FeedItem, PaymentOut, PendingCounts, ReceiptOut, TimesheetDay, TimesheetStatus, TimesheetWeek,
   UserOut,
 } from '../api/types'
-import { useAuth } from '../auth/AuthContext'
+import { useAuth } from '../auth/useAuth'
 import { isAdminRole } from '../auth/roles'
 import { StatusChip, SubmittedChip, TimesheetStatusChip } from '../components/common'
 import { MonthlyOverviewView } from '../components/MonthlyOverviewView'

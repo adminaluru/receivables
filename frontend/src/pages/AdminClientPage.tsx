@@ -1,12 +1,13 @@
 // A client's page (Phase 3 Step 9), opened from Billing › Assignments and POs: who it is, the people
 // placed with it (as cards), its purchase orders, and its contacts, default recipients and emails.
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Alert, Box, Button, Card, CardContent, Chip, Grid, LinearProgress, Stack, Typography } from '@mui/material'
 import AddIcon from '@mui/icons-material/Add'
 import { useParams } from 'react-router-dom'
 import { api } from '../api/client'
-import type { Assignment, Party, PoOut, UserOut } from '../api/types'
+import { useLoad } from '../api/useLoad'
+import type { Assignment, PoOut } from '../api/types'
 import { AssignmentBoard } from '../components/AssignmentBoard'
 import { ClientContactsPanel } from '../components/ClientContacts'
 import { AssignmentDialog, BillRatesDialog, PartyDialog } from '../components/ClientDialogs'
@@ -14,8 +15,6 @@ import { PageHeader } from '../components/PageHeader'
 import { PurchaseOrdersCard } from '../components/PurchaseOrdersCard'
 import { PARTY_TYPES } from '../utils/clients'
 import { toIsoDay } from '../utils/format'
-
-const message = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback)
 
 function Fact({ label, children }: { label: string, children: ReactNode }) {
   return (
@@ -28,27 +27,20 @@ function Fact({ label, children }: { label: string, children: ReactNode }) {
 
 export function AdminClientPage() {
   const id = Number(useParams().id)
-  const [parties, setParties] = useState<Party[] | null>(null)
-  const [assignments, setAssignments] = useState<Assignment[] | null>(null)
-  const [people, setPeople] = useState<UserOut[]>([])
+  const { data, error, setError, reload } = useLoad(async () => {
+    const [parties, assignments, users] = await Promise.all([api.parties(), api.assignments(), api.listUsers()])
+    return { parties, assignments, people: users.filter((x) => x.role === 'user') }
+  }, [], 'Could not load the client')
+  const parties = data?.parties ?? null
+  const assignments = data?.assignments ?? null
+  const people = data?.people ?? []
   const [pos, setPos] = useState<PoOut[]>([])
-  const [error, setError] = useState('')
   const [editing, setEditing] = useState(false)
   const [editingAssignment, setEditingAssignment] = useState<Assignment | 'new' | null>(null)
   const [rates, setRates] = useState<Assignment | null>(null)
   const [today] = useState(() => toIsoDay(new Date()))
 
-  const load = useCallback(async () => {
-    try {
-      const [p, a, u] = await Promise.all([api.parties(), api.assignments(), api.listUsers()])
-      setParties(p)
-      setAssignments(a)
-      setPeople(u.filter((x) => x.role === 'user'))
-    } catch (e) {
-      setError(message(e, 'Could not load the client'))
-    }
-  }, [])
-  useEffect(() => { void load() }, [load])
+  const load = reload
   const onPos = useCallback((p: PoOut[]) => setPos(p), [])
 
   const party = parties?.find((p) => p.id === id) ?? null

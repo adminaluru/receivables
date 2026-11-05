@@ -9,7 +9,8 @@ import {
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import { Link as RouterLink, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
-import type { AdvanceSummary, ReceiptOut, TimesheetReview, UserOut } from '../api/types'
+import { useLoad } from '../api/useLoad'
+import type { AdvanceSummary, TimesheetReview, UserOut } from '../api/types'
 import { AdvanceTable } from '../components/Advances'
 import { MonthlyOverviewView } from '../components/MonthlyOverviewView'
 import { PageHeader } from '../components/PageHeader'
@@ -118,18 +119,8 @@ export function AdminUserReportPage() {
 }
 
 function SubmittedReceipts({ userId, weekStart }: { userId: number; weekStart: string }) {
-  const [receipts, setReceipts] = useState<ReceiptOut[] | null>(null)
-  const [error, setError] = useState('')
-
-  useEffect(() => {
-    let cancelled = false
-    setReceipts(null)
-    setError('')
-    api.userSubmittedReceipts(userId, weekStart)
-      .then((r) => !cancelled && setReceipts(r))
-      .catch((e) => !cancelled && setError(e instanceof Error ? e.message : 'Could not load receipts'))
-    return () => { cancelled = true }
-  }, [userId, weekStart])
+  const { data: receipts, error } = useLoad(() => api.userSubmittedReceipts(userId, weekStart), [userId, weekStart],
+    'Could not load receipts')
 
   return (
     <Card variant="outlined">

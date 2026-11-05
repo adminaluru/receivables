@@ -4,16 +4,30 @@ origin and one port: no CORS, one process, nothing but uvicorn behind the tunnel
 Development is unchanged: `npm run dev` (Vite, port 5173) proxies /api to this server, and
 SERVE_FRONTEND stays false.
 """
+import os
+from os import PathLike
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.responses import Response
+from starlette.types import Scope
 
 # Hashed bundles (assets/index-abc123.js) never change under the same name; index.html must
 # always be re-checked so a new build is picked up straight away.
 _IMMUTABLE = {"Cache-Control": "public, max-age=31536000, immutable"}
 _NO_CACHE = {"Cache-Control": "no-cache"}
+
+
+class _HashedAssets(StaticFiles):
+    """Vite's assets/ folder: every file name carries a content hash, so it can be cached for good."""
+
+    def file_response(self, full_path: PathLike, stat_result: os.stat_result, scope: Scope,
+                      status_code: int = 200) -> Response:
+        response = super().file_response(full_path, stat_result, scope, status_code)
+        response.headers.update(_IMMUTABLE)
+        return response
 
 
 def mount_frontend(app: FastAPI, dist: Path) -> None:
@@ -24,7 +38,7 @@ def mount_frontend(app: FastAPI, dist: Path) -> None:
         raise RuntimeError(f"SERVE_FRONTEND=true but {index} is missing. Run `npm run build` in the frontend folder.")
 
     if (dist / "assets").is_dir():
-        app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
+        app.mount("/assets", _HashedAssets(directory=dist / "assets"), name="assets")
 
     @app.get("/{path:path}", include_in_schema=False)
     def spa(path: str) -> FileResponse:

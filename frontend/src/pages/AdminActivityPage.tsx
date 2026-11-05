@@ -1,12 +1,12 @@
 // Admin: who is using the app and how — to confirm real usage during the pilot. Data comes from
 // the app's own activity log (no third-party analytics). Counts only; never passwords or content.
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import {
   Alert, Card, CardContent, Chip, LinearProgress, Stack, Tab, Table, TableBody, TableCell, TableContainer, TableHead,
   TableRow, Tabs, Typography,
 } from '@mui/material'
 import { api } from '../api/client'
-import type { ActivitySummary } from '../api/types'
+import { useLoad } from '../api/useLoad'
 import { ColumnChart } from '../components/Charts'
 import { PageHeader } from '../components/PageHeader'
 import { activityLabel as label } from '../utils/activity'
@@ -16,18 +16,7 @@ const count = (n: number) => String(n)
 
 export function AdminActivityPage() {
   const [days, setDays] = useState(14)
-  const [data, setData] = useState<ActivitySummary | null>(null)
-  const [error, setError] = useState('')
-
-  useEffect(() => {
-    let cancelled = false
-    setData(null)
-    setError('')
-    api.activity(days)
-      .then((r) => !cancelled && setData(r))
-      .catch((e) => !cancelled && setError(e instanceof Error ? e.message : 'Could not load activity'))
-    return () => { cancelled = true }
-  }, [days])
+  const { data, error } = useLoad(() => api.activity(days), [days], 'Could not load activity')
 
   return (
     <Stack spacing={2}>

@@ -8,7 +8,7 @@ import {
 } from '@mui/material'
 import { api } from '../api/client'
 import type { AuditEntry, NewAdminAlert } from '../api/types'
-import { useAuth } from '../auth/AuthContext'
+import { useAuth } from '../auth/useAuth'
 import { ROLE_LABEL } from '../auth/roles'
 import { PageHeader } from '../components/PageHeader'
 

@@ -1,30 +1,22 @@
 // Admin: users waiting for their requested pay rates to be approved. Approved rates are used
 // for pay on hours the user submits from then on; earlier submissions keep their frozen pay.
-import { useCallback, useEffect, useState } from 'react'
+import { useState } from 'react'
 import {
   Alert, Button, Card, CardContent, Dialog, DialogActions, DialogContent, DialogTitle, Stack, Table, TableBody,
   TableCell, TableContainer, TableHead, TableRow, TextField, Typography,
 } from '@mui/material'
 import { api } from '../api/client'
+import { useLoad } from '../api/useLoad'
 import type { RateRequestReview } from '../api/types'
 import { formatDay, formatPay } from '../utils/format'
 
 export function RateRequestsCard() {
-  const [rows, setRows] = useState<RateRequestReview[] | null>(null)
-  const [error, setError] = useState('')
+  const { data: rows, error, setError, reload: load } = useLoad(api.rateRequests, [], 'Could not load rate requests')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [rejecting, setRejecting] = useState<RateRequestReview | null>(null)
   const [comment, setComment] = useState('')
 
-  const load = useCallback(async () => {
-    try {
-      setRows(await api.rateRequests())
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not load rate requests')
-    }
-  }, [])
-  useEffect(() => { void load() }, [load])
 
   async function decide(action: () => Promise<unknown>, message: string) {
     setBusy(true)

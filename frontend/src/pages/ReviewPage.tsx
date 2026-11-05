@@ -3,7 +3,7 @@
 // Once the receipt's week is submitted to the admin, this page is read-only.
 // Every receipt is reimbursed; "Bill to client" also bills it to one of the user's clients. The
 // choice is pre-filled from the clients' expense policies until the user picks one.
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   Alert, Box, Button, Card, CardContent, IconButton, LinearProgress, MenuItem, Stack, Table, TableBody, TableCell,
   TableHead, TableRow, TextField, Typography,
@@ -12,6 +12,7 @@ import DeleteIcon from '@mui/icons-material/DeleteOutlineOutlined'
 import AddIcon from '@mui/icons-material/Add'
 import { useNavigate, useParams } from 'react-router-dom'
 import { api } from '../api/client'
+import { useLoad } from '../api/useLoad'
 import { CATEGORIES } from '../api/types'
 import type { Category, ExpenseBillingOption, ReceiptConfirm, ReceiptOut } from '../api/types'
 import { ReceiptImage, StatusChip, SubmittedChip } from '../components/common'
@@ -54,27 +55,22 @@ export function ReviewPage() {
   const { id } = useParams()
   const receiptId = Number(id)
   const navigate = useNavigate()
-  const [receipt, setReceipt] = useState<ReceiptOut | null>(null)
+  const { data: receipt, error, setError, reload: load } = useLoad(() => api.getReceipt(receiptId), [receiptId],
+    'Could not load receipt')
   const [form, setForm] = useState<FormState | null>(null)
-  const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   // The billing options for one receipt date; options for another date don't apply.
   const [loaded, setLoaded] = useState<{ date: string, options: ExpenseBillingOption[] }>({ date: '', options: [] })
   // undefined = not chosen yet: follow the suggestion; null = reimbursable only.
   const [billTo, setBillTo] = useState<number | null | undefined>(undefined)
 
-  const load = useCallback(async () => {
-    try {
-      const r = await api.getReceipt(receiptId)
-      setReceipt(r)
-      if (r.status !== 'processing') setForm((prev) => prev ?? formFrom(r))
-      if (r.status === 'confirmed') setBillTo((prev) => (prev === undefined ? r.bill_assignment_id : prev))
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not load receipt')
-    }
-  }, [receiptId])
-
-  useEffect(() => { void load() }, [load])
+  // Each newly loaded receipt fills an empty form, and the bill-to choice if none was made yet.
+  const [seen, setSeen] = useState<ReceiptOut | null>(null)
+  if (receipt !== seen) {
+    setSeen(receipt)
+    if (receipt && receipt.status !== 'processing') setForm((prev) => prev ?? formFrom(receipt))
+    if (receipt?.status === 'confirmed') setBillTo((prev) => (prev === undefined ? receipt.bill_assignment_id : prev))
+  }
   const receiptDate = form?.date ?? ''
   useEffect(() => {
     if (!receiptDate) return

@@ -2,13 +2,15 @@
 // one row per timesheet submission (oldest first) with its hours and Approve / Send back; the name
 // opens the full review with the attached timesheet. Approved and sent-back submissions are one
 // chip away. Right, "Waiting on clients": the client approvals (components/ClientApprovalsCard).
-import { useCallback, useEffect, useState } from 'react'
+import { useState } from 'react'
 import {
   Alert, Avatar, Box, Button, Card, CardContent, Dialog, DialogActions, DialogContent, DialogTitle, Grid, LinearProgress,
   Link, Stack, TextField, Typography,
 } from '@mui/material'
 import { Link as RouterLink } from 'react-router-dom'
 import { api } from '../api/client'
+import { useLoad } from '../api/useLoad'
+import { useOpened } from '../components/useOpened'
 import type { TimesheetReview, TimesheetStatus } from '../api/types'
 import { FilterChips } from '../components/BoardParts'
 import { ClientApprovalsCard } from '../components/ClientApprovalsCard'
@@ -34,7 +36,7 @@ function detail(t: TimesheetReview): string {
 
 function SendBackDialog({ open, onClose, onConfirm }: { open: boolean, onClose: () => void, onConfirm: (comment: string) => void }) {
   const [comment, setComment] = useState('')
-  useEffect(() => { if (open) setComment('') }, [open])
+  if (useOpened(open)) setComment('')
   return (
     <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
       <DialogTitle>Send this timesheet back?</DialogTitle>
@@ -94,20 +96,14 @@ function SubmissionRow({ t, busy, onApprove, onSendBack }: {
 
 export function AdminApprovalsPage() {
   const [status, setStatus] = useState<QueueStatus>('submitted')
-  const [items, setItems] = useState<TimesheetReview[] | null>(null)
   const [waitingCount, setWaitingCount] = useState<number | null>(null)
+  const { data: items, setData: setItems, error, setError } = useLoad(() => api.timesheetQueue(status).then((r) => {
+    if (status === 'submitted') setWaitingCount(r.length)
+    return r
+  }), [status])
   const [sendingBack, setSendingBack] = useState<TimesheetReview | null>(null)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-
-  const load = useCallback((s: QueueStatus) => {
-    setError('')
-    api.timesheetQueue(s)
-      .then((r) => { setItems(r); if (s === 'submitted') setWaitingCount(r.length) })
-      .catch((e) => setError(e instanceof Error ? e.message : 'Could not load'))
-  }, [])
-  useEffect(() => { setItems(null); load(status) }, [status, load])
 
   async function decide(t: TimesheetReview, action: () => Promise<TimesheetReview>, done: string) {
     setBusy(true)

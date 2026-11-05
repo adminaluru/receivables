@@ -17,7 +17,9 @@ import {
 import DownloadOutlinedIcon from '@mui/icons-material/DownloadOutlined'
 import { Link as RouterLink, useParams } from 'react-router-dom'
 import { api } from '../api/client'
-import type { ClientEmailOut, ContactOut, InvoiceDetailOut, InvoiceLineOut, InvoiceSubmissionOut } from '../api/types'
+import { useLoad } from '../api/useLoad'
+import { useOpened } from '../components/useOpened'
+import type { ClientEmailOut, InvoiceDetailOut, InvoiceLineOut, InvoiceSubmissionOut } from '../api/types'
 import { EmailDraftEditor } from '../components/EmailDraftEditor'
 import { InvoiceStatusChip, PartialBuildDialog } from '../components/InvoiceParts'
 import { RecordPaymentDialog } from '../components/PaymentParts'
@@ -119,14 +121,13 @@ function SubmitDialog({ invoice, open, onClose, onSubmitted }: {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
-  useEffect(() => {
-    if (!open) return
+  if (useOpened(open)) {
     setChannel(invoice.default_channel === 'portal' ? 'portal' : 'email')
     setReference('')
     setConfirmBank(false)
     setDraft(true)
     setError('')
-  }, [open, invoice.default_channel])
+  }
 
   async function submit() {
     setBusy(true)
@@ -184,7 +185,7 @@ function ReasonDialog({ title, label, action, open, onClose, onConfirm }: {
   title: string, label: string, action: string, open: boolean, onClose: () => void, onConfirm: (reason: string) => void
 }) {
   const [reason, setReason] = useState('')
-  useEffect(() => { if (open) setReason('') }, [open])
+  if (useOpened(open)) setReason('')
   return (
     <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
       <DialogTitle>{title}</DialogTitle>
@@ -206,15 +207,15 @@ function ReasonDialog({ title, label, action, open, onClose, onConfirm }: {
 function ReceiptDateDialog({ invoice, open, onClose, onSaved }: {
   invoice: InvoiceDetailOut, open: boolean, onClose: () => void, onSaved: (i: InvoiceDetailOut) => void
 }) {
+  const [today] = useState(() => toIsoDay(new Date()))
   const [day, setDay] = useState('')
   const [reason, setReason] = useState('')
   const [error, setError] = useState('')
-  useEffect(() => {
-    if (!open) return
-    setDay(invoice.received_on ?? toIsoDay(new Date()))
+  if (useOpened(open)) {
+    setDay(invoice.received_on ?? today)
     setReason('')
     setError('')
-  }, [open, invoice.received_on])
+  }
   const correcting = invoice.received_on !== null
   async function save() {
     setError('')
@@ -254,9 +255,7 @@ function ReplyDialog({ open, onClose, onConfirm }: {
 }) {
   const [note, setNote] = useState('')
   const [promised, setPromised] = useState('')
-  useEffect(() => {
-    if (open) { setNote(''); setPromised('') }
-  }, [open])
+  if (useOpened(open)) { setNote(''); setPromised('') }
   return (
     <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
       <DialogTitle>The client replied to the reminder</DialogTitle>
@@ -279,22 +278,16 @@ function ReplyDialog({ open, onClose, onConfirm }: {
 
 /** A client email of this invoice (its submission email or a payment reminder), in the draft editor (read-only once sent). */
 function EmailDialog({ partyId, emailId, onClose }: { partyId: number, emailId: number | null, onClose: () => void }) {
-  const [email, setEmail] = useState<ClientEmailOut | null>(null)
-  const [contacts, setContacts] = useState<ContactOut[]>([])
-  const [error, setError] = useState('')
-  useEffect(() => {
-    if (emailId === null) return
-    setEmail(null)
-    setError('')
-    Promise.all([api.clientEmails(partyId), api.contacts(partyId)])
-      .then(([emails, c]) => {
-        setContacts(c)
-        const found = emails.find((e) => e.id === emailId)
-        if (found) setEmail(found)
-        else setError('That email is no longer there')
-      })
-      .catch((e) => setError(message(e, 'Could not load the email')))
-  }, [partyId, emailId])
+  const { data, setData, error } = useLoad(async () => {
+    if (emailId === null) return null
+    const [emails, contacts] = await Promise.all([api.clientEmails(partyId), api.contacts(partyId)])
+    const email = emails.find((e) => e.id === emailId)
+    if (!email) throw new Error('That email is no longer there')
+    return { email, contacts }
+  }, [partyId, emailId], 'Could not load the email')
+  const email = data?.email ?? null
+  const contacts = data?.contacts ?? []
+  const setEmail = (changed: ClientEmailOut) => setData((x) => x && { ...x, email: changed })
   return (
     <Dialog open={emailId !== null} onClose={onClose} fullWidth maxWidth="md">
       <DialogTitle>{email?.message_type === 'payment_reminder' ? 'Payment reminder' : 'Invoice email'}</DialogTitle>

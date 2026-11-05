@@ -8,9 +8,10 @@ import type { ChangeEvent, FormEvent } from 'react'
 import { Alert, Autocomplete, Box, Button, Card, CardContent, LinearProgress, Stack, TextField, Typography } from '@mui/material'
 import { api } from '../api/client'
 import type { CompanyBrief } from '../api/types'
-import { useAuth } from '../auth/AuthContext'
+import { useAuth } from '../auth/useAuth'
 import { CompanyBillingCard } from '../components/CompanyBillingCard'
-import { PoweredBy, useCompanyLogo } from '../components/CompanyBrand'
+import { PoweredBy } from '../components/CompanyBrand'
+import { useCompanyLogo } from '../components/useCompanyLogo'
 import { PageHeader } from '../components/PageHeader'
 
 const HEX = /^#[0-9a-fA-F]{6}$/

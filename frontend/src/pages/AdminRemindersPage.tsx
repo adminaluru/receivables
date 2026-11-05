@@ -7,7 +7,7 @@ import { Alert, Button, Card, CardContent, Chip, LinearProgress, MenuItem, Stack
 import { Link as RouterLink } from 'react-router-dom'
 import { api } from '../api/client'
 import type { DayCode, ReminderTimesIn, ReminderTimesOut } from '../api/types'
-import { useAuth } from '../auth/AuthContext'
+import { useAuth } from '../auth/useAuth'
 import { PageHeader } from '../components/PageHeader'
 
 const DAYS: [DayCode, string][] = [

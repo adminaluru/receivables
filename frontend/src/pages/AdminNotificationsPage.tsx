@@ -9,7 +9,7 @@ import {
 import { Navigate } from 'react-router-dom'
 import { api } from '../api/client'
 import type { NotificationSettingOut, NotificationSettings } from '../api/types'
-import { useAuth } from '../auth/AuthContext'
+import { useAuth } from '../auth/useAuth'
 import { ROLE_LABEL } from '../auth/roles'
 import { PageHeader } from '../components/PageHeader'
 

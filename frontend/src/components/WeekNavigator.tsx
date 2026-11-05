@@ -1,5 +1,6 @@
 // Previous / next / "This week" controls for a Sunday→Saturday week. Shared by the expense
 // report and the timesheet so both behave identically (no navigating past the current week).
+import { useState } from 'react'
 import { Button, IconButton, Stack, Typography } from '@mui/material'
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft'
 import ChevronRightIcon from '@mui/icons-material/ChevronRight'
@@ -13,7 +14,7 @@ interface Props {
 }
 
 export function WeekNavigator({ weekStart, weekEnd, onChange }: Props) {
-  const today = toIsoDay(new Date())
+  const [today] = useState(() => toIsoDay(new Date()))
   const isCurrentWeek = today >= weekStart && today <= weekEnd
 
   return (

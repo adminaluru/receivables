@@ -4,6 +4,7 @@ The .env path is pinned to this file's location, so it resolves correctly no mat
 which directory uvicorn, pytest or a script is launched from.
 """
 from functools import lru_cache
+from ipaddress import IPv4Network, IPv6Network, ip_address, ip_network
 from pathlib import Path
 
 from pydantic import Field, field_validator
@@ -12,6 +13,11 @@ from sqlalchemy.engine import URL, make_url
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 ENV_FILE = BACKEND_DIR / ".env"
+
+
+def _networks(value: str) -> list[IPv4Network | IPv6Network]:
+    """"172.30.0.0/24, 10.1.2.3" -> networks (a bare address is a /32 or /128)."""
+    return [ip_network(part.strip(), strict=False) for part in value.split(",") if part.strip()]
 
 
 DAY_CODES = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")  # index = date.weekday()
@@ -31,9 +37,10 @@ def day_codes(value: str) -> str:
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=ENV_FILE, env_file_encoding="utf-8", extra="ignore")
 
-    # "production" (the default, so a forgotten setting is the safe one) or "development". Tools that
-    # create or wipe data (the seed script) run only in development: see require_development().
-    app_env: str = Field(default="production", pattern="^(production|development)$")
+    # "production" or "development", spelt exactly. No default: a missing, blank or unknown value
+    # refuses to start (fail closed). Only "development" relaxes the startup guards and allows tools
+    # that create or wipe data (the seed script): see require_development().
+    app_env: str = Field(pattern="^(production|development)$")
 
     # --- Database (PostgreSQL via the pure-Python pg8000 driver) ---
     # Preferred: separate parts. The URL is built in code, so passwords may contain
@@ -62,10 +69,13 @@ class Settings(BaseSettings):
     login_max_failures_per_account: int = Field(default=5, ge=1, le=100)
     login_max_failures_per_ip: int = Field(default=20, ge=1, le=1000)
     login_window_minutes: int = Field(default=15, ge=1, le=1440)
-    # Behind Cloudflare Tunnel every request comes from the tunnel, so the real visitor IP is in the
-    # CF-Connecting-IP header. Only enable when the app is reachable ONLY through the tunnel —
-    # otherwise anyone can fake the header.
+    # Behind Cloudflare Tunnel every request comes from cloudflared, so the real visitor IP is in the
+    # CF-Connecting-IP header. It is believed only when TRUST_CF_CONNECTING_IP=true AND the request
+    # comes from TRUSTED_PROXY_NETWORKS (comma-separated, e.g. cloudflared's Docker network
+    # 172.30.0.0/24); from anywhere else the header is ignored, so nobody can fake it. uvicorn's
+    # --forwarded-allow-ips doesn't help here: it only reads X-Forwarded-For / X-Forwarded-Proto.
     trust_cf_connecting_ip: bool = False
+    trusted_proxy_networks: str = ""
     model_image_max_px: int = Field(default=1600, ge=512, le=4096)
     # "thread": one background worker reads receipts one at a time, in upload order (normal use).
     # "inline": read during the request (tests only — keeps them deterministic).
@@ -121,6 +131,12 @@ class Settings(BaseSettings):
     # Optional daily rule (e.g. California): set TIMESHEET_DAILY_REGULAR_HOURS=8. Blank/unset = off.
     timesheet_daily_regular_hours: int | None = Field(default=None, ge=1, le=24)
     timesheet_weekly_regular_hours: int = Field(default=40, ge=1, le=168)
+
+    @field_validator("trusted_proxy_networks")
+    @classmethod
+    def _valid_networks(cls, v: str) -> str:
+        _networks(v)  # a typo refuses to start rather than silently trusting nothing (or too much)
+        return v
 
     @field_validator("timesheet_daily_regular_hours", mode="before")
     @classmethod
@@ -178,6 +194,10 @@ class Settings(BaseSettings):
         return url.set(username=self.app_db_user, password=self.app_db_password or None)
 
     @property
+    def trusted_proxy_network_list(self) -> list[IPv4Network | IPv6Network]:
+        return _networks(self.trusted_proxy_networks)
+
+    @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
 
@@ -189,6 +209,14 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+def is_in_networks(host: str, networks: list[IPv4Network | IPv6Network]) -> bool:
+    try:
+        address = ip_address(host)
+    except ValueError:  # "unknown", "testclient": never a trusted proxy
+        return False
+    return any(address in network for network in networks)
 
 
 class NotDevelopment(RuntimeError):
