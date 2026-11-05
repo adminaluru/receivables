@@ -144,3 +144,36 @@ def test_the_app_login_can_insert_leads_but_never_read_change_or_delete_them(cli
         with session_factory()() as db, pytest.raises(DatabaseError, match="permission denied"):
             db.execute(text(sql))
     assert len(_leads()) == 1
+
+
+# ------------------------------------------------------------------ retention (UI-07)
+def test_leads_older_than_12_months_are_deleted_and_newer_ones_kept(client: TestClient, sent: list[dict]) -> None:
+    """The privacy notice keeps submissions up to 12 months: scripts/leads_cleanup.py, on the admin login."""
+    from datetime import datetime, timedelta, timezone
+
+    from sqlalchemy import text
+
+    from app.db import admin_engine
+    from scripts import leads_cleanup
+    now = datetime(2026, 11, 4, 12, 0, tzinfo=timezone.utc)
+    with admin_engine() as engine, engine.begin() as conn:
+        for email, at in (("old@example.com", now - timedelta(days=366)),
+                          ("edge@example.com", datetime(2025, 11, 4, 12, 0, tzinfo=timezone.utc)),
+                          ("recent@example.com", now - timedelta(days=200))):
+            conn.execute(text("INSERT INTO leads (kind, name, email, company, question, created_at) "
+                              "VALUES ('question', '', :e, '', 'Hi', :t)"), {"e": email, "t": at})
+
+    assert [o.created_at.date().isoformat() for o in leads_cleanup.delete_old(now, dry_run=True)] == ["2025-11-03"]
+    assert len(_leads()) == 3  # a dry run changes nothing
+    assert len(leads_cleanup.delete_old(now)) == 1
+    assert sorted(lead.email for lead in _leads()) == ["edge@example.com", "recent@example.com"]  # exactly 12 months: kept
+    assert leads_cleanup.delete_old(now) == []
+
+
+def test_the_retention_cutoff_is_the_same_day_a_year_earlier() -> None:
+    from datetime import datetime, timezone
+
+    from scripts.leads_cleanup import cutoff
+    assert cutoff(datetime(2026, 11, 4, 9, tzinfo=timezone.utc)) == datetime(2025, 11, 4, 9, tzinfo=timezone.utc)
+    assert cutoff(datetime(2028, 2, 29, tzinfo=timezone.utc)) == datetime(2027, 2, 28, tzinfo=timezone.utc)
+    assert cutoff(datetime(2026, 1, 31, tzinfo=timezone.utc)) == datetime(2025, 1, 31, tzinfo=timezone.utc)
