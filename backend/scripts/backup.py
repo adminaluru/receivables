@@ -10,7 +10,8 @@ Every company table has FORCE ROW LEVEL SECURITY, which applies to the tables' o
 admin login is not a superuser (Azure Flexible Server), a plain pg_dump stops with an error, and a
 dump that ignored the rule would silently leave rows out. So every command runs with app.system = on
 (PGOPTIONS, the same setting the app's admin connections use) and pg_dump/pg_restore with
---enable-row-security. After a restore, `compare` checks that every table has the same row count.
+--enable-row-security, encrypted like the app (POSTGRES_SSLMODE / POSTGRES_SSLROOTCERT become
+PGSSLMODE / PGSSLROOTCERT). After a restore, `compare` checks that every table has the same row count.
 Uses the admin login (POSTGRES_* / DATABASE_URL); the password goes in through the environment,
 never on the command line. PG_BIN_DIR says where pg_dump and pg_restore are, if not on PATH.
 """
@@ -21,10 +22,11 @@ import subprocess
 import sys
 from pathlib import Path
 
-from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import inspect, text
 from sqlalchemy.engine import URL
 
 from app.config import get_settings
+from app.db import admin_engine_for
 
 SYSTEM_ON = "-c app.system=on"
 
@@ -45,7 +47,11 @@ def _url(database: str | None = None) -> URL:
 
 
 def _env(url: URL) -> dict[str, str]:
-    env = dict(os.environ, PGOPTIONS=SYSTEM_ON)
+    """pg_dump/pg_restore read these: system mode, the password, and the same encryption as the app."""
+    s = get_settings()
+    env = dict(os.environ, PGOPTIONS=SYSTEM_ON, PGSSLMODE=s.postgres_sslmode)
+    if s.postgres_sslrootcert:
+        env["PGSSLROOTCERT"] = s.postgres_sslrootcert
     if url.password:
         env["PGPASSWORD"] = url.password
     return env
@@ -73,7 +79,7 @@ def restore(source: Path, database: str) -> None:
 
 def counts(database: str | None = None) -> dict[str, int]:
     """Rows per table, every company's rows included (app.system = on)."""
-    engine = create_engine(_url(database), connect_args={"startup_params": {"options": SYSTEM_ON}})
+    engine = admin_engine_for(_url(database))  # app.system = on, and the configured encryption
     try:
         with engine.connect() as conn:
             return {t: conn.execute(text(f'SELECT count(*) FROM "{t}"')).scalar_one()

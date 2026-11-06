@@ -323,7 +323,9 @@ cd backend
 .venv\Scripts\python -m scripts.backup restore --from hourwisely.dump --database hourwisely_drill
 .venv\Scripts\python -m scripts.backup compare --database hourwisely_drill
 ```
-`compare` exits with an error if any table's row count differs. If `pg_dump` isn't on PATH, set
+`compare` exits with an error if any table's row count differs. Backups are encrypted like the app:
+`POSTGRES_SSLMODE` / `POSTGRES_SSLROOTCERT` (`disable` on the laptop; `verify-full` with the server's
+CA certificate on Azure) are passed to `pg_dump` as `PGSSLMODE` / `PGSSLROOTCERT`. If `pg_dump` isn't on PATH, set
 `PG_BIN_DIR` in `backend\.env` (e.g. `C:\Program Files\PostgreSQLin`).
 
 ## Tests

@@ -9,6 +9,7 @@ FORCE ROW LEVEL SECURITY applies to the owner too, and without it the seed reset
 quietly remove nothing. ORM transactions still set their own scope (tenancy.py), and the app's own
 engine never gets it.
 """
+import ssl
 from collections.abc import Iterator
 from contextlib import contextmanager
 
@@ -32,12 +33,35 @@ _admin_login = False
 _ADMIN_STARTUP = {"options": "-c app.system=on"}
 
 
+def ssl_context() -> ssl.SSLContext | None:
+    """POSTGRES_SSLMODE as pg8000 wants it (see config.py for what each mode means)."""
+    s = get_settings()
+    if s.postgres_sslmode == "disable":
+        return None
+    if s.postgres_sslmode == "require":
+        context = ssl.create_default_context()
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        return context
+    return ssl.create_default_context(cafile=s.postgres_sslrootcert)  # verify-full: certificate and name
+
+
+def connect_args(url: URL, admin: bool = False) -> dict:
+    """What every new connection is opened with: encryption, and system mode for the admin login."""
+    if url.get_backend_name() == "sqlite":
+        return {"check_same_thread": False}
+    args: dict = {}
+    context = ssl_context()
+    if context is not None:
+        args["ssl_context"] = context
+    if admin:
+        args["startup_params"] = _ADMIN_STARTUP
+    return args
+
+
 def _create_engine(url: URL, admin: bool = False) -> Engine:
     is_sqlite = url.get_backend_name() == "sqlite"
-    connect_args: dict = {"check_same_thread": False} if is_sqlite else {}
-    if admin and not is_sqlite:
-        connect_args["startup_params"] = _ADMIN_STARTUP
-    engine = create_engine(url, connect_args=connect_args, pool_pre_ping=True)
+    engine = create_engine(url, connect_args=connect_args(url, admin), pool_pre_ping=True)
     if is_sqlite:
         # SQLite ignores foreign keys unless asked; WAL lets background tasks write while API reads.
         @event.listens_for(engine, "connect")
@@ -47,6 +71,11 @@ def _create_engine(url: URL, admin: bool = False) -> Engine:
             cur.execute("PRAGMA journal_mode=WAL")
             cur.close()
     return engine
+
+
+def admin_engine_for(url: URL) -> Engine:
+    """An admin-login engine on another database of the same server (backup checks). The caller disposes it."""
+    return _create_engine(url, admin=True)
 
 
 def get_engine() -> Engine:

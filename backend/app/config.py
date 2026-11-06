@@ -7,7 +7,7 @@ from functools import lru_cache
 from ipaddress import IPv4Network, IPv6Network, ip_address, ip_network
 from pathlib import Path
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL, make_url
 
@@ -53,6 +53,14 @@ class Settings(BaseSettings):
     # Alternative: one full URL. If set, it takes precedence over the POSTGRES_* parts.
     # Special characters in the password must then be URL-encoded (@ -> %40).
     database_url: str = ""
+    # Encryption between the app and the database server (both logins, and scripts/backup.py):
+    #   disable      no encryption (the laptop, where the database is on the same machine)
+    #   require      encrypted; the server's certificate is not checked
+    #   verify-full  encrypted, and the server must prove it is the right one: its certificate is
+    #                checked against POSTGRES_SSLROOTCERT and its name against POSTGRES_HOST
+    # Same meanings as PostgreSQL's own sslmode. Azure PostgreSQL Flexible Server requires encryption.
+    postgres_sslmode: str = Field(default="disable", pattern="^(disable|require|verify-full)$")
+    postgres_sslrootcert: str = ""
     # The restricted login the running app uses (no superuser, no BYPASSRLS, owns no tables), on the
     # same server and database. POSTGRES_* / DATABASE_URL stay the admin login: migrations and scripts.
     app_db_user: str = ""
@@ -137,6 +145,15 @@ class Settings(BaseSettings):
     # Optional daily rule (e.g. California): set TIMESHEET_DAILY_REGULAR_HOURS=8. Blank/unset = off.
     timesheet_daily_regular_hours: int | None = Field(default=None, ge=1, le=24)
     timesheet_weekly_regular_hours: int = Field(default=40, ge=1, le=168)
+
+    @model_validator(mode="after")
+    def _verify_full_needs_a_certificate(self) -> "Settings":
+        if self.postgres_sslmode == "verify-full":
+            if not self.postgres_sslrootcert:
+                raise ValueError("POSTGRES_SSLMODE=verify-full needs POSTGRES_SSLROOTCERT (the server's CA certificate file)")
+            if not Path(self.postgres_sslrootcert).is_file():
+                raise ValueError(f"POSTGRES_SSLROOTCERT file not found: {self.postgres_sslrootcert}")
+        return self
 
     @field_validator("trusted_proxy_networks")
     @classmethod
