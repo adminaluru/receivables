@@ -117,6 +117,10 @@ class Settings(BaseSettings):
     # true = implicit TLS (usually port 465); false = STARTTLS (usually port 587).
     smtp_use_ssl: bool = False
     smtp_from: str = ""
+    # Demo safety: when set, email goes ONLY to these addresses and domains (comma-separated, e.g.
+    # "owner@hourwisely.com, @hourwisely.com"); every other recipient is dropped and logged as
+    # suppressed. Domains match exactly (no subdomains); case is ignored. Blank = no filter.
+    email_allowlist: str = ""
     inquiry_notify_to: str = ""
     # Spam brake: submissions accepted from one IP address per hour.
     inquiry_max_per_ip_per_hour: int = Field(default=5, ge=1, le=100)
