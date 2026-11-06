@@ -61,6 +61,10 @@ class Settings(BaseSettings):
     # Same meanings as PostgreSQL's own sslmode. Azure PostgreSQL Flexible Server requires encryption.
     postgres_sslmode: str = Field(default="disable", pattern="^(disable|require|verify-full)$")
     postgres_sslrootcert: str = ""
+    # Run database migrations when the app starts, on the admin login. Blank = on in development, off
+    # everywhere else: there the one-off migrate step (python -m scripts.migrate) runs them, so the
+    # internet-facing app never holds the admin password (it refuses to start if it has it).
+    migrate_on_startup: bool | None = None
     # The restricted login the running app uses (no superuser, no BYPASSRLS, owns no tables), on the
     # same server and database. POSTGRES_* / DATABASE_URL stay the admin login: migrations and scripts.
     app_db_user: str = ""
@@ -164,6 +168,15 @@ class Settings(BaseSettings):
     def _valid_networks(cls, v: str) -> str:
         _networks(v)  # a typo refuses to start rather than silently trusting nothing (or too much)
         return v
+
+    @field_validator("migrate_on_startup", mode="before")
+    @classmethod
+    def _blank_is_default(cls, v: object) -> object:
+        return None if isinstance(v, str) and not v.strip() else v
+
+    @property
+    def migrate_at_startup(self) -> bool:
+        return self.app_env == "development" if self.migrate_on_startup is None else self.migrate_on_startup
 
     @field_validator("timesheet_daily_regular_hours", mode="before")
     @classmethod

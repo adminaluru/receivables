@@ -11,7 +11,8 @@ from app import config
 from tests.conftest import capture_mail
 from app.config import Settings
 from app.frontend import mount_frontend
-from app.main import _startup_checks, api_docs, app_base_url_problem, database_login_problems
+from app.main import _startup_checks, api_docs
+from app.startup_checks import app_base_url_problem, database_login_problems
 from app.security_headers import add_security_headers
 
 ADMIN_PASSWORD = "Adm1n-Str0ng-Pass"
@@ -27,7 +28,7 @@ def _settings(**kw) -> Settings:
 @pytest.fixture()
 def production(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """A complete, valid production configuration; tests break one setting at a time."""
-    env = {"APP_ENV": "production", "JWT_SECRET": "x" * 40, "DATABASE_URL": "",
+    env = {"APP_ENV": "production", "MIGRATE_ON_STARTUP": "true", "JWT_SECRET": "x" * 40, "DATABASE_URL": "",
            "POSTGRES_DB": "hourwisely", "POSTGRES_USER": "hw_admin", "POSTGRES_PASSWORD": ADMIN_PASSWORD,
            "APP_DB_USER": "hw_app", "APP_DB_PASSWORD": APP_PASSWORD, "APP_BASE_URL": "https://demo.example.com",
            "UPLOAD_DIR": str(tmp_path / "uploads"), "CHECKPOINT_DB_PATH": str(tmp_path / "ckpt.db")}
@@ -188,3 +189,31 @@ def test_the_visitor_ip_source_is_logged(production: pytest.MonkeyPatch, caplog:
     with caplog.at_level("INFO", logger="receipt_app"):
         _start(production, TRUST_CF_CONNECTING_IP="false")
     assert "the connection address; CF-Connecting-IP ignored" in caplog.text
+
+
+# ------------------------------------------------------------- migrations as a separate step
+@pytest.mark.parametrize(("app_env", "setting", "expected"), [
+    ("development", "", True), ("production", "", False), ("production", "true", True), ("development", "false", False)])
+def test_migrations_at_startup_default_on_in_development_only(app_env: str, setting: str, expected: bool) -> None:
+    s = Settings(_env_file=None, app_env=app_env, migrate_on_startup=setting)
+    assert s.migrate_at_startup is expected
+
+
+def test_the_web_app_without_migrations_starts_without_the_admin_password(production: pytest.MonkeyPatch) -> None:
+    _start(production, MIGRATE_ON_STARTUP="false", POSTGRES_PASSWORD="")
+
+
+@pytest.mark.parametrize("env", [
+    {"POSTGRES_PASSWORD": ADMIN_PASSWORD},
+    {"POSTGRES_PASSWORD": "", "DATABASE_URL": f"postgresql+pg8000://hw_admin:{ADMIN_PASSWORD}@db:5432/hourwisely"}])
+def test_the_web_app_without_migrations_refuses_the_admin_password(production: pytest.MonkeyPatch, env: dict) -> None:
+    with pytest.raises(RuntimeError, match="MIGRATE_ON_STARTUP is off") as err:
+        _start(production, MIGRATE_ON_STARTUP="false", **env)
+    assert ADMIN_PASSWORD not in str(err.value)
+
+
+def test_the_web_app_without_migrations_still_checks_its_own_login(production: pytest.MonkeyPatch) -> None:
+    with pytest.raises(RuntimeError, match="APP_DB_PASSWORD is blank or a well-known default"):
+        _start(production, MIGRATE_ON_STARTUP="false", POSTGRES_PASSWORD="", APP_DB_PASSWORD="changeme")
+    with pytest.raises(RuntimeError, match="APP_DB_USER is the admin login"):
+        _start(production, MIGRATE_ON_STARTUP="false", POSTGRES_PASSWORD="", APP_DB_USER="HW_ADMIN")
