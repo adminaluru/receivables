@@ -154,7 +154,7 @@ def test_the_pdf_is_made_at_submission_and_kept_exactly_as_sent(client: TestClie
 
     # A stored file that no longer matches its hash is refused.
     from app import storage
-    storage.path_for(_sql("SELECT pdf_key FROM invoice_submissions WHERE attempt = 1")).write_bytes(b"%PDF-forged")
+    storage._path_for(_sql("SELECT pdf_key FROM invoice_submissions WHERE attempt = 1")).write_bytes(b"%PDF-forged")
     assert _pdf(client, admin_headers, inv["id"], 1).status_code == 409
 
 

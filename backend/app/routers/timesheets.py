@@ -2,12 +2,12 @@
 from datetime import date
 
 from fastapi import APIRouter, BackgroundTasks, Depends, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import get_db
-from app.images import mime_for
+from app.file_responses import file_response
 from app.models import TimesheetStatus, User
 from app.schemas import (
     MyAssignmentOut,
@@ -103,9 +103,8 @@ def add_screenshot(
 @router.get("/{week_start}/attachments/{attachment_id}")
 def get_screenshot(
     week_start: date, attachment_id: int, user: User = Depends(require_user), db: Session = Depends(get_db)
-) -> FileResponse:
-    path = timesheets.attachment_path(db, user.id, week_start, attachment_id)
-    return FileResponse(path, media_type=mime_for(path))
+) -> Response:
+    return file_response(timesheets.attachment_file(db, user.id, week_start, attachment_id))
 
 
 @router.delete("/{week_start}/attachments/{attachment_id}", response_model=TimesheetWeek)

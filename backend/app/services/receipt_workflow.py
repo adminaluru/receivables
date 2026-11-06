@@ -7,7 +7,6 @@ import hashlib
 import logging
 import uuid
 from datetime import date, datetime, timezone
-from pathlib import Path
 
 from sqlalchemy.orm import Session
 
@@ -108,11 +107,15 @@ def prepare_retry(db: Session, user_id: int, receipt_id: int) -> Receipt:
     return receipt
 
 
-def image_path(db: Session, user_id: int, receipt_id: int) -> Path:
-    receipt = get_own(db, user_id, receipt_id)
-    if not storage.image_exists(receipt.image_path):
+def _image(receipt: Receipt) -> storage.StoredFile:
+    file = storage.read_file(receipt.image_path, mime_for(receipt.image_path))
+    if file is None:
         raise NotFound("Image file missing")
-    return storage.path_for(receipt.image_path)
+    return file
+
+
+def image(db: Session, user_id: int, receipt_id: int) -> storage.StoredFile:
+    return _image(get_own(db, user_id, receipt_id))
 
 
 def delete(db: Session, user_id: int, receipt_id: int) -> None:
@@ -153,11 +156,8 @@ def get_submitted(db: Session, user_id: int, receipt_id: int) -> Receipt:
     return receipt
 
 
-def submitted_image_path(db: Session, user_id: int, receipt_id: int) -> Path:
-    receipt = get_submitted(db, user_id, receipt_id)
-    if not storage.image_exists(receipt.image_path):
-        raise NotFound("Image file missing")
-    return storage.path_for(receipt.image_path)
+def submitted_image(db: Session, user_id: int, receipt_id: int) -> storage.StoredFile:
+    return _image(get_submitted(db, user_id, receipt_id))
 
 
 def reset_unfinished(db: Session) -> list[int]:

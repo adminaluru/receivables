@@ -9,11 +9,11 @@ they appear only in the timesheet download (ZIP), and every download is recorded
 from datetime import date
 
 from fastapi import APIRouter, BackgroundTasks, Depends, status
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.images import mime_for
+from app.file_responses import file_response
 from app.models import Inquiry, Role, TimesheetStatus, User
 from app.schemas import (
     AccountCreate, AccountListItem, AccountUpdate, AccountWithPassword, ActiveUpdate, ActivitySummary, AdvanceOut, AdvancePaidIn,
@@ -29,6 +29,7 @@ from app.services import activity, admin_digest, advances, audit, billable_expen
 from app.services.timesheet_export import export_timesheets
 from app.services import users as user_service
 from app.services.receipts import to_out
+from app.storage import StoredFile
 
 router = APIRouter(prefix="/api/admin", tags=["admin"], dependencies=[Depends(require_admin)])
 
@@ -182,10 +183,9 @@ def user_submitted_receipt(user_id: int, receipt_id: int, db: Session = Depends(
 
 
 @router.get("/users/{user_id}/receipts/{receipt_id}/image")
-def user_submitted_receipt_image(user_id: int, receipt_id: int, db: Session = Depends(get_db)) -> FileResponse:
+def user_submitted_receipt_image(user_id: int, receipt_id: int, db: Session = Depends(get_db)) -> Response:
     uid = user_service.get_managed_user(db, user_id).id
-    path = receipt_workflow.submitted_image_path(db, uid, receipt_id)
-    return FileResponse(path, media_type=mime_for(path))
+    return file_response(receipt_workflow.submitted_image(db, uid, receipt_id))
 
 
 @router.get("/users/{user_id}/receipts/{receipt_id}/billing", response_model=ReceiptBillingOut)
@@ -233,8 +233,7 @@ def export_user_timesheets(
     totals and pay, and the attached screenshots."""
     export = export_timesheets(db, user_id, start, end)
     activity.record(admin.id, "timesheets_exported", target_user_id=user_id, start=start, end=end)
-    return Response(export.content, media_type="application/zip",
-                    headers={"Content-Disposition": f'attachment; filename="{export.filename}"'})
+    return file_response(StoredFile(export.content, "application/zip", export.filename), download=True)
 
 
 @router.get("/timesheets/{submission_id}", response_model=TimesheetReview)
@@ -243,9 +242,8 @@ def timesheet_review(submission_id: int, db: Session = Depends(get_db)) -> Times
 
 
 @router.get("/timesheets/{submission_id}/attachments/{attachment_id}")
-def timesheet_screenshot(submission_id: int, attachment_id: int, db: Session = Depends(get_db)) -> FileResponse:
-    path = timesheets.review_attachment_path(db, submission_id, attachment_id)
-    return FileResponse(path, media_type=mime_for(path))
+def timesheet_screenshot(submission_id: int, attachment_id: int, db: Session = Depends(get_db)) -> Response:
+    return file_response(timesheets.review_attachment_file(db, submission_id, attachment_id))
 
 
 @router.post("/timesheets/{submission_id}/approve", response_model=TimesheetReview)

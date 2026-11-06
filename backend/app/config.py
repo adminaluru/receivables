@@ -62,6 +62,9 @@ class Settings(BaseSettings):
     serve_frontend: bool = False
     frontend_dist_dir: Path = BACKEND_DIR.parent / "frontend" / "dist"
     checkpoint_db_path: Path = BACKEND_DIR / "data" / "checkpoints.db"
+    # Where uploaded files are kept (app/storage.py). Only "local" (disk under UPLOAD_DIR) exists today;
+    # anything else refuses to start. Azure Blob or S3 arrives with the pilot's cloud (D1).
+    file_storage: str = Field(default="local", pattern="^local$")
     upload_dir: Path = BACKEND_DIR / "data" / "uploads"
     # Folder holding pg_dump / pg_restore (scripts/backup.py), e.g. C:\Program Files\PostgreSQLin.
     # Blank = find them on PATH.
