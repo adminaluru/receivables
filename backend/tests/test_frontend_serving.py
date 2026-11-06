@@ -55,3 +55,17 @@ def test_cache_headers_hashed_assets_forever_pages_always_rechecked(site: TestCl
     assert asset.headers["cache-control"] == "public, max-age=31536000, immutable"
     for path in ("/", "/admin/activity", "/favicon.svg"):
         assert site.get(path).headers["cache-control"] == "no-cache"
+
+
+def test_api_docs_addresses_are_404_not_the_web_page(tmp_path: Path) -> None:
+    """With the docs off (production), the page fallback must not answer for them (a 200 looks like open docs)."""
+    from app.main import api_docs
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<div id=root></div>")
+    app = FastAPI(**api_docs("production"))
+    mount_frontend(app, dist)
+    site = TestClient(app)
+    for path in ("/docs", "/redoc", "/openapi.json", "/docs/oauth2-redirect"):
+        assert site.get(path).status_code == 404
+    assert site.get("/documents").status_code == 200  # a real page whose name merely starts the same

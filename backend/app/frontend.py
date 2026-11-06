@@ -18,6 +18,7 @@ from starlette.types import Scope
 # always be re-checked so a new build is picked up straight away.
 _IMMUTABLE = {"Cache-Control": "public, max-age=31536000, immutable"}
 _NO_CACHE = {"Cache-Control": "no-cache"}
+_API_DOCS = {"docs", "redoc", "openapi.json", "docs/oauth2-redirect"}
 
 
 class _HashedAssets(StaticFiles):
@@ -42,8 +43,9 @@ def mount_frontend(app: FastAPI, dist: Path) -> None:
 
     @app.get("/{path:path}", include_in_schema=False)
     def spa(path: str) -> FileResponse:
-        # Unknown API paths stay real 404s instead of returning the web page.
-        if path == "api" or path.startswith("api/"):
+        # Unknown API paths stay real 404s instead of returning the web page; so do the API docs'
+        # addresses when the docs are off (main.api_docs), so nobody mistakes a 200 for open docs.
+        if path == "api" or path.startswith("api/") or path in _API_DOCS:
             raise HTTPException(status_code=404, detail="Not Found")
         candidate = (dist / path).resolve()
         # Top-level files from public/ (favicon.svg, ...); never anything outside dist.
