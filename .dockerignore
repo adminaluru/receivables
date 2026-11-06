@@ -1,0 +1,19 @@
+# Only what the Dockerfile copies is needed; never secrets or local data.
+**/.env
+**/.env.*
+!**/.env.example
+deploy/compose.env
+.git
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+backend/.venv
+backend/data
+backend/tests
+frontend/node_modules
+frontend/dist
+e2e
+Claude outputs
+*.xlsx
+*.zip
+docs
