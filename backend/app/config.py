@@ -120,6 +120,9 @@ class Settings(BaseSettings):
     smtp_password: str = ""
     # true = implicit TLS (usually port 465); false = STARTTLS (usually port 587).
     smtp_use_ssl: bool = False
+    # With SMTP_USE_SSL=false the connection is upgraded to encryption (STARTTLS) before anything is
+    # sent. false ONLY for a local mail catcher (Mailpit in docker compose), which has no certificate.
+    smtp_starttls: bool = True
     smtp_from: str = ""
     # Demo safety: when set, email goes ONLY to these addresses and domains (comma-separated, e.g.
     # "owner@hourwisely.com, @hourwisely.com"); every other recipient is dropped and logged as

@@ -63,6 +63,9 @@ def _startup_checks() -> None:
                     "the connection address otherwise", s.trusted_proxy_networks)
     else:
         logger.info("Visitor IP (sign-in limits, form brakes): the connection address; CF-Connecting-IP ignored")
+    if s.smtp_host and not s.smtp_use_ssl and not s.smtp_starttls:
+        logger.warning("SMTP_STARTTLS=false: email to %s is sent unencrypted. Only for a local mail catcher.",
+                       s.smtp_host)
     logger.info("LLM provider=%s model=%s", s.llm_provider, s.llm_model)
 
 

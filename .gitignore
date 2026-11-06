@@ -1,5 +1,6 @@
 # secrets & local data
 backend/.env
+deploy/compose.env
 backend/data/
 # python
 .venv/
