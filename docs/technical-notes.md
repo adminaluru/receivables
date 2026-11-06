@@ -198,25 +198,22 @@ Tables are created automatically on first start (Alembic migrations).
 **Two logins.** `POSTGRES_USER` is the admin login (owns the tables; used for migrations and the
 server scripts). The running app connects as a separate restricted login, `APP_DB_USER`, which can
 only read and write rows — so PostgreSQL row-level security applies to it and a bug can't drop or
-alter tables. Create it once per server, as the admin (pgAdmin's Login/Role dialog, or psql):
-```sql
-CREATE ROLE hourwisely_appuser LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION;
-\password hourwisely_appuser
+alter tables. Set it up with the migrate step, on the admin login (it creates the login if missing,
+migrates, grants and checks row-level security):
+```powershell
+cd backend
+.venv\Scripts\python -m scripts.migrate
 ```
-Then, in a Query Tool opened **on each of the app's databases** (dev and test; check the tab title
-says `<database>/postgres@…` — grants only apply to the database you are connected to):
-```sql
-GRANT CONNECT ON DATABASE <database> TO hourwisely_appuser;
-GRANT USAGE ON SCHEMA public TO hourwisely_appuser;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO hourwisely_appuser;
-GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO hourwisely_appuser;
-ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
-  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO hourwisely_appuser;
-ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
-  GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO hourwisely_appuser;
-```
-The last two make tables that future migrations create usable without granting again. Put the login
-in `APP_DB_USER` / `APP_DB_PASSWORD`; without them the app falls back to the admin login and warns.
+It reads `APP_DB_USER` / `APP_DB_PASSWORD` from `backend\.env`. The login's password is set **only
+when the login is created**; later runs keep it (`--reset-app-password` sets it on purpose). The
+password is sent as a SCRAM-SHA-256 verifier, never as plain text. Rights: read and write rows on every
+table, except the leads tables, which stay as migration 0017 left them (the app may only *add* a lead).
+Default privileges name the admin login itself, so future migrations need no new grants.
+`python -m scripts.db_bootstrap --check` re-checks without changing anything.
+
+**Older setups:** the manual SQL this section used to list (`GRANT ... ON ALL TABLES` after the
+migrations) also gave the app login SELECT/UPDATE/DELETE on `leads`, undoing migration 0017. Running
+`python -m scripts.migrate` (or `db_bootstrap`) once puts the leads rights back to insert-only.
 
 ### 2. Backend
 ```powershell
