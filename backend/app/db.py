@@ -2,6 +2,12 @@
 
 Two logins (see config.py): the app's engine connects as the restricted APP_DB_USER, which can only
 read and write rows; schema changes (Alembic) and the server-only scripts use the admin login.
+
+Admin-login connections open with app.system = on, so row-level security lets them see every company.
+That matters wherever the admin login is not a superuser but owns the tables (Azure Flexible Server):
+FORCE ROW LEVEL SECURITY applies to the owner too, and without it the seed reset's DELETEs would
+quietly remove nothing. ORM transactions still set their own scope (tenancy.py), and the app's own
+engine never gets it.
 """
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -21,9 +27,16 @@ _session_factory: sessionmaker[Session] | None = None
 _admin_login = False
 
 
-def _create_engine(url: URL) -> Engine:
+# Sent in the connection's startup packet (like PGOPTIONS for pg_dump), so it is the connection's own
+# default: no ROLLBACK, RESET or pool reset can undo it.
+_ADMIN_STARTUP = {"options": "-c app.system=on"}
+
+
+def _create_engine(url: URL, admin: bool = False) -> Engine:
     is_sqlite = url.get_backend_name() == "sqlite"
-    connect_args = {"check_same_thread": False} if is_sqlite else {}
+    connect_args: dict = {"check_same_thread": False} if is_sqlite else {}
+    if admin and not is_sqlite:
+        connect_args["startup_params"] = _ADMIN_STARTUP
     engine = create_engine(url, connect_args=connect_args, pool_pre_ping=True)
     if is_sqlite:
         # SQLite ignores foreign keys unless asked; WAL lets background tasks write while API reads.
@@ -41,7 +54,7 @@ def get_engine() -> Engine:
     if _engine is None:
         from app import tenancy  # noqa: F401  (registers the company filter on every session)
         s = get_settings()
-        _engine = _create_engine(s.sqlalchemy_url() if _admin_login else s.app_sqlalchemy_url())
+        _engine = _create_engine(s.sqlalchemy_url(), admin=True) if _admin_login else _create_engine(s.app_sqlalchemy_url())
         _session_factory = sessionmaker(bind=_engine, expire_on_commit=False)
     return _engine
 
@@ -56,13 +69,14 @@ def use_admin_login() -> None:
 
 @contextmanager
 def admin_engine() -> Iterator[Engine]:
-    """A short-lived engine on the admin login, for schema changes (Alembic). Disposed afterwards.
-    When there is no separate app login (SQLite, or APP_DB_USER unset) it is the app's own engine."""
+    """A short-lived engine on the admin login, for schema changes (Alembic) and the seed reset, with
+    app.system = on. Disposed afterwards. When there is no separate app login (SQLite, or APP_DB_USER
+    unset: development only, see main.database_login_problems) it is the app's own engine, unchanged."""
     s = get_settings()
     if _admin_login or s.app_sqlalchemy_url() == s.sqlalchemy_url():
         yield get_engine()
         return
-    engine = _create_engine(s.sqlalchemy_url())
+    engine = _create_engine(s.sqlalchemy_url(), admin=True)
     try:
         yield engine
     finally:
