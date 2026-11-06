@@ -63,6 +63,9 @@ class Settings(BaseSettings):
     frontend_dist_dir: Path = BACKEND_DIR.parent / "frontend" / "dist"
     checkpoint_db_path: Path = BACKEND_DIR / "data" / "checkpoints.db"
     upload_dir: Path = BACKEND_DIR / "data" / "uploads"
+    # Folder holding pg_dump / pg_restore (scripts/backup.py), e.g. C:\Program Files\PostgreSQLin.
+    # Blank = find them on PATH.
+    pg_bin_dir: str = ""
     max_upload_mb: int = 10
     # Photos are shrunk to this longest side (pixels) before the AI reads them; the original is kept.
     # Sign-in limits: too many wrong passwords block that account / that IP for the window.
