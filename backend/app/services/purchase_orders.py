@@ -394,13 +394,13 @@ def add_document(db: Session, actor: User, po_id: int, version: int, data: bytes
     return get_po(db, actor, po.id)
 
 
-def document_path(db: Session, po_id: int, version: int) -> Path:
+def document(db: Session, po_id: int, version: int) -> storage.StoredFile:
     po = _po(db, po_id)
     doc = next((d for d in PurchaseOrderRepository(db).documents(po.id) if d.version == version), None)
-    path = storage.path_for(doc.file_key) if doc else None
-    if path is None or not path.exists():
+    file = storage.read_file(doc.file_key, "application/pdf") if doc else None
+    if file is None:
         raise NotFound("Document not found")
-    return path
+    return file
 
 
 # ---------------------------------------------------------------- timesheet approval warnings

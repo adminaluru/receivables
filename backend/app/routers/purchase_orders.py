@@ -1,10 +1,11 @@
 """HTTP layer for purchase orders: admins and the owner only."""
 from fastapi import APIRouter, Depends, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import get_db
+from app.file_responses import file_response
 from app.models import User
 from app.schemas import PoAmendIn, PoAssignmentsIn, PoDetailOut, PoFlagResolveIn, PoIn, PoOut, PoStatusIn
 from app.security import require_admin
@@ -66,5 +67,5 @@ def upload_po_document(po_id: int, version: int, file: UploadFile, admin: User =
 
 
 @router.get("/{po_id}/versions/{version}/document")
-def po_document(po_id: int, version: int, db: Session = Depends(get_db)) -> FileResponse:
-    return FileResponse(purchase_orders.document_path(db, po_id, version), media_type="application/pdf")
+def po_document(po_id: int, version: int, db: Session = Depends(get_db)) -> Response:
+    return file_response(purchase_orders.document(db, po_id, version))

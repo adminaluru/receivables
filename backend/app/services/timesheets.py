@@ -18,7 +18,6 @@ import hashlib
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from itertools import groupby
-from pathlib import Path
 
 from sqlalchemy.orm import Session
 
@@ -26,7 +25,7 @@ from app import storage
 from app.config import get_settings
 from app.errors import Conflict, InvalidInput, NotFound
 from app.hours import split_totals, split_week
-from app.images import check_attachment_upload
+from app.images import check_attachment_upload, mime_for
 from app.models import (
     Assignment, EntryType, TimeEntry, TimesheetAttachment, TimesheetStatus, TimesheetSubmission, User,
 )
@@ -514,7 +513,7 @@ def remove_attachment(db: Session, user_id: int, week_start: date, attachment_id
     return _load_week(db, user_id, week_start)
 
 
-def attachment_path(db: Session, user_id: int, week_start: date, attachment_id: int) -> Path:
+def attachment_file(db: Session, user_id: int, week_start: date, attachment_id: int) -> storage.StoredFile:
     return _existing_file(_own_attachment(db, user_id, week_start, attachment_id))
 
 
@@ -624,7 +623,7 @@ def get_review(db: Session, submission_id: int) -> TimesheetReview:
     return review
 
 
-def review_attachment_path(db: Session, submission_id: int, attachment_id: int) -> Path:
+def review_attachment_file(db: Session, submission_id: int, attachment_id: int) -> storage.StoredFile:
     submission, _user = _visible(db, submission_id)
     attachment = TimesheetRepository(db).get_attachment(attachment_id)
     if attachment is None or attachment.submission_id != submission.id:
@@ -735,7 +734,8 @@ def reject_rates(db: Session, user_id: int, comment: str) -> RateStatus:
     return _rate_status(user)
 
 
-def _existing_file(attachment: TimesheetAttachment) -> Path:
-    if not storage.image_exists(attachment.image_path):
+def _existing_file(attachment: TimesheetAttachment) -> storage.StoredFile:
+    file = storage.read_file(attachment.image_path, mime_for(attachment.image_path))
+    if file is None:
         raise NotFound("Image file missing")
-    return storage.path_for(attachment.image_path)
+    return file

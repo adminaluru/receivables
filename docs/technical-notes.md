@@ -312,6 +312,22 @@ C:\Tools\cloudflared\cloudflared.exe tunnel --url http://127.0.0.1:8000
 Stopping either terminal takes the app offline; restarting the tunnel gives a **new** link.
 Watch usage under **Admin → Activity**.
 
+## Backups and restore
+Every company table has forced row-level security, which applies to the tables' owner too. Where the
+admin login is not a superuser (Azure), a plain `pg_dump` stops with an error. Use the script, which
+runs with `app.system=on` (`PGOPTIONS`) and `--enable-row-security`, on the admin login:
+```powershell
+cd backend
+.venv\Scripts\python -m scripts.backup dump --out hourwisely.dump
+# restore drill: into a separate, EMPTY database (never the live one), then compare row counts
+.venv\Scripts\python -m scripts.backup restore --from hourwisely.dump --database hourwisely_drill
+.venv\Scripts\python -m scripts.backup compare --database hourwisely_drill
+```
+`compare` exits with an error if any table's row count differs. Backups are encrypted like the app:
+`POSTGRES_SSLMODE` / `POSTGRES_SSLROOTCERT` (`disable` on the laptop; `verify-full` with the server's
+CA certificate on Azure) are passed to `pg_dump` as `PGSSLMODE` / `PGSSLROOTCERT`. If `pg_dump` isn't on PATH, set
+`PG_BIN_DIR` in `backend\.env` (e.g. `C:\Program Files\PostgreSQLin`).
+
 ## Tests
 ```powershell
 cd backend

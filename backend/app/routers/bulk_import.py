@@ -5,10 +5,12 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import get_db
+from app.file_responses import file_response
 from app.models import User
 from app.schemas import ImportPreview, ImportResult
 from app.security import require_admin
 from app.services import bulk_import
+from app.storage import StoredFile
 
 router = APIRouter(prefix="/api/admin/import", tags=["bulk import"], dependencies=[Depends(require_admin)])
 
@@ -23,8 +25,7 @@ def _read(file: UploadFile) -> bytes:
 @router.get("/template")
 def template() -> Response:
     """The workbook to fill in: Instructions, then Clients, Contacts, Assignments and POs."""
-    return Response(bulk_import.template(), media_type=XLSX,
-                    headers={"Content-Disposition": 'attachment; filename="hourwisely-import-template.xlsx"'})
+    return file_response(StoredFile(bulk_import.template(), XLSX, "hourwisely-import-template.xlsx"), download=True)
 
 
 @router.post("/preview", response_model=ImportPreview)

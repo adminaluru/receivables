@@ -581,11 +581,12 @@ def record_receipt_date(db: Session, actor: User, invoice_id: int, body: Receipt
     return invoice
 
 
-def receipt_image_path(db: Session, invoice_id: int, line_id: int):
+def receipt_image(db: Session, invoice_id: int, line_id: int) -> storage.StoredFile:
     """The receipt image of one of the invoice's expense lines."""
     invoice = _invoice(db, invoice_id)
     line = next((x for x in invoice.lines if x.id == line_id and x.receipt_id is not None), None)
     receipt = ReceiptRepository(db).get(line.receipt_id) if line else None
-    if receipt is None or not storage.image_exists(receipt.image_path):
+    file = storage.read_file(receipt.image_path, mime_for(receipt.image_path)) if receipt else None
+    if file is None:
         raise NotFound("Receipt not found")
-    return storage.path_for(receipt.image_path)
+    return file

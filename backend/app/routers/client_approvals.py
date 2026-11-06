@@ -1,11 +1,12 @@
 """HTTP layer for client approvals: the admin side (admins and the owner only) and the public
 one-click page (no sign-in: the link's token is the only key, and it opens one approval)."""
 from fastapi import APIRouter, Depends, Query, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import get_db
+from app.file_responses import file_response
 from app.models import ApprovalStatus, User
 from app.schemas import (
     ApprovalToRequestOut, ClientApprovalNoteIn, ClientApprovalOut, ClientApprovalReceivedIn, ClientApprovalRequestIn,
@@ -59,10 +60,9 @@ def upload_evidence(approval_id: int, file: UploadFile, admin: User = Depends(re
 
 
 @router.get("/{approval_id}/evidence/{evidence_id}")
-def evidence(approval_id: int, evidence_id: int, db: Session = Depends(get_db)) -> FileResponse:
-    path, mime, filename = client_approvals.evidence_file(db, approval_id, evidence_id)
+def evidence(approval_id: int, evidence_id: int, db: Session = Depends(get_db)) -> Response:
     # Always a download: a saved email or document is never rendered in the app's origin.
-    return FileResponse(path, media_type=mime, filename=filename, content_disposition_type="attachment")
+    return file_response(client_approvals.evidence_file(db, approval_id, evidence_id), download=True)
 
 
 @router.post("/{approval_id}/confirm", response_model=ClientApprovalOut)

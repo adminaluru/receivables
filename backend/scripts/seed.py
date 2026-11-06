@@ -53,7 +53,6 @@ import argparse
 import hashlib
 import io
 import random
-import shutil
 import sys
 import unicodedata
 from collections.abc import Callable
@@ -268,7 +267,7 @@ def delete_seed_companies() -> list[int]:
                               f"CREATE TRIGGER {sqlite_trigger} BEFORE DELETE ON {table} "
                               f"BEGIN SELECT RAISE(ABORT, '{message}'); END"))
     for company_id in ids:  # after the commit: rows never point at deleted files
-        shutil.rmtree(get_settings().upload_dir / "companies" / str(company_id), ignore_errors=True)
+        storage.delete_prefix(f"companies/{company_id}/")
     return ids
 
 

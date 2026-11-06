@@ -7,7 +7,7 @@ from functools import lru_cache
 from ipaddress import IPv4Network, IPv6Network, ip_address, ip_network
 from pathlib import Path
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL, make_url
 
@@ -53,6 +53,14 @@ class Settings(BaseSettings):
     # Alternative: one full URL. If set, it takes precedence over the POSTGRES_* parts.
     # Special characters in the password must then be URL-encoded (@ -> %40).
     database_url: str = ""
+    # Encryption between the app and the database server (both logins, and scripts/backup.py):
+    #   disable      no encryption (the laptop, where the database is on the same machine)
+    #   require      encrypted; the server's certificate is not checked
+    #   verify-full  encrypted, and the server must prove it is the right one: its certificate is
+    #                checked against POSTGRES_SSLROOTCERT and its name against POSTGRES_HOST
+    # Same meanings as PostgreSQL's own sslmode. Azure PostgreSQL Flexible Server requires encryption.
+    postgres_sslmode: str = Field(default="disable", pattern="^(disable|require|verify-full)$")
+    postgres_sslrootcert: str = ""
     # The restricted login the running app uses (no superuser, no BYPASSRLS, owns no tables), on the
     # same server and database. POSTGRES_* / DATABASE_URL stay the admin login: migrations and scripts.
     app_db_user: str = ""
@@ -62,7 +70,13 @@ class Settings(BaseSettings):
     serve_frontend: bool = False
     frontend_dist_dir: Path = BACKEND_DIR.parent / "frontend" / "dist"
     checkpoint_db_path: Path = BACKEND_DIR / "data" / "checkpoints.db"
+    # Where uploaded files are kept (app/storage.py). Only "local" (disk under UPLOAD_DIR) exists today;
+    # anything else refuses to start. Azure Blob or S3 arrives with the pilot's cloud (D1).
+    file_storage: str = Field(default="local", pattern="^local$")
     upload_dir: Path = BACKEND_DIR / "data" / "uploads"
+    # Folder holding pg_dump / pg_restore (scripts/backup.py), e.g. C:\Program Files\PostgreSQLin.
+    # Blank = find them on PATH.
+    pg_bin_dir: str = ""
     max_upload_mb: int = 10
     # Photos are shrunk to this longest side (pixels) before the AI reads them; the original is kept.
     # Sign-in limits: too many wrong passwords block that account / that IP for the window.
@@ -103,6 +117,10 @@ class Settings(BaseSettings):
     # true = implicit TLS (usually port 465); false = STARTTLS (usually port 587).
     smtp_use_ssl: bool = False
     smtp_from: str = ""
+    # Demo safety: when set, email goes ONLY to these addresses and domains (comma-separated, e.g.
+    # "owner@hourwisely.com, @hourwisely.com"); every other recipient is dropped and logged as
+    # suppressed. Domains match exactly (no subdomains); case is ignored. Blank = no filter.
+    email_allowlist: str = ""
     inquiry_notify_to: str = ""
     # Spam brake: submissions accepted from one IP address per hour.
     inquiry_max_per_ip_per_hour: int = Field(default=5, ge=1, le=100)
@@ -131,6 +149,15 @@ class Settings(BaseSettings):
     # Optional daily rule (e.g. California): set TIMESHEET_DAILY_REGULAR_HOURS=8. Blank/unset = off.
     timesheet_daily_regular_hours: int | None = Field(default=None, ge=1, le=24)
     timesheet_weekly_regular_hours: int = Field(default=40, ge=1, le=168)
+
+    @model_validator(mode="after")
+    def _verify_full_needs_a_certificate(self) -> "Settings":
+        if self.postgres_sslmode == "verify-full":
+            if not self.postgres_sslrootcert:
+                raise ValueError("POSTGRES_SSLMODE=verify-full needs POSTGRES_SSLROOTCERT (the server's CA certificate file)")
+            if not Path(self.postgres_sslrootcert).is_file():
+                raise ValueError(f"POSTGRES_SSLROOTCERT file not found: {self.postgres_sslrootcert}")
+        return self
 
     @field_validator("trusted_proxy_networks")
     @classmethod

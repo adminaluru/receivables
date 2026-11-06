@@ -1,10 +1,10 @@
 """HTTP layer for invoices (Phase 3 Step 7): admins and the owner only."""
 from fastapi import APIRouter, Depends, status
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.images import mime_for
+from app.file_responses import file_response
 from app.models import User
 from app.schemas import (
     ClientEmailOut, InvoiceBuildIn, InvoiceDetailOut, InvoiceOut, InvoiceReasonIn, InvoiceSubmitIn, PeriodToBuildOut,
@@ -13,6 +13,7 @@ from app.schemas import (
 from app.security import require_admin
 from app.services import invoice_build, invoices, payment_reminders
 from app.services.policies import company_today
+from app.storage import StoredFile
 
 router = APIRouter(prefix="/api/admin", tags=["invoices"], dependencies=[Depends(require_admin)])
 
@@ -103,12 +104,10 @@ def reminder_reply(invoice_id: int, email_id: int, body: ReminderReplyIn, admin:
 def submission_pdf(invoice_id: int, attempt: int, db: Session = Depends(get_db)) -> Response:
     """The PDF exactly as submitted (attempt 1, 2, … of the invoice)."""
     data, name = invoices.pdf_file(db, invoice_id, attempt)
-    return Response(data, media_type="application/pdf", headers={
-        "Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "private, no-store"})
+    return file_response(StoredFile(data, "application/pdf", name), download=True)
 
 
 @router.get("/invoices/{invoice_id}/lines/{line_id}/receipt")
-def line_receipt(invoice_id: int, line_id: int, db: Session = Depends(get_db)) -> FileResponse:
+def line_receipt(invoice_id: int, line_id: int, db: Session = Depends(get_db)) -> Response:
     """The receipt image of an expense line, for the review before Ready."""
-    path = invoices.receipt_image_path(db, invoice_id, line_id)
-    return FileResponse(path, media_type=mime_for(path))
+    return file_response(invoices.receipt_image(db, invoice_id, line_id))

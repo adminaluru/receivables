@@ -61,7 +61,7 @@ def test_deleting_a_receipt_removes_its_file(client: TestClient, admin_headers: 
 def test_keys_outside_the_uploads_folder_are_refused(client: TestClient, key: str) -> None:
     from app import storage
     with pytest.raises(ValueError):
-        storage.path_for(key)
+        storage._path_for(key)
 
 
 def test_migration_copies_old_files_under_their_company(client: TestClient, admin_headers: dict) -> None:

@@ -12,6 +12,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app import storage
 from app.agents.receipt_graph import close_graph, get_graph
 from app.branding import PRODUCT_NAME
 from app.config import Settings, get_settings
@@ -75,7 +76,7 @@ def _startup_checks() -> None:
     s = get_settings()
     if s.jwt_secret in _INSECURE_SECRETS or len(s.jwt_secret) < 32:
         raise RuntimeError("Set JWT_SECRET in backend/.env to a random string of at least 32 characters.")
-    s.upload_dir.mkdir(parents=True, exist_ok=True)
+    storage.prepare()
     s.checkpoint_db_path.parent.mkdir(parents=True, exist_ok=True)
     db_url, app_url = s.sqlalchemy_url(), s.app_sqlalchemy_url()
     logger.info("Environment: %s", s.app_env)

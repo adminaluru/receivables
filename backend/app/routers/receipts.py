@@ -3,12 +3,12 @@ parse the request, call the workflow service, shape the response."""
 from datetime import date
 
 from fastapi import APIRouter, BackgroundTasks, Depends, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import get_db
-from app.images import mime_for
+from app.file_responses import file_response
 from app.models import User
 from app.schemas import ExpenseBillingOption, ReceiptConfirm, ReceiptOut, SubmitWeekRequest, SubmitWeekResult, UploadAccepted
 from app.security import require_user
@@ -67,9 +67,8 @@ def get_receipt(receipt_id: int, user: User = Depends(require_user), db: Session
 
 
 @router.get("/{receipt_id}/image")
-def get_receipt_image(receipt_id: int, user: User = Depends(require_user), db: Session = Depends(get_db)) -> FileResponse:
-    path = workflow.image_path(db, user.id, receipt_id)
-    return FileResponse(path, media_type=mime_for(path))
+def get_receipt_image(receipt_id: int, user: User = Depends(require_user), db: Session = Depends(get_db)) -> Response:
+    return file_response(workflow.image(db, user.id, receipt_id))
 
 
 @router.post("/{receipt_id}/confirm", response_model=ReceiptOut)

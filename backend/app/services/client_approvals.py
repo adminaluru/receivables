@@ -386,15 +386,13 @@ def add_evidence(db: Session, actor: User, approval_id: int, data: bytes, filena
     return _out(db, c)
 
 
-def evidence_file(db: Session, approval_id: int, evidence_id: int) -> tuple[Path, str, str]:
+def evidence_file(db: Session, approval_id: int, evidence_id: int) -> storage.StoredFile:
     c = _ctx(db, approval_id)
     e = ClientApprovalRepository(db).get_evidence(evidence_id)
-    if e is None or e.client_approval_id != c.approval.id:
+    file = storage.read_file(e.file_key, e.mime_type, e.filename) if e and e.client_approval_id == c.approval.id else None
+    if file is None:
         raise NotFound("Evidence not found")
-    path = storage.path_for(e.file_key)
-    if not path.exists():
-        raise NotFound("Evidence not found")
-    return path, e.mime_type, e.filename
+    return file
 
 
 def _confirm(db: Session, c: _Ctx, actor: User | str, by: str) -> None:
