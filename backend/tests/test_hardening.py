@@ -17,6 +17,7 @@ from app.security_headers import add_security_headers
 
 ADMIN_PASSWORD = "Adm1n-Str0ng-Pass"
 APP_PASSWORD = "App-Str0ng-Pass-9"
+DEMO_ALLOWLIST = "owner@hourwisely.com"
 
 
 def _settings(**kw) -> Settings:
@@ -90,11 +91,23 @@ def test_weak_password_refuses_to_start(production: pytest.MonkeyPatch) -> None:
 
 def test_demo_keeps_every_production_login_guard(production: pytest.MonkeyPatch) -> None:
     """Demo is production with fictional data: nothing about the logins is relaxed."""
-    _start(production, APP_ENV="demo")
+    _start(production, APP_ENV="demo", EMAIL_ALLOWLIST=DEMO_ALLOWLIST)
     with pytest.raises(RuntimeError, match="APP_DB_PASSWORD is blank or a well-known default"):
-        _start(production, APP_ENV="demo", APP_DB_PASSWORD="changeme")
+        _start(production, APP_ENV="demo", EMAIL_ALLOWLIST=DEMO_ALLOWLIST, APP_DB_PASSWORD="changeme")
     with pytest.raises(RuntimeError, match="APP_DB_USER is the admin login"):
-        _start(production, APP_ENV="demo", APP_DB_USER="hw_admin")
+        _start(production, APP_ENV="demo", EMAIL_ALLOWLIST=DEMO_ALLOWLIST, APP_DB_USER="hw_admin")
+
+
+@pytest.mark.parametrize("allowlist", ["", "   "])
+def test_demo_without_an_email_allowlist_refuses_to_start(production: pytest.MonkeyPatch, allowlist: str) -> None:
+    """P4-20: in demo, email may only reach listed people; a blank list would let it reach anyone."""
+    with pytest.raises(RuntimeError, match="EMAIL_ALLOWLIST is blank"):
+        _start(production, APP_ENV="demo", EMAIL_ALLOWLIST=allowlist)
+
+
+def test_only_demo_requires_the_email_allowlist(production: pytest.MonkeyPatch) -> None:
+    _start(production, EMAIL_ALLOWLIST="")  # production: real email to real people
+    _start(production, APP_ENV="development", EMAIL_ALLOWLIST="")
 
 
 def test_development_only_warns_about_a_shared_login(production: pytest.MonkeyPatch) -> None:
@@ -155,7 +168,7 @@ def test_a_missing_or_local_app_base_url_refuses_to_start(production: pytest.Mon
     with pytest.raises(RuntimeError, match="APP_BASE_URL"):
         _start(production, APP_BASE_URL=base_url)
     with pytest.raises(RuntimeError, match="APP_BASE_URL"):
-        _start(production, APP_ENV="demo", APP_BASE_URL=base_url)
+        _start(production, APP_ENV="demo", EMAIL_ALLOWLIST=DEMO_ALLOWLIST, APP_BASE_URL=base_url)
 
 
 @pytest.mark.parametrize("base_url", ["https://demo.hourwisely.com", "https://demo.hourwisely.com/"])

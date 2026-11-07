@@ -24,7 +24,9 @@ from app.routers import (
     overview, payments, policies, profile, purchase_orders, receipts, reminder_times, reports, timesheets,
 )
 from app.security_headers import add_security_headers
-from app.startup_checks import admin_password_problem, app_base_url_problem, database_login_problems
+from app.startup_checks import (
+    admin_password_problem, app_base_url_problem, database_login_problems, email_allowlist_problem,
+)
 from app.services import mail_worker, receipt_queue, users
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -49,9 +51,9 @@ def _startup_checks() -> None:
         if problems:
             raise RuntimeError("Refusing to start outside development: " + "; ".join(problems)
                                + ". Fix the database logins in backend/.env.")
-        problem = app_base_url_problem(s.app_base_url)
-        if problem:
-            raise RuntimeError(f"Refusing to start outside development: {problem}. Fix it in backend/.env.")
+        for problem in (app_base_url_problem(s.app_base_url), email_allowlist_problem(s)):
+            if problem:
+                raise RuntimeError(f"Refusing to start outside development: {problem}. Fix it in backend/.env.")
     elif app_url == db_url and db_url.get_backend_name() != "sqlite":
         logger.warning("APP_DB_USER is not set: the app connects with the admin login %s, which skips "
                        "row-level security. Set APP_DB_USER / APP_DB_PASSWORD in backend/.env.", db_url.username)

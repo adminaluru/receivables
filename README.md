@@ -121,7 +121,7 @@ All settings live in `backend\.env`; see `.env.example` for the full list.
 | `SMTP_*` / `INQUIRY_NOTIFY_TO` | Email: website form alerts and admin submission alerts |
 | `APP_BASE_URL` | The app's address, so alert emails link straight to the review page |
 | `SERVE_FRONTEND` | `true` = the backend also serves the built website (single port, for hosting) |
-| `EMAIL_ALLOWLIST` | Demo safety: mail goes only to these addresses / domains |
+| `EMAIL_ALLOWLIST` | Demo safety: mail goes only to these addresses / domains; required in `APP_ENV=demo` |
 | `POSTGRES_SSLMODE` | Encryption to the database (`disable` on the laptop, `verify-full` on Azure) |
 
 ## Tests
