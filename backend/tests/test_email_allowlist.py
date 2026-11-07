@@ -86,3 +86,28 @@ def test_a_fully_suppressed_email_is_done_and_never_retried(client: TestClient, 
         email = db.get(OutgoingEmail, email_id)
         assert (email.status, email.attempts, email.last_error) == (OutboxStatus.SENT, 1, "")
     assert email_outbox.deliver_due() == 0 and smtp == []
+
+
+@pytest.mark.parametrize(("setting", "upgraded"), [("true", True), ("false", False)])
+def test_starttls_is_skipped_only_when_switched_off(monkeypatch: pytest.MonkeyPatch, setting: str, upgraded: bool) -> None:
+    """SMTP_STARTTLS=false is for a local mail catcher (Mailpit in compose); real SMTP keeps encryption."""
+    calls: list[str] = []
+
+    class FakeSMTP:
+        def __init__(self, *args, **kwargs) -> None: ...
+        def __enter__(self): return self
+        def __exit__(self, *exc) -> None: ...
+        def starttls(self, **kwargs) -> None: calls.append("starttls")
+        def login(self, *args) -> None: ...
+        def send_message(self, msg, to_addrs=None) -> None: calls.append("sent")
+
+    for name, value in {"SMTP_HOST": "mailpit", "SMTP_FROM": "hw@example.com", "SMTP_USERNAME": "",
+                        "SMTP_USE_SSL": "false", "SMTP_STARTTLS": setting, "EMAIL_ALLOWLIST": ""}.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(mailer.smtplib, "SMTP", FakeSMTP)
+    config.get_settings.cache_clear()
+    try:
+        mailer.send(["a@example.com"], "Hi", "Body")
+    finally:
+        config.get_settings.cache_clear()
+    assert calls == (["starttls", "sent"] if upgraded else ["sent"])

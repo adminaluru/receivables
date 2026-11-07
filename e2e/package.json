@@ -1,0 +1,7 @@
+{
+  "name": "hourwisely-e2e",
+  "private": true,
+  "description": "Browser tests against a running app (docker compose). See README.md.",
+  "scripts": { "test": "playwright test" },
+  "devDependencies": { "@playwright/test": "1.58.2" }
+}

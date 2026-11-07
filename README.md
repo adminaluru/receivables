@@ -39,12 +39,16 @@ There is one **super admin** with full control, including managing admins.
 ```
 backend/     FastAPI app: routers → services → repositories → PostgreSQL
   app/       application code (agents/ = AI receipt reading)
-  alembic/   database migrations (applied automatically on start)
+  alembic/   database migrations (on start in development; the `migrate` step elsewhere)
+  scripts/   server tools: migrate, db_bootstrap, backup, seed, companies, recover_owner
   tests/     pytest suite
 frontend/    React app
   src/pages/ app screens         src/site/ public website pages
   public/    images and documents
+e2e/         browser tests (Playwright) against the docker compose stack
+deploy/      compose settings template and the database's first-start script
 docs/        detailed technical notes
+Dockerfile, docker-compose.yml   the production-like run (below)
 ```
 
 ## Quick start (Windows)
@@ -52,7 +56,8 @@ docs/        detailed technical notes
 **Prerequisites:** Python 3.11+, Node.js 20+, PostgreSQL, and [Ollama](https://ollama.com)
 (or set `LLM_PROVIDER=mock` to try the app without AI).
 
-1. **Database:** create an empty PostgreSQL database, e.g. `ReportingDB`.
+1. **Database:** create an empty PostgreSQL database (e.g. `hourwisely_dev`) and, for the tests, a
+   second one whose name ends in `_test` (e.g. `hourwise_test`).
 2. **Backend**
    ```powershell
    cd backend
@@ -61,8 +66,10 @@ docs/        detailed technical notes
    pip install -r requirements.txt
    copy .env.example .env
    ```
-   In `backend\.env` set at least `JWT_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` and the
-   `POSTGRES_*` values. Each setting is explained in `.env.example`.
+   In `backend\.env` set at least `APP_ENV=development`, `JWT_SECRET`, `ADMIN_EMAIL`,
+   `ADMIN_PASSWORD` and the `POSTGRES_*` values. Each setting is explained in `.env.example`.
+   Then set up the app's restricted database login (`APP_DB_USER` / `APP_DB_PASSWORD`) and migrate:
+   `.venv\Scripts\python -m scripts.migrate`.
 3. **AI model:** `ollama pull qwen2.5vl:7b`
 4. **Frontend**
    ```powershell
@@ -85,27 +92,49 @@ Open http://localhost:5173 for the website, and **Sign in** with `ADMIN_EMAIL` t
 After changing backend code, restart the backend (auto-reload may not notice changes on network
 or mapped drives).
 
+## Production-like run (docker compose)
+
+The whole app in containers, with production settings: the database, the one-off `migrate` step,
+the app, and Mailpit (a pretend mailbox that catches every email).
+```powershell
+copy deploy\compose.env.example deploy\compose.env     # then fill in every secret
+docker compose --env-file deploy/compose.env up -d --build
+```
+Open http://localhost:8000; caught email is at http://localhost:8025. The `migrate` step must pass
+its checks before the app starts, and the web app never receives the admin password. Demo data
+(fictional): `docker compose --env-file deploy/compose.env run --rm -e APP_ENV=development -v
+hourwisely_appdata:/app/backend/data migrate python -m scripts.seed`. Browser tests: `e2e/README.md`.
+Stop with `docker compose --env-file deploy/compose.env down` (add `-v` to delete the data too).
+
 ## Configuration highlights
 
 All settings live in `backend\.env`; see `.env.example` for the full list.
 
 | Setting | Purpose |
 |---|---|
-| `POSTGRES_*` | Database connection |
-| `ADMIN_EMAIL` / `ADMIN_PASSWORD` | The super admin account, created on first start |
+| `APP_ENV` | Required: `development` (your laptop) or `production`; anything else refuses to start |
+| `POSTGRES_*` | Database connection (the admin login: migrations and server scripts) |
+| `APP_DB_USER` / `APP_DB_PASSWORD` | The app's restricted login, under row-level security |
+| `MIGRATE_ON_STARTUP` | Blank = on in development, off elsewhere (the `migrate` step runs them) |
+| `ADMIN_EMAIL` / `ADMIN_PASSWORD` | Development only: the default company's owner, created on first start |
 | `LLM_PROVIDER` / `LLM_MODEL` | Which AI reads receipts (`ollama`, `google_genai`, `mock`, …) |
 | `SMTP_*` / `INQUIRY_NOTIFY_TO` | Email: website form alerts and admin submission alerts |
 | `APP_BASE_URL` | The app's address, so alert emails link straight to the review page |
 | `SERVE_FRONTEND` | `true` = the backend also serves the built website (single port, for hosting) |
+| `EMAIL_ALLOWLIST` | Demo safety: mail goes only to these addresses / domains |
+| `POSTGRES_SSLMODE` | Encryption to the database (`disable` on the laptop, `verify-full` on Azure) |
 
 ## Tests
 
 ```powershell
 cd backend
-pytest
+.venv\Scripts\python -m pytest
 ```
 
-Runs against a throwaway SQLite database with a mock AI, so it never touches real data.
+Runs against the PostgreSQL database named by `TEST_POSTGRES_DB` (it must end in `_test`; the
+tests wipe it), or a throwaway SQLite file if that is unset, always with a mock AI, so it never
+touches real data. The full PostgreSQL suite takes about 2 hours. Frontend: `npm run lint` and
+`npm run build` in `frontend`.
 
 ## More information
 
@@ -117,3 +146,4 @@ See [docs/technical-notes.md](docs/technical-notes.md) for:
 - database migrations
 - super admin recovery
 - running a pilot through a Cloudflare tunnel
+- backups and restore

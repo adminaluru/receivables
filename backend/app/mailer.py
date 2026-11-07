@@ -101,7 +101,7 @@ def send(to: list[str], subject: str, body: str, reply_to: str | None = None, fr
     else:
         server = smtplib.SMTP(s.smtp_host, s.smtp_port, timeout=_TIMEOUT_SECONDS)
     with server:
-        if not s.smtp_use_ssl:
+        if not s.smtp_use_ssl and s.smtp_starttls:
             server.starttls(context=context)
         if s.smtp_username:
             server.login(s.smtp_username, s.smtp_password)
