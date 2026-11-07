@@ -1,5 +1,5 @@
-"""APP_ENV fails closed: it must be exactly "production" or "development"; missing, blank or unknown
-values refuse to start. Development-only tools (the seed script) refuse to run anywhere else.
+"""APP_ENV fails closed: it must be exactly "production", "demo" or "development"; missing, blank or
+unknown values refuse to start. Development-only tools (the seed script) refuse to run anywhere else.
 No database needed."""
 import pytest
 from pydantic import ValidationError
@@ -20,7 +20,7 @@ def test_blank_or_misspelt_app_env_refuses_to_start(value: str) -> None:
         Settings(_env_file=None, app_env=value)
 
 
-@pytest.mark.parametrize("value", ["staging", "dev", "prod", "demo", "test", "Production"])
+@pytest.mark.parametrize("value", ["staging", "dev", "prod", "Demo", "demo ", "test", "Production"])
 def test_unknown_app_env_refuses_to_start(value: str) -> None:
     with pytest.raises(ValidationError, match="app_env"):
         Settings(_env_file=None, app_env=value)
@@ -40,14 +40,23 @@ def test_missing_app_env_stops_get_settings(monkeypatch: pytest.MonkeyPatch, tmp
         config.get_settings.cache_clear()
 
 
-@pytest.mark.parametrize("value", ["production", "development"])
+@pytest.mark.parametrize("value", ["production", "demo", "development"])
 def test_exact_values_are_accepted(value: str) -> None:
     assert Settings(_env_file=None, app_env=value).app_env == value
+
+
+@pytest.mark.parametrize(("value", "demo"), [("production", False), ("demo", True), ("development", False)])
+def test_only_demo_is_demo(value: str, demo: bool) -> None:
+    assert Settings(_env_file=None, app_env=value).is_demo is demo
 
 
 def test_development_only_tools_refuse_outside_development(monkeypatch: pytest.MonkeyPatch) -> None:
     try:
         monkeypatch.setenv("APP_ENV", "production")
+        config.get_settings.cache_clear()
+        with pytest.raises(NotDevelopment):
+            require_development()
+        monkeypatch.setenv("APP_ENV", "demo")
         config.get_settings.cache_clear()
         with pytest.raises(NotDevelopment):
             require_development()

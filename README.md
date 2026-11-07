@@ -112,7 +112,7 @@ All settings live in `backend\.env`; see `.env.example` for the full list.
 
 | Setting | Purpose |
 |---|---|
-| `APP_ENV` | Required: `development` (your laptop) or `production`; anything else refuses to start |
+| `APP_ENV` | Required: `development` (your laptop), `demo` (the public demo: production rules, fictional data) or `production`; anything else refuses to start |
 | `POSTGRES_*` | Database connection (the admin login: migrations and server scripts) |
 | `APP_DB_USER` / `APP_DB_PASSWORD` | The app's restricted login, under row-level security |
 | `MIGRATE_ON_STARTUP` | Blank = on in development, off elsewhere (the `migrate` step runs them) |
