@@ -132,6 +132,9 @@ class Settings(BaseSettings):
     # reset). Only the seed step needs it, never the web app. At least 12 characters, and not the
     # development password written in the seed's code, which anyone with the code can read.
     demo_password: str = ""
+    # APP_ENV=demo: when the nightly reset puts the demo back (scripts/demo_reset.py), "HH:MM" in
+    # company time (America/Chicago). The demo banner shows it too.
+    demo_reset_time: str = Field(default="03:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     inquiry_notify_to: str = ""
     # Spam brake: submissions accepted from one IP address per hour.
     inquiry_max_per_ip_per_hour: int = Field(default=5, ge=1, le=100)

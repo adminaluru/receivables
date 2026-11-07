@@ -1,9 +1,10 @@
-# The whole app, production-like, on one machine.
+# The whole app as the public demo (APP_ENV=demo: production's rules, fictional data), on one machine.
 #   copy deploy\compose.env.example deploy\compose.env      (then fill in the secrets)
 #   docker compose --env-file deploy/compose.env up -d --build
 #   open http://localhost:8000 (HW_PORT)          caught email: http://localhost:8025
-# Order: postgres (healthy) -> migrate (runs once, must succeed) -> app. Each service gets only the
-# settings it needs: the admin password reaches the migrate step, never the web app.
+# Order: postgres (healthy) -> migrate (runs once, must succeed) -> app and demo-reset (seeds the demo
+# at once if it is empty, then resets it every night). Each service gets only the settings it needs:
+# the admin password reaches migrate and demo-reset, never the web app.
 name: hourwisely
 
 x-app-common: &app-common
@@ -13,7 +14,7 @@ x-app-common: &app-common
     - "host.docker.internal:host-gateway"   # Ollama on this machine (it may listen on 127.0.0.1 only)
 
 x-app-env: &app-env
-  APP_ENV: production
+  APP_ENV: demo
   POSTGRES_HOST: postgres
   POSTGRES_PORT: "5432"
   POSTGRES_DB: ${HW_DB:-hourwisely}
@@ -34,7 +35,8 @@ x-app-env: &app-env
   SMTP_USE_SSL: "false"
   SMTP_STARTTLS: "false"                            # Mailpit has no certificate; real SMTP keeps STARTTLS
   SMTP_FROM: hourwisely@demo.hourwisely.com
-  EMAIL_ALLOWLIST: ${EMAIL_ALLOWLIST:-}
+  EMAIL_ALLOWLIST: ${EMAIL_ALLOWLIST:?set EMAIL_ALLOWLIST in deploy/compose.env (required in demo)}
+  DEMO_RESET_TIME: ${DEMO_RESET_TIME:-03:00}
   TRUST_CF_CONNECTING_IP: ${TRUST_CF_CONNECTING_IP:-false}
   TRUSTED_PROXY_NETWORKS: ${TRUSTED_PROXY_NETWORKS:-}
 
@@ -83,6 +85,24 @@ services:
     networks:
       backend: {}
       edge: {ipv4_address: 172.30.0.10}
+    restart: unless-stopped
+
+  # Seeds the demo when it is empty, then resets it every night at DEMO_RESET_TIME (America/Chicago).
+  # Reset by hand: docker compose --env-file deploy/compose.env exec demo-reset python -m scripts.demo_reset
+  demo-reset:
+    <<: *app-common
+    command: ["python", "-m", "scripts.demo_reset", "--nightly"]
+    environment:
+      <<: *app-env
+      POSTGRES_PASSWORD: ${HW_ADMIN_PASSWORD:?set HW_ADMIN_PASSWORD in deploy/compose.env}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:?set DEMO_PASSWORD in deploy/compose.env}
+    volumes:
+      - appdata:/app/backend/data                   # the seed's sample receipts and attachments
+    healthcheck:
+      disable: true                                 # no web server here (the image's check asks /healthz)
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    networks: [backend]
     restart: unless-stopped
 
   mailpit:
