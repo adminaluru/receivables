@@ -17,7 +17,7 @@ from app.repositories.parties import AssignmentRepository
 from app.repositories.profiles import ProfileRepository
 from app.repositories.users import UserRepository
 from app.schemas import EmployeeProfileOut, ProfileAssignmentIn, ProfilePersonalIn
-from app.services import audit
+from app.services import audit, demo_rules
 from app.services.policies import company_today
 
 _PERSONAL = tuple(ProfilePersonalIn.model_fields)
@@ -80,6 +80,7 @@ def my_profile(db: Session, user: User) -> EmployeeProfileOut:
 
 
 def update_my_contact(db: Session, user: User, body: ProfilePersonalIn) -> EmployeeProfileOut:
+    demo_rules.refuse_for_shared_accounts()
     repo = ProfileRepository(db)
     profile = repo.get_or_new(user)
     for field in _PERSONAL:

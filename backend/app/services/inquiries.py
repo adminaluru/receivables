@@ -13,6 +13,7 @@ from app.models import EmailStatus, Inquiry, InquiryKind
 from app.repositories.companies import CompanyRepository
 from app.repositories.inquiries import InquiryRepository
 from app.schemas import InquiryIn
+from app.services import demo_rules
 from app.tenancy import scope_to_company
 
 logger = logging.getLogger(__name__)
@@ -30,6 +31,7 @@ _EMAIL_FIELDS = [
 def submit(db: Session, body: InquiryIn, ip: str) -> Inquiry | None:
     """Save a submission. Returns None for a bot (honeypot filled): it is told "thanks" but nothing
     is stored or emailed. Raises TooManyRequests past the per-IP hourly limit."""
+    demo_rules.website_forms_off()
     if body.website.strip():
         logger.info("Inquiry honeypot triggered from %s; dropped", ip)
         return None

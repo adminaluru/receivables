@@ -22,7 +22,7 @@ from app.repositories.profiles import ProfileRepository
 from app.repositories.users import UserRepository
 from app.schemas import AccountCreate, AccountListItem, AccountUpdate, MeOut, TokenResponse, UserOut
 from app.security import create_access_token, hash_password, verify_password
-from app.services import activity, audit, company_settings, login_limits
+from app.services import activity, audit, company_settings, demo_rules, login_limits
 from app.tenancy import unscoped
 from app.timeutil import as_utc
 
@@ -109,6 +109,8 @@ def authenticate(db: Session, email: str, password: str, ip: str) -> TokenRespon
     if expires is not None and as_utc(expires) <= datetime.now(timezone.utc):
         activity.record(user.id, "login_temp_password_expired")
         raise Unauthorized("This temporary password has expired. Ask an administrator for a new one.")
+    if get_settings().is_demo and user.role != Role.OWNER:  # the demo's logins: owners only, for now
+        raise Forbidden("In the demo, sign in with the company owner's account.")
     login_limits.record_success(db, key)
     activity.record(user.id, "login_success")
     return _token(user)
@@ -117,6 +119,7 @@ def authenticate(db: Session, email: str, password: str, ip: str) -> TokenRespon
 def change_password(db: Session, user: User, current_password: str, new_password: str) -> TokenResponse:
     """Change your own password (every role, the owner included). Every other session is
     signed out; the returned token keeps this device signed in."""
+    demo_rules.refuse_for_shared_accounts()
     if not verify_password(current_password, user.password_hash):
         raise InvalidInput("Current password is incorrect")
     if new_password == current_password:

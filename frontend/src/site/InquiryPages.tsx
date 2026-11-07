@@ -1,10 +1,12 @@
 // The public site's two forms: Contact Us and Free Business Assessment (same fields as the
 // original pages). Submissions are saved on the server, emailed to the team and listed for admins.
+// Off in the demo.
 import { useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { Alert, Box, Button, Card, CardContent, Link, MenuItem, Stack, TextField, Typography } from '@mui/material'
 import CheckCircleOutlinedIcon from '@mui/icons-material/CheckCircleOutlined'
 import { api } from '../api/client'
+import { useMeta } from '../api/useMeta'
 import type { InquiryIn, InquiryKind } from '../api/types'
 import { BLUE, NAVY } from './nav'
 import { pageFor } from './pages'
@@ -111,6 +113,7 @@ const validateContact = (v: Values): Errors => ({
 export function ContactPage() {
   const page = pageFor('/contact')!
   const form = useInquiry('contact', 'General', validateContact)
+  const demo = useMeta()?.demo ?? false
 
   return (
     <SiteFrame page={page}>
@@ -119,6 +122,8 @@ export function ContactPage() {
           <CardContent sx={{ p: { xs: 2.5, sm: 3 } }}>
             {form.sent ? (
               <ThankYou onAgain={form.reset}>Your message has been sent. Our team will get back to you shortly.</ThankYou>
+            ) : demo ? (
+              <Alert severity="info">The website's forms are off in the demo, so no message can be sent from here.</Alert>
             ) : (
               <Stack component="form" noValidate spacing={2} onSubmit={form.submit} sx={{ position: 'relative' }}>
                 {form.error && <Alert severity="error">{form.error}</Alert>}
@@ -197,6 +202,7 @@ const validateAssessment = (v: Values): Errors => ({
 export function AssessmentPage() {
   const page = pageFor('/free-business-assessment')!
   const form = useInquiry('assessment', '', validateAssessment)
+  const demo = useMeta()?.demo ?? false
 
   return (
     <SiteFrame page={page}>
@@ -206,6 +212,8 @@ export function AssessmentPage() {
             <ThankYou onAgain={form.reset}>
               Your request has been received. A Subject Matter Expert will contact you.
             </ThankYou>
+          ) : demo ? (
+            <Alert severity="info">The website's forms are off in the demo, so no message can be sent from here.</Alert>
           ) : (
             <Stack component="form" noValidate spacing={2} onSubmit={form.submit} sx={{ position: 'relative' }}>
               <Typography color="text.secondary">

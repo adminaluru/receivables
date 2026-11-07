@@ -242,6 +242,20 @@ seeded account uses the password the script prints (in `APP_ENV=demo`: `DEMO_PAS
 settings, never printed, so the public demo's password is not in the code); all addresses are
 `.example`, so no email can go out. `python -m scripts.seed --reset` deletes the two companies and recreates them; Kalven is never touched.
 
+**Demo rules** (`APP_ENV=demo`, the public demo; `app/services/demo_rules.py`):
+- `EMAIL_ALLOWLIST` is required (blank refuses to start): email reaches only the listed people.
+- Only company owners sign in (checked after the password, so a guesser learns nothing). Every demo
+  account uses `DEMO_PASSWORD`; its password and profile can't be changed ("shared demo account").
+- Wrong passwords never lock a demo account (one visitor's typos would lock out everyone); the
+  per-IP limit still applies.
+- The website's forms (Book a demo, Ask us anything, Contact Us, Free Business Assessment) are off:
+  the server answers 404 and the pages say so. "Forgot password?" is hidden.
+- Every page shows a banner: made-up data, reset every night at `DEMO_RESET_TIME` (America/Chicago).
+  The UI learns it from `GET /api/meta` (public: the demo or not, and the reset time, nothing else).
+- `python -m scripts.demo_reset --nightly` (the compose `demo-reset` service) seeds an empty demo at
+  once and resets it every night; a failed reset is retried every 15 minutes, 4 times. The reset is
+  not one transaction, so a failure halfway can leave the demo half seeded until a retry works.
+
 > **Snapdragon / ARM laptop note:** if `pip install` fails building a package, install the
 > **x64 build of Python 3.12** from python.org (runs under Windows' emulation) and retry —
 > every package then has a prebuilt wheel.

@@ -1,10 +1,11 @@
 // "Let's begin": the Book a demo form beside the Ask us anything form. Both post to /api/leads
-// (platform-level leads, emailed to the product team) and link to the privacy notice.
+// (platform-level leads, emailed to the product team) and link to the privacy notice. Off in the demo.
 import { useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { Alert, Box, Button, Card, CardContent, Link, Stack, TextField, Typography } from '@mui/material'
 import { Link as RouterLink } from 'react-router-dom'
 import { api } from '../api/client'
+import { useMeta } from '../api/useMeta'
 import type { LeadIn } from '../api/types'
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -156,6 +157,8 @@ function QuestionForm() {
 }
 
 export function LeadForms() {
+  const demo = useMeta()?.demo ?? false
+  if (demo) return <Alert severity="info">The website's forms are off in the demo, so no message can be sent from here.</Alert>
   return (
     <Box sx={{ display: 'grid', gap: 3, gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, alignItems: 'stretch' }}>
       <DemoForm />
