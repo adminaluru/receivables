@@ -21,7 +21,7 @@ from app.frontend import mount_frontend
 from app.migrations import current_revision, head_revision, migrate
 from app.routers import (
     admin, advances, auth, bulk_import, client_approvals, clients, company, feed, health, inquiries, invoices, leads,
-    overview, payments, policies, profile, purchase_orders, receipts, reminder_times, reports, timesheets,
+    meta, overview, payments, policies, profile, purchase_orders, receipts, reminder_times, reports, timesheets,
 )
 from app.security_headers import add_security_headers
 from app.startup_checks import (
@@ -162,6 +162,7 @@ app.include_router(leads.router)
 
 
 app.include_router(health.router)
+app.include_router(meta.router)
 
 
 @app.get("/api/health")

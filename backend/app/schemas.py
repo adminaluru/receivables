@@ -957,6 +957,13 @@ class LeadAccepted(BaseModel):
     ok: bool = True
 
 
+class MetaOut(BaseModel):
+    """GET /api/meta: the public demo or not, and when it resets (company time)."""
+    demo: bool
+    demo_reset_time: str | None = None   # "03:00"
+    demo_time_zone: str | None = None    # "America/Chicago"
+
+
 # ---------------------------------------------------------------- parties and assignments (Phase 2)
 PartyTypeName = Literal["client", "prime_vendor", "sub_vendor", "end_client_reference"]  # models.PartyType
 

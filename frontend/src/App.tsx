@@ -2,6 +2,7 @@ import { lazy } from 'react'
 import { CssBaseline, ThemeProvider } from '@mui/material'
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { AuthProvider } from './auth/AuthContext'
+import { DemoBanner } from './components/DemoBanner'
 import { Layout } from './components/Layout'
 import { AdminActivityPage } from './pages/AdminActivityPage'
 import { AdminAdvancesPage } from './pages/AdminAdvancesPage'
@@ -82,6 +83,7 @@ export default function App() {
   return (
     <ThemeProvider theme={theme}>
       <CssBaseline />
+      <DemoBanner />
       <AuthProvider>
         <BrowserRouter>
           <Routes>
