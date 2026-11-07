@@ -234,12 +234,13 @@ refuses to start). `demo` follows every production rule (startup guards, API doc
 migrations at startup) and adds the demo rules below. On your own laptop set `APP_ENV=development`. Tools that create or wipe data (the seed
 script) refuse to run otherwise. The log prints `Environment: …` at startup.
 
-**Demo data** (development only): `python -m scripts.seed` adds two fictional companies beside Kalven —
+**Demo data** (development or demo, never production): `python -m scripts.seed` adds two fictional companies beside Kalven —
 Northwind Staffing (owner, admin, 5 employees) and Bluepeak Consulting (owner, admin, 6 employees) — with
 8 weeks of timesheets, receipts and advances in every status, sample (clearly marked) images, and edge
 cases (overtime, a 0-hour week, a deactivated employee, one who must still choose a password). Every
-seeded account uses the password the script prints; all addresses are `.example`, so no email can go
-out. `python -m scripts.seed --reset` deletes the two companies and recreates them; Kalven is never touched.
+seeded account uses the password the script prints (in `APP_ENV=demo`: `DEMO_PASSWORD` from the
+settings, never printed, so the public demo's password is not in the code); all addresses are
+`.example`, so no email can go out. `python -m scripts.seed --reset` deletes the two companies and recreates them; Kalven is never touched.
 
 > **Snapdragon / ARM laptop note:** if `pip install` fails building a package, install the
 > **x64 build of Python 3.12** from python.org (runs under Windows' emulation) and retry —

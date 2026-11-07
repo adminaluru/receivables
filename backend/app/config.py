@@ -128,6 +128,10 @@ class Settings(BaseSettings):
     # "owner@hourwisely.com, @hourwisely.com"); every other recipient is dropped and logged as
     # suppressed. Domains match exactly (no subdomains); case is ignored. Blank = no filter.
     email_allowlist: str = ""
+    # APP_ENV=demo: the one password every seeded account signs in with (scripts/seed.py, the nightly
+    # reset). Only the seed step needs it, never the web app. At least 12 characters, and not the
+    # development password written in the seed's code, which anyone with the code can read.
+    demo_password: str = ""
     inquiry_notify_to: str = ""
     # Spam brake: submissions accepted from one IP address per hour.
     inquiry_max_per_ip_per_hour: int = Field(default=5, ge=1, le=100)
@@ -267,7 +271,7 @@ def is_in_networks(host: str, networks: list[IPv4Network | IPv6Network]) -> bool
 
 
 class NotDevelopment(RuntimeError):
-    """A development-only tool was started while APP_ENV is not "development" (demo included)."""
+    """A tool that creates or wipes data was started where it must not run."""
 
 
 def require_development() -> None:
@@ -275,3 +279,11 @@ def require_development() -> None:
     against a production database by accident."""
     if get_settings().app_env != "development":
         raise NotDevelopment("This only runs when APP_ENV=development (backend/.env). Nothing was changed.")
+
+
+def require_demo_or_development() -> None:
+    """The seed and its reset: the laptop and the public demo hold only fictional data, so both may
+    wipe and recreate the seed companies. Production never."""
+    if get_settings().app_env not in ("development", "demo"):
+        raise NotDevelopment("This only runs when APP_ENV=development or APP_ENV=demo (backend/.env). "
+                             "Nothing was changed.")
