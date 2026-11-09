@@ -1,7 +1,7 @@
 // Sign in at /signin. Uses the existing sign-in exactly as before (email + password, session ends
 // when the tab closes). "Forgot password?" explains that a company admin resets passwords; there
 // is no self-service reset yet. In the demo the link is gone: its accounts are shared and keep their
-// password, and only the company owner's account signs in.
+// password, and only the company owner's and the demo employee's accounts sign in.
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { Alert, Box, Button, Link, Stack, TextField, Typography } from '@mui/material'
@@ -52,7 +52,7 @@ export function SignInPage() {
         <TextField label="Password" type="password" autoComplete="current-password" value={password}
           onChange={(e) => setPassword(e.target.value)} required />
         {demo ? (
-          <Alert severity="info">This is the demo: sign in with the company owner's account you were given.</Alert>
+          <Alert severity="info">This is the demo: sign in with the owner's or the employee's account you were given.</Alert>
         ) : (
           <Box>
             <Link component="button" type="button" variant="body2" onClick={() => setForgotOpen((o) => !o)}
