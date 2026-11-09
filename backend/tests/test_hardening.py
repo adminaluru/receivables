@@ -17,6 +17,7 @@ from app.security_headers import add_security_headers
 
 ADMIN_PASSWORD = "Adm1n-Str0ng-Pass"
 APP_PASSWORD = "App-Str0ng-Pass-9"
+DEMO_ALLOWLIST = "owner@hourwisely.com"
 
 
 def _settings(**kw) -> Settings:
@@ -88,6 +89,27 @@ def test_weak_password_refuses_to_start(production: pytest.MonkeyPatch) -> None:
         _start(production, APP_DB_PASSWORD="changeme")
 
 
+def test_demo_keeps_every_production_login_guard(production: pytest.MonkeyPatch) -> None:
+    """Demo is production with fictional data: nothing about the logins is relaxed."""
+    _start(production, APP_ENV="demo", EMAIL_ALLOWLIST=DEMO_ALLOWLIST)
+    with pytest.raises(RuntimeError, match="APP_DB_PASSWORD is blank or a well-known default"):
+        _start(production, APP_ENV="demo", EMAIL_ALLOWLIST=DEMO_ALLOWLIST, APP_DB_PASSWORD="changeme")
+    with pytest.raises(RuntimeError, match="APP_DB_USER is the admin login"):
+        _start(production, APP_ENV="demo", EMAIL_ALLOWLIST=DEMO_ALLOWLIST, APP_DB_USER="hw_admin")
+
+
+@pytest.mark.parametrize("allowlist", ["", "   "])
+def test_demo_without_an_email_allowlist_refuses_to_start(production: pytest.MonkeyPatch, allowlist: str) -> None:
+    """P4-20: in demo, email may only reach listed people; a blank list would let it reach anyone."""
+    with pytest.raises(RuntimeError, match="EMAIL_ALLOWLIST is blank"):
+        _start(production, APP_ENV="demo", EMAIL_ALLOWLIST=allowlist)
+
+
+def test_only_demo_requires_the_email_allowlist(production: pytest.MonkeyPatch) -> None:
+    _start(production, EMAIL_ALLOWLIST="")  # production: real email to real people
+    _start(production, APP_ENV="development", EMAIL_ALLOWLIST="")
+
+
 def test_development_only_warns_about_a_shared_login(production: pytest.MonkeyPatch) -> None:
     _start(production, APP_ENV="development", APP_DB_USER="", POSTGRES_PASSWORD="postgres")
 
@@ -96,6 +118,7 @@ def test_development_only_warns_about_a_shared_login(production: pytest.MonkeyPa
 @pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json"])
 def test_api_docs_are_off_outside_development(path: str) -> None:
     assert TestClient(FastAPI(**api_docs("production"))).get(path).status_code == 404
+    assert TestClient(FastAPI(**api_docs("demo"))).get(path).status_code == 404
     assert TestClient(FastAPI(**api_docs("development"))).get(path).status_code == 200
 
 
@@ -113,8 +136,10 @@ def test_every_response_carries_the_security_headers(client: TestClient) -> None
         assert "strict-transport-security" not in h  # development: no HSTS
 
 
-def test_hsts_outside_development_is_max_age_only(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("APP_ENV", "production")
+@pytest.mark.parametrize("app_env", ["production", "demo"])
+def test_hsts_outside_development_is_max_age_only(client: TestClient, monkeypatch: pytest.MonkeyPatch,
+                                                  app_env: str) -> None:
+    monkeypatch.setenv("APP_ENV", app_env)
     config.get_settings.cache_clear()
     assert client.get("/api/health").headers["strict-transport-security"] == "max-age=31536000"
 
@@ -142,6 +167,8 @@ def test_a_missing_or_local_app_base_url_refuses_to_start(production: pytest.Mon
     assert app_base_url_problem(base_url)
     with pytest.raises(RuntimeError, match="APP_BASE_URL"):
         _start(production, APP_BASE_URL=base_url)
+    with pytest.raises(RuntimeError, match="APP_BASE_URL"):
+        _start(production, APP_ENV="demo", EMAIL_ALLOWLIST=DEMO_ALLOWLIST, APP_BASE_URL=base_url)
 
 
 @pytest.mark.parametrize("base_url", ["https://demo.hourwisely.com", "https://demo.hourwisely.com/"])
@@ -193,7 +220,8 @@ def test_the_visitor_ip_source_is_logged(production: pytest.MonkeyPatch, caplog:
 
 # ------------------------------------------------------------- migrations as a separate step
 @pytest.mark.parametrize(("app_env", "setting", "expected"), [
-    ("development", "", True), ("production", "", False), ("production", "true", True), ("development", "false", False)])
+    ("development", "", True), ("production", "", False), ("demo", "", False), ("production", "true", True),
+    ("development", "false", False)])
 def test_migrations_at_startup_default_on_in_development_only(app_env: str, setting: str, expected: bool) -> None:
     s = Settings(_env_file=None, app_env=app_env, migrate_on_startup=setting)
     assert s.migrate_at_startup is expected

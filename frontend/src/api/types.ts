@@ -697,6 +697,13 @@ export interface PendingCounts {
 }
 
 /** Book a demo or Ask us anything, from the product landing page. `website` is the honeypot. */
+/** GET /api/meta: the public demo or not, and when it resets (company time). */
+export interface MetaOut {
+  demo: boolean
+  demo_reset_time?: string | null
+  demo_time_zone?: string | null
+}
+
 export interface LeadIn {
   kind: 'demo' | 'question'
   name: string

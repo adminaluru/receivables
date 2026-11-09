@@ -1,4 +1,4 @@
-"""The demo seed (scripts/seed.py): development only, two fictional companies with every status the
+"""The demo seed (scripts/seed.py): development or demo, never production; two fictional companies with every status the
 app has, deterministic, and never touching Kalven."""
 import json
 from datetime import date, timedelta
@@ -11,6 +11,7 @@ from sqlalchemy import func, select
 from tests.conftest import ADMIN_EMAIL, ADMIN_PASSWORD, login
 
 NW_OWNER, BP_OWNER = "olivia.hart@northwind.example", "ethan.cole@bluepeak.example"
+DEMO_PASSWORD = "Demo-Str0ng-Pass-42"
 
 
 @pytest.fixture()
@@ -60,7 +61,22 @@ def _fingerprint() -> list[tuple]:
         return rows
 
 
-def test_refuses_outside_development(client: TestClient, monkeypatch: pytest.MonkeyPatch,
+def _use(monkeypatch: pytest.MonkeyPatch, **env: str) -> None:
+    from app import config
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    config.get_settings.cache_clear()
+
+
+def _seed_company_count() -> int:
+    from app.db import session_factory
+    from app.models import Company
+    from scripts import seed
+    with session_factory()() as db:
+        return db.scalar(select(func.count()).select_from(Company).where(Company.slug.in_(seed.SEED_SLUGS)))
+
+
+def test_refuses_in_production(client: TestClient, monkeypatch: pytest.MonkeyPatch,
                                      capsys: pytest.CaptureFixture) -> None:
     from app import config
     from scripts import seed
@@ -263,3 +279,32 @@ def test_seeds_a_full_billing_month_whatever_day_it_runs(client: TestClient, dev
             found = {s.status for s in db.scalars(select(TimesheetSubmission).where(
                 TimesheetSubmission.company_id == company_id))}
             assert {"approved", "submitted", "returned"} <= found, (slug, found)
+
+
+def test_the_demo_seeds_and_resets_with_its_own_password(client: TestClient, monkeypatch: pytest.MonkeyPatch,
+                                                         capsys: pytest.CaptureFixture, development) -> None:
+    """APP_ENV=demo may seed and reset (fictional data only). Its accounts use DEMO_PASSWORD from the
+    settings, never the password written in the code, and the output never shows it."""
+    from scripts import seed
+    _use(monkeypatch, APP_ENV="demo", DEMO_PASSWORD=DEMO_PASSWORD)
+    assert seed.main([]) == 0
+    first = _fingerprint()
+    assert seed.main(["--reset"]) == 0
+    assert _fingerprint() == first and first
+    assert DEMO_PASSWORD not in capsys.readouterr().out
+    assert client.post("/api/auth/login", json={"email": NW_OWNER, "password": DEMO_PASSWORD}).status_code == 200
+    assert client.post("/api/auth/login", json={"email": NW_OWNER, "password": seed.SEED_PASSWORD}).status_code == 401
+
+
+@pytest.mark.parametrize("password", ["", "too-short-1", "Hourwisely-demo-2026"])
+def test_the_demo_refuses_a_missing_short_or_published_password(
+        client: TestClient, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, development,
+        password: str) -> None:
+    """Checked before anything is deleted: a bad DEMO_PASSWORD leaves the existing demo data as it was."""
+    from scripts import seed
+    assert password != "Hourwisely-demo-2026" or password == seed.SEED_PASSWORD
+    assert seed.main([]) == 0
+    _use(monkeypatch, APP_ENV="demo", DEMO_PASSWORD=password)
+    assert seed.main(["--reset"]) == 1
+    assert "DEMO_PASSWORD" in capsys.readouterr().out
+    assert _seed_company_count() == 2

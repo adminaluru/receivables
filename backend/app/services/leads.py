@@ -20,7 +20,7 @@ from app.errors import TooManyRequests
 from app.models import Lead, LeadKind
 from app.repositories.leads import LeadRateLimitRepository, LeadRepository
 from app.schemas import LeadIn
-from app.services import email_outbox
+from app.services import demo_rules, email_outbox
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +49,7 @@ def ip_hash(ip: str) -> str:
 def submit(db: Session, body: LeadIn, ip: str) -> LeadAlert | None:
     """Save a lead and return the email about it. None for a bot (honeypot filled): it is told
     "thanks" but nothing is stored or emailed. Raises TooManyRequests past the per-network hourly limit."""
+    demo_rules.website_forms_off()
     if body.website:
         logger.info("Lead honeypot triggered; dropped")
         return None

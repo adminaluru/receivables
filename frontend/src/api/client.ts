@@ -48,6 +48,7 @@ import type {
   PendingCounts,
   InquiryIn,
   LeadIn,
+  MetaOut,
   InquiryOut,
   MeOut,
   MonthlyOverview,
@@ -376,6 +377,8 @@ export const api = {
   userProfile: (id: number) => request<EmployeeProfileOut>(`/api/admin/users/${id}/profile`),
   updateUserProfile: (id: number, body: ProfileAssignmentIn) =>
     request<EmployeeProfileOut>(`/api/admin/users/${id}/profile`, { method: 'PUT', body: json(body) }),
+  /** Is this the public demo (banner, hidden forms)? No sign-in. */
+  meta: () => request<MetaOut>('/api/meta'),
   // public website forms (no sign-in)
   submitInquiry: (body: InquiryIn) => request<{ ok: boolean }>('/api/inquiries', { method: 'POST', body: json(body) }),
   /** Book a demo / Ask us anything on the product landing page (platform leads, no sign-in). */

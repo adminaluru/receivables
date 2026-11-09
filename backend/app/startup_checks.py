@@ -56,3 +56,11 @@ def app_base_url_problem(base_url: str) -> str | None:
     if host in _LOCAL_HOSTS or host.endswith(".localhost") or host.startswith("127."):
         return f"APP_BASE_URL points at this machine ({host})"
     return None
+
+
+def email_allowlist_problem(s: Settings) -> str | None:
+    """The public demo's seeded people have .example addresses, but visitors can type any address (a
+    new user, a client contact): in demo, email may only go to the people on EMAIL_ALLOWLIST."""
+    if s.is_demo and not s.email_allowlist.strip():
+        return "EMAIL_ALLOWLIST is blank: in APP_ENV=demo, email may only go to listed addresses and domains"
+    return None

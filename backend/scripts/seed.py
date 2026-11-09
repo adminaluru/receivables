@@ -1,9 +1,10 @@
-"""Demo data: two fictional companies beside Kalven — DEVELOPMENT ONLY (APP_ENV=development).
+"""Demo data: two fictional companies beside Kalven — APP_ENV=development or demo, NEVER production.
 
     python -m scripts.seed            Create Northwind Staffing and Bluepeak Consulting (refuses if they exist)
     python -m scripts.seed --reset    Delete both companies and everything in them, then create them again
 
-Every seeded account signs in with the one shared password printed at the end (SEED_PASSWORD). All
+Every seeded account signs in with one shared password: SEED_PASSWORD (printed at the end) in
+development; in demo, DEMO_PASSWORD from the server's settings (never printed). All
 email addresses use the reserved .example domain, so nothing can ever be delivered, and the seed
 sends no email. Kalven, and any company other than the two below, is never read or changed.
 
@@ -67,7 +68,7 @@ from sqlalchemy import bindparam, select, text
 from sqlalchemy.orm import Session
 
 from app import images, storage
-from app.config import NotDevelopment, get_settings, require_development
+from app.config import NotDevelopment, get_settings, require_demo_or_development
 from app.db import admin_engine, session_factory, use_admin_login
 from app.models import (ApprovalChannel, ApprovalStatus, Assignment, AuditAction, ClientApproval, ClientApprovalDay,
                         ClientApprovalEvidence, DEFAULT_TIME_ZONE,
@@ -244,8 +245,8 @@ _GUARDED = (("audit_log", "audit_log_no_change", "audit_log_no_delete", "audit_l
 
 def delete_seed_companies() -> list[int]:
     """Remove the seed companies, their rows and their files. Never touches any other company.
-    DEVELOPMENT ONLY: it lifts the append-only guards, so it refuses (NotDevelopment) anywhere else."""
-    require_development()
+    Development or demo only: it lifts the append-only guards, so it refuses (NotDevelopment) in production."""
+    require_demo_or_development()
     with admin_engine() as engine, engine.begin() as conn:
         ids = list(conn.execute(text("SELECT id FROM companies WHERE slug IN :slugs")
                                 .bindparams(bindparam("slugs", expanding=True)), {"slugs": list(SEED_SLUGS)}).scalars())
@@ -857,10 +858,27 @@ class _Seeder:
 
 
 # ---------------------------------------------------------------- entry points
+class BadDemoPassword(ValueError):
+    """APP_ENV=demo without a usable DEMO_PASSWORD."""
+
+
+def seed_password() -> str:
+    """Development: SEED_PASSWORD, written above for anyone with the code. The public demo: DEMO_PASSWORD
+    from the server's settings, so the code does not give away the demo's password."""
+    s = get_settings()
+    if not s.is_demo:
+        return SEED_PASSWORD
+    if len(s.demo_password) < 12 or s.demo_password == SEED_PASSWORD:
+        raise BadDemoPassword("APP_ENV=demo needs DEMO_PASSWORD: at least 12 characters, and not the development "
+                              "password written in scripts/seed.py. Nothing was changed.")
+    return s.demo_password
+
+
 def seed(reset: bool = False) -> int:
     try:
-        require_development()
-    except NotDevelopment as exc:
+        require_demo_or_development()
+        password = seed_password()  # before anything is deleted
+    except (NotDevelopment, BadDemoPassword) as exc:
         print(exc)
         return 1
     if reset:
@@ -870,12 +888,13 @@ def seed(reset: bool = False) -> int:
         if db.scalar(select(Company.id).where(Company.slug.in_(SEED_SLUGS))) is not None:
             print("The seed companies already exist. Run with --reset to delete and recreate them.")
             return 1
-    password_hash = hash_password(SEED_PASSWORD)
+    password_hash = hash_password(password)
     logins: list[tuple[str, str, str]] = []
     for spec in COMPANIES:
         with session_factory()() as db:
             logins += _Seeder(db, spec, password_hash).run()
-    print(f"\nSeeded {len(COMPANIES)} companies. Every account's password: {SEED_PASSWORD}\n")
+    shown = "DEMO_PASSWORD (from the settings)" if get_settings().is_demo else SEED_PASSWORD
+    print(f"\nSeeded {len(COMPANIES)} companies. Every account's password: {shown}\n")
     for company, role, email in logins:
         print(f"  {company:22} {role:6} {email}")
     print("\nnora.quinn@bluepeak.example must choose a new password at first sign-in; "
@@ -889,7 +908,7 @@ def seed(reset: bool = False) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Demo data for two fictional companies (development only).")
+    parser = argparse.ArgumentParser(description="Demo data for two fictional companies (development or demo).")
     parser.add_argument("--reset", action="store_true", help="delete the seed companies first, then recreate them")
     return seed(parser.parse_args(argv).reset)
 

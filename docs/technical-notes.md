@@ -229,16 +229,33 @@ Edit `backend\.env`: set `JWT_SECRET` (generate with
 (no URL encoding); wrap it in single quotes if it contains `#` or spaces.
 On startup the log prints `Database: postgresql+pg8000://user:***@host:port/db (app login: …, migrations: …)`
 — check it: the app login should be `APP_DB_USER`, not `postgres`.
-`APP_ENV` is required: exactly `production` or `development` (missing, blank or anything else refuses
-to start). On your own laptop set `APP_ENV=development`. Tools that create or wipe data (the seed
+`APP_ENV` is required: exactly `production`, `demo` or `development` (missing, blank or anything else
+refuses to start). `demo` follows every production rule (startup guards, API docs off, HSTS, no
+migrations at startup) and adds the demo rules below. On your own laptop set `APP_ENV=development`. Tools that create or wipe data (the seed
 script) refuse to run otherwise. The log prints `Environment: …` at startup.
 
-**Demo data** (development only): `python -m scripts.seed` adds two fictional companies beside Kalven —
+**Demo data** (development or demo, never production): `python -m scripts.seed` adds two fictional companies beside Kalven —
 Northwind Staffing (owner, admin, 5 employees) and Bluepeak Consulting (owner, admin, 6 employees) — with
 8 weeks of timesheets, receipts and advances in every status, sample (clearly marked) images, and edge
 cases (overtime, a 0-hour week, a deactivated employee, one who must still choose a password). Every
-seeded account uses the password the script prints; all addresses are `.example`, so no email can go
-out. `python -m scripts.seed --reset` deletes the two companies and recreates them; Kalven is never touched.
+seeded account uses the password the script prints (in `APP_ENV=demo`: `DEMO_PASSWORD` from the
+settings, never printed, so the public demo's password is not in the code); all addresses are
+`.example`, so no email can go out. `python -m scripts.seed --reset` deletes the two companies and recreates them; Kalven is never touched.
+
+**Demo rules** (`APP_ENV=demo`, the public demo; `app/services/demo_rules.py`):
+- `EMAIL_ALLOWLIST` is required (blank refuses to start): email reaches only the listed people.
+- Only company owners sign in (checked after the password, so a guesser learns nothing). Every demo
+  account uses `DEMO_PASSWORD`; its password and profile can't be changed ("shared demo account").
+- Wrong passwords never lock a demo account (one visitor's typos would lock out everyone); the
+  per-IP limit still applies.
+- The website's forms (Book a demo, Ask us anything, Contact Us, Free Business Assessment) are off:
+  the server answers 404 and the pages say so. "Forgot password?" is hidden.
+- Every page shows a banner: made-up data, reset every night at `DEMO_RESET_TIME` (America/Chicago).
+  The UI learns it from `GET /api/meta` (public: the demo or not, and the reset time, nothing else).
+- `python -m scripts.demo_reset --nightly` (the compose `demo-reset` service) seeds an empty demo at
+  once, catches up a nightly reset missed while the machine was off (it remembers the last good reset
+  in `data/demo-last-reset.txt`), waits for a database that is still starting, and resets every night; a failed reset is retried every 15 minutes, 4 times. The reset is
+  not one transaction, so a failure halfway can leave the demo half seeded until a retry works.
 
 > **Snapdragon / ARM laptop note:** if `pip install` fails building a package, install the
 > **x64 build of Python 3.12** from python.org (runs under Windows' emulation) and retry —

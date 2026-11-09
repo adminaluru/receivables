@@ -37,10 +37,10 @@ def day_codes(value: str) -> str:
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=ENV_FILE, env_file_encoding="utf-8", extra="ignore")
 
-    # "production" or "development", spelt exactly. No default: a missing, blank or unknown value
-    # refuses to start (fail closed). Only "development" relaxes the startup guards and allows tools
-    # that create or wipe data (the seed script): see require_development().
-    app_env: str = Field(pattern="^(production|development)$")
+    # "production", "demo" or "development", spelt exactly. No default: a missing, blank or unknown
+    # value refuses to start (fail closed). Only "development" relaxes the startup guards. "demo" is
+    # production with fictional data: every production guard applies, plus the demo rules (is_demo).
+    app_env: str = Field(pattern="^(production|demo|development)$")
 
     # --- Database (PostgreSQL via the pure-Python pg8000 driver) ---
     # Preferred: separate parts. The URL is built in code, so passwords may contain
@@ -128,6 +128,13 @@ class Settings(BaseSettings):
     # "owner@hourwisely.com, @hourwisely.com"); every other recipient is dropped and logged as
     # suppressed. Domains match exactly (no subdomains); case is ignored. Blank = no filter.
     email_allowlist: str = ""
+    # APP_ENV=demo: the one password every seeded account signs in with (scripts/seed.py, the nightly
+    # reset). Only the seed step needs it, never the web app. At least 12 characters, and not the
+    # development password written in the seed's code, which anyone with the code can read.
+    demo_password: str = ""
+    # APP_ENV=demo: when the nightly reset puts the demo back (scripts/demo_reset.py), "HH:MM" in
+    # company time (America/Chicago). The demo banner shows it too.
+    demo_reset_time: str = Field(default="03:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     inquiry_notify_to: str = ""
     # Spam brake: submissions accepted from one IP address per hour.
     inquiry_max_per_ip_per_hour: int = Field(default=5, ge=1, le=100)
@@ -176,6 +183,10 @@ class Settings(BaseSettings):
     @classmethod
     def _blank_is_default(cls, v: object) -> object:
         return None if isinstance(v, str) and not v.strip() else v
+
+    @property
+    def is_demo(self) -> bool:
+        return self.app_env == "demo"
 
     @property
     def migrate_at_startup(self) -> bool:
@@ -263,7 +274,7 @@ def is_in_networks(host: str, networks: list[IPv4Network | IPv6Network]) -> bool
 
 
 class NotDevelopment(RuntimeError):
-    """A development-only tool was started while APP_ENV is not "development"."""
+    """A tool that creates or wipes data was started where it must not run."""
 
 
 def require_development() -> None:
@@ -271,3 +282,11 @@ def require_development() -> None:
     against a production database by accident."""
     if get_settings().app_env != "development":
         raise NotDevelopment("This only runs when APP_ENV=development (backend/.env). Nothing was changed.")
+
+
+def require_demo_or_development() -> None:
+    """The seed and its reset: the laptop and the public demo hold only fictional data, so both may
+    wipe and recreate the seed companies. Production never."""
+    if get_settings().app_env not in ("development", "demo"):
+        raise NotDevelopment("This only runs when APP_ENV=development or APP_ENV=demo (backend/.env). "
+                             "Nothing was changed.")

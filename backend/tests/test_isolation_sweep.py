@@ -52,6 +52,7 @@ OWN_DATA = {
     ("POST", "/api/admin/users"), ("POST", "/api/admin/admins"),
     ("PUT", "/api/company/settings"), ("POST", "/api/company/logo"), ("DELETE", "/api/company/logo"),
     ("POST", "/api/inquiries"), ("GET", "/api/health"),
+    ("GET", "/api/meta"),  # the demo or not, and its reset time: no company data, no sign-in
     ("POST", "/api/leads"),  # landing-page leads: platform-level, no company at all
     ("POST", "/api/admin/policies/company/versions"),  # the caller's own company level
     ("POST", "/api/admin/policies/company/preview"),

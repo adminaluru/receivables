@@ -5,6 +5,8 @@ Two limits within a sliding window (default 15 minutes):
   * per IP:      M failures across all accounts (default 20) → that address is blocked.
 A successful sign-in clears the account's count. While blocked, even the right password is refused,
 otherwise the lock would tell an attacker when they had guessed correctly.
+In the demo (APP_ENV=demo) only the per-IP limit applies: its accounts are shared, so one visitor's
+typos must not lock everyone else out, and the password is handed out anyway.
 """
 import hashlib
 import math
@@ -35,7 +37,7 @@ def check_allowed(db: Session, email_hash: str, ip: str) -> None:
     window = timedelta(minutes=s.login_window_minutes)
     since = now - window
     repo = LoginFailureRepository(db)
-    if repo.count_for_email(email_hash, since) >= s.login_max_failures_per_account:
+    if not s.is_demo and repo.count_for_email(email_hash, since) >= s.login_max_failures_per_account:
         raise TooManyRequests(_wait_message(repo.oldest_for_email(email_hash, since), window, now))
     if repo.count_for_ip(ip, since) >= s.login_max_failures_per_ip:
         raise TooManyRequests(_wait_message(repo.oldest_for_ip(ip, since), window, now))
@@ -48,7 +50,7 @@ def record_failure(db: Session, email_hash: str, ip: str) -> bool:
     repo = LoginFailureRepository(db)
     repo.add(LoginFailure(email_hash=email_hash, ip=ip, created_at=now), purge_before=now - timedelta(days=1))
     since = now - timedelta(minutes=s.login_window_minutes)
-    return repo.count_for_email(email_hash, since) == s.login_max_failures_per_account
+    return not s.is_demo and repo.count_for_email(email_hash, since) == s.login_max_failures_per_account
 
 
 def record_success(db: Session, email_hash: str) -> None:

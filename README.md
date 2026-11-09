@@ -92,18 +92,20 @@ Open http://localhost:5173 for the website, and **Sign in** with `ADMIN_EMAIL` t
 After changing backend code, restart the backend (auto-reload may not notice changes on network
 or mapped drives).
 
-## Production-like run (docker compose)
+## The demo in containers (docker compose)
 
-The whole app in containers, with production settings: the database, the one-off `migrate` step,
-the app, and Mailpit (a pretend mailbox that catches every email).
+The whole app in containers as the public demo (`APP_ENV=demo`: production's rules, fictional data):
+the database, the one-off `migrate` step, the app, `demo-reset` (seeds the demo and resets it every
+night) and Mailpit (a pretend mailbox that catches every email).
 ```powershell
 copy deploy\compose.env.example deploy\compose.env     # then fill in every secret
 docker compose --env-file deploy/compose.env up -d --build
 ```
 Open http://localhost:8000; caught email is at http://localhost:8025. The `migrate` step must pass
-its checks before the app starts, and the web app never receives the admin password. Demo data
-(fictional): `docker compose --env-file deploy/compose.env run --rm -e APP_ENV=development -v
-hourwisely_appdata:/app/backend/data migrate python -m scripts.seed`. Browser tests: `e2e/README.md`.
+its checks before the app starts, and the web app never receives the admin password. The demo's
+two fictional companies appear a minute or two after the first start; every demo account signs in
+with `DEMO_PASSWORD`. Reset by hand: `docker compose --env-file deploy/compose.env exec demo-reset
+python -m scripts.demo_reset`. Browser tests: `e2e/README.md`.
 Stop with `docker compose --env-file deploy/compose.env down` (add `-v` to delete the data too).
 
 ## Configuration highlights
@@ -112,7 +114,7 @@ All settings live in `backend\.env`; see `.env.example` for the full list.
 
 | Setting | Purpose |
 |---|---|
-| `APP_ENV` | Required: `development` (your laptop) or `production`; anything else refuses to start |
+| `APP_ENV` | Required: `development` (your laptop), `demo` (the public demo: production rules, fictional data) or `production`; anything else refuses to start |
 | `POSTGRES_*` | Database connection (the admin login: migrations and server scripts) |
 | `APP_DB_USER` / `APP_DB_PASSWORD` | The app's restricted login, under row-level security |
 | `MIGRATE_ON_STARTUP` | Blank = on in development, off elsewhere (the `migrate` step runs them) |
@@ -121,7 +123,7 @@ All settings live in `backend\.env`; see `.env.example` for the full list.
 | `SMTP_*` / `INQUIRY_NOTIFY_TO` | Email: website form alerts and admin submission alerts |
 | `APP_BASE_URL` | The app's address, so alert emails link straight to the review page |
 | `SERVE_FRONTEND` | `true` = the backend also serves the built website (single port, for hosting) |
-| `EMAIL_ALLOWLIST` | Demo safety: mail goes only to these addresses / domains |
+| `EMAIL_ALLOWLIST` | Demo safety: mail goes only to these addresses / domains; required in `APP_ENV=demo` |
 | `POSTGRES_SSLMODE` | Encryption to the database (`disable` on the laptop, `verify-full` on Azure) |
 
 ## Tests
