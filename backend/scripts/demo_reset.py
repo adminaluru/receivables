@@ -10,7 +10,8 @@ the admin password. A reset is the seed's --reset: it deletes the seed companies
 with today's dates. It is not one transaction, so a reset that fails halfway can leave the demo half
 seeded; it is retried every RETRY_MINUTES, up to RETRIES times, and then at the next night. Each run is
 logged with what happened, never with a password. The time of the last good reset is kept in a small
-file beside the uploads (LAST_RESET_FILE), so a restart knows whether a night was missed.
+file in the app's local data folder (LAST_RESET_FILE, beside the receipt-review checkpoints; not an
+upload, so not in storage), so a restart knows whether a night was missed.
 """
 import argparse
 import logging
@@ -58,7 +59,7 @@ def last_scheduled(now: datetime, at: str, zone: ZoneInfo) -> datetime:
 
 
 def _last_reset_path() -> Path:
-    return get_settings().upload_dir.parent / LAST_RESET_FILE
+    return get_settings().checkpoint_db_path.parent / LAST_RESET_FILE
 
 
 def read_last_reset() -> datetime | None:

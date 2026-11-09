@@ -184,7 +184,7 @@ def test_a_database_that_never_answers_stops_the_service(demo) -> None:
 
 
 def test_a_good_reset_is_remembered(demo, tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
-    demo.setenv("UPLOAD_DIR", str(tmp_path / "uploads"))
+    demo.setenv("CHECKPOINT_DB_PATH", str(tmp_path / "checkpoints.db"))
     config.get_settings.cache_clear()
     assert demo_reset.read_last_reset() is None
     monkeypatch.setattr(demo_reset.seed, "main", lambda argv: 0)
