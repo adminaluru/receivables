@@ -2,13 +2,15 @@
 
     python -m scripts.demo_reset            Reset once, now
     python -m scripts.demo_reset --nightly  Keep running: reset every night at DEMO_RESET_TIME (company time,
-                                            America/Chicago), and at once if the seed companies are missing
+                                            America/Chicago); at once if the seed companies are missing,
+                                            or if a nightly reset was missed while the machine was off
 
 The compose stack runs --nightly as its own service (demo-reset), the only one besides migrate that gets
 the admin password. A reset is the seed's --reset: it deletes the seed companies, then seeds them again
 with today's dates. It is not one transaction, so a reset that fails halfway can leave the demo half
 seeded; it is retried every RETRY_MINUTES, up to RETRIES times, and then at the next night. Each run is
-logged with what happened, never with a password.
+logged with what happened, never with a password. The time of the last good reset is kept in a small
+file beside the uploads (LAST_RESET_FILE), so a restart knows whether a night was missed.
 """
 import argparse
 import logging
@@ -16,9 +18,11 @@ import sys
 import time
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.config import get_settings
 from app.db import session_factory, use_admin_login
@@ -27,6 +31,8 @@ from scripts import seed
 
 RETRY_MINUTES = 15
 RETRIES = 4
+DATABASE_WAIT_SECONDS = 300  # after a restart, PostgreSQL may still be starting up
+LAST_RESET_FILE = "demo-last-reset.txt"
 
 logger = logging.getLogger("demo_reset")
 
@@ -46,9 +52,45 @@ def next_reset(now: datetime, at: str, zone: ZoneInfo) -> datetime:
     raise AssertionError("unreachable: tomorrow's reset is always after now")
 
 
+def last_scheduled(now: datetime, at: str, zone: ZoneInfo) -> datetime:
+    """The most recent `at` o'clock at or before `now`: the reset that should already have happened."""
+    return next_reset(now - timedelta(days=1), at, zone)
+
+
+def _last_reset_path() -> Path:
+    return get_settings().upload_dir.parent / LAST_RESET_FILE
+
+
+def read_last_reset() -> datetime | None:
+    try:
+        return datetime.fromisoformat(_last_reset_path().read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return None  # never reset here yet (or the file is damaged): treated as a missed reset
+
+
+def write_last_reset(when: datetime) -> None:
+    _last_reset_path().write_text(when.isoformat(), encoding="utf-8")
+
+
 def seed_companies_present() -> bool:
     with session_factory()() as db:
         return db.scalar(select(Company.id).where(Company.slug.in_(seed.SEED_SLUGS))) is not None
+
+
+def wait_for_database(present: Callable[[], bool], sleep: Callable[[float], None]) -> bool:
+    """Whether the seed companies exist, asked until the database answers. After a restart PostgreSQL
+    can take a while ("the database system is starting up"); give up after DATABASE_WAIT_SECONDS."""
+    waited = 0
+    while True:
+        try:
+            return present()
+        except SQLAlchemyError:
+            if waited >= DATABASE_WAIT_SECONDS:
+                raise
+            if waited == 0:
+                logger.info("Waiting for the database to start")
+            sleep(5)
+            waited += 5
 
 
 def reset_once() -> bool:
@@ -60,6 +102,7 @@ def reset_once() -> bool:
         logger.exception("Demo reset failed")
         return False
     if ok:
+        write_last_reset(datetime.now(timezone.utc))
         logger.info("Demo reset done in %.0f s", time.monotonic() - started)
     else:
         logger.error("Demo reset refused or failed (see the lines above); the demo data may be incomplete")
@@ -78,12 +121,19 @@ def reset_with_retries(reset: Callable[[], bool], sleep: Callable[[float], None]
 
 
 def run_nightly(*, now: Callable[[], datetime], sleep: Callable[[float], None], reset: Callable[[], bool],
-                present: Callable[[], bool], nights: int | None = None) -> None:
+                present: Callable[[], bool], last_reset: Callable[[], datetime | None],
+                nights: int | None = None) -> None:
     """The --nightly loop. `nights` stops it after that many scheduled resets (tests); None = forever."""
     s, zone = get_settings(), ZoneInfo(DEFAULT_TIME_ZONE)
-    if not present():
+    if not wait_for_database(present, sleep):
         logger.info("The seed companies are missing: seeding the demo now")
         reset_with_retries(reset, sleep)
+    else:
+        previous, due = last_reset(), last_scheduled(now(), s.demo_reset_time, zone)
+        if previous is None or previous < due:
+            logger.info("The nightly reset of %s was missed (the machine was off?): resetting now",
+                        due.isoformat(timespec="minutes"))
+            reset_with_retries(reset, sleep)
     done = 0
     while nights is None or done < nights:
         due = next_reset(now(), s.demo_reset_time, zone)
@@ -104,7 +154,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.nightly:
         return 0 if reset_once() else 1
     run_nightly(now=lambda: datetime.now(ZoneInfo(DEFAULT_TIME_ZONE)), sleep=time.sleep, reset=reset_once,
-                present=seed_companies_present)
+                present=seed_companies_present, last_reset=read_last_reset)
     return 0
 
 

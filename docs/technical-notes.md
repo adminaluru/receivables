@@ -253,7 +253,8 @@ settings, never printed, so the public demo's password is not in the code); all 
 - Every page shows a banner: made-up data, reset every night at `DEMO_RESET_TIME` (America/Chicago).
   The UI learns it from `GET /api/meta` (public: the demo or not, and the reset time, nothing else).
 - `python -m scripts.demo_reset --nightly` (the compose `demo-reset` service) seeds an empty demo at
-  once and resets it every night; a failed reset is retried every 15 minutes, 4 times. The reset is
+  once, catches up a nightly reset missed while the machine was off (it remembers the last good reset
+  in `data/demo-last-reset.txt`), waits for a database that is still starting, and resets every night; a failed reset is retried every 15 minutes, 4 times. The reset is
   not one transaction, so a failure halfway can leave the demo half seeded until a retry works.
 
 > **Snapdragon / ARM laptop note:** if `pip install` fails building a package, install the
