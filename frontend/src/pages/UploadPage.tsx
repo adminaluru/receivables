@@ -1,11 +1,15 @@
 // Upload one or more receipts (photos or PDFs). The API returns immediately (202); AI reading runs in
 // the background, so this page polls each receipt until it is ready for review.
+// On a phone or tablet, "Take photo" opens the back camera straight away (one photo per tap); the
+// photo then goes through the same upload as a chosen file.
 import { useEffect, useRef, useState } from 'react'
 import type { ChangeEvent, DragEvent } from 'react'
 import {
   Alert, Box, Button, Card, CardContent, LinearProgress, List, ListItem, ListItemText, Stack, Typography,
+  useMediaQuery,
 } from '@mui/material'
 import CloudUploadIcon from '@mui/icons-material/CloudUpload'
+import PhotoCameraIcon from '@mui/icons-material/PhotoCamera'
 import { Link as RouterLink } from 'react-router-dom'
 import { api } from '../api/client'
 import type { ReceiptStatus } from '../api/types'
@@ -23,19 +27,26 @@ interface Tracked {
 
 const POLL_MS = 3000
 const ACCEPT = 'image/jpeg,image/png,image/webp,application/pdf,.pdf'
+// The camera: any image type, so phones offer the camera; they send the photo as a JPEG.
+const CAMERA_ACCEPT = 'image/*'
+// A touch screen as the main pointer: phones and tablets, where a camera is at hand.
+const TOUCH_SCREEN = '(pointer: coarse)'
 
 export function UploadPage() {
   const [items, setItems] = useState<Tracked[]>([])
   const [dragOver, setDragOver] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
+  const cameraRef = useRef<HTMLInputElement>(null)
+  const touchScreen = useMediaQuery(TOUCH_SCREEN)
 
   const update = (key: string, patch: Partial<Tracked>) =>
     setItems((prev) => prev.map((it) => (it.key === key ? { ...it, ...patch } : it)))
 
-  async function uploadFiles(files: FileList | File[]) {
+  /** `label`: the name shown in the list (camera photos all arrive as "image.jpg"). */
+  async function uploadFiles(files: FileList | File[], label?: string) {
     for (const file of Array.from(files)) {
       const key = `${file.name}-${file.size}-${Date.now()}-${Math.random()}`
-      setItems((prev) => [{ key, name: file.name }, ...prev])
+      setItems((prev) => [{ key, name: label ?? file.name }, ...prev])
       try {
         const res = await api.uploadReceipt(file)
         update(key, { receiptId: res.receipt_id, status: res.status, duplicate: res.duplicate })
@@ -67,6 +78,11 @@ export function UploadPage() {
     if (e.target.files) void uploadFiles(e.target.files)
     e.target.value = ''
   }
+  const onPhoto = (e: ChangeEvent<HTMLInputElement>) => {
+    const taken = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+    if (e.target.files) void uploadFiles(e.target.files, `Photo taken at ${taken}`)
+    e.target.value = ''  // the same tap can take the next photo
+  }
   const onDrop = (e: DragEvent) => {
     e.preventDefault()
     setDragOver(false)
@@ -85,13 +101,24 @@ export function UploadPage() {
       >
         <CardContent sx={{ textAlign: 'center', py: 5 }}>
           <CloudUploadIcon color="primary" sx={{ fontSize: 48 }} />
-          <Typography sx={{ mt: 1 }}>Drag photos or PDFs here, or</Typography>
-          <Button variant="contained" sx={{ mt: 1 }} onClick={() => inputRef.current?.click()}>
-            Choose files
-          </Button>
+          <Typography sx={{ mt: 1 }}>
+            {touchScreen ? 'Take a photo of a receipt, or' : 'Drag photos or PDFs here, or'}
+          </Typography>
+          <Stack direction="row" spacing={1.5} useFlexGap sx={{ mt: 1, justifyContent: 'center', flexWrap: 'wrap' }}>
+            {touchScreen && (
+              <Button variant="contained" startIcon={<PhotoCameraIcon />} onClick={() => cameraRef.current?.click()}>
+                Take photo
+              </Button>
+            )}
+            <Button variant={touchScreen ? 'outlined' : 'contained'} onClick={() => inputRef.current?.click()}>
+              Choose files
+            </Button>
+          </Stack>
           <input ref={inputRef} type="file" accept={ACCEPT} multiple hidden onChange={onPick} />
+          <input ref={cameraRef} type="file" accept={CAMERA_ACCEPT} capture="environment" hidden onChange={onPhoto}
+            aria-label="Take photo" data-testid="camera-input" />
           <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
-            JPEG, PNG, WEBP or PDF (the AI reads the first page) · up to 10 MB each · on a phone you can use the camera
+            JPEG, PNG, WEBP or PDF (the AI reads the first page) · up to 10 MB each
           </Typography>
         </CardContent>
       </Card>

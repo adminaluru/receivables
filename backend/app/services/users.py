@@ -109,8 +109,8 @@ def authenticate(db: Session, email: str, password: str, ip: str) -> TokenRespon
     if expires is not None and as_utc(expires) <= datetime.now(timezone.utc):
         activity.record(user.id, "login_temp_password_expired")
         raise Unauthorized("This temporary password has expired. Ask an administrator for a new one.")
-    if get_settings().is_demo and user.role != Role.OWNER:  # the demo's logins: owners only, for now
-        raise Forbidden("In the demo, sign in with the company owner's account.")
+    if not demo_rules.may_sign_in(user):  # the demo: the owner and the one demo employee
+        raise Forbidden("In the demo, sign in with the company owner's or the demo employee's account.")
     login_limits.record_success(db, key)
     activity.record(user.id, "login_success")
     return _token(user)

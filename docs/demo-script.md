@@ -1,8 +1,9 @@
 # Hourwisely demo script (15 minutes)
 
 For: a staffing firm's owner or office manager seeing Hourwisely for the first time.
-Signed in as **Olivia Hart**, owner of **Northwind Staffing** (`olivia.hart@northwind.example`, the
-password you were given). Every company, person and number in the demo is made up, and the demo
+Signed in as **Olivia Hart**, owner of **Northwind Staffing** (`olivia.hart@northwind.example`), and for
+step 7 as **Priya Sharma**, one of her employees (`priya.sharma@northwind.example`); both use the
+password you were given. Every company, person and number in the demo is made up, and the demo
 resets every night at 3:00 AM Central time, so feel free to click anything.
 
 The story: **hours go in, an invoice goes out, the money comes back** — and the rules each client
@@ -46,13 +47,19 @@ sets (PO caps, approval windows, payment terms) are enforced on the way.
   yet, so no due date either.
 - Litware's oldest invoices are **overdue**: the aging view shows who to chase.
 
-## 7. Wrap-up (1 minute)
+## 7. The employee's side, on a phone (2 minutes, optional)
+- Sign out, then sign in as **Priya Sharma** on a phone.
+- **My expenses**, then **Upload**: tap **Take photo**, photograph any receipt; it uploads at once and the
+  AI reads it in the background (up to a minute or two), then Priya checks it before it counts.
+- **My timesheets**: the week she fills in is the same one Olivia approved in step 2.
+
+## 8. Wrap-up (1 minute)
 - Hours to paid, with each client's rules applied for you: PO caps hold hours instead of losing them,
   windows are watched, and payments are matched to invoices.
 - Questions, then: "Would this work with your contracts?"
 
 ## Notes for whoever runs the demo
-- Only the owner's account signs in; other demo accounts are refused with a clear message.
+- Only the owner's and Priya's accounts sign in; other demo accounts are refused with a clear message.
 - Changing the password or profile is blocked: the account is shared.
 - Emails go only to `EMAIL_ALLOWLIST`; everything else is dropped.
 - To start clean before a demo: `docker compose --env-file deploy/compose.env exec demo-reset python -m scripts.demo_reset`.

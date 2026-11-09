@@ -3,6 +3,8 @@ import { expect, type Page } from '@playwright/test'
 // The seed's owner (scripts/seed.py). Only on fictional seed data. In APP_ENV=demo the password is
 // the stack's DEMO_PASSWORD, which is never written in the code: pass it as E2E_PASSWORD.
 export const OWNER = process.env.E2E_EMAIL ?? 'olivia.hart@northwind.example'
+// The one employee the demo lets sign in (app/services/demo_rules.py DEMO_EMPLOYEE_EMAIL).
+export const EMPLOYEE = process.env.E2E_EMPLOYEE_EMAIL ?? 'priya.sharma@northwind.example'
 export const PASSWORD = process.env.E2E_PASSWORD ?? ''
 if (!PASSWORD) throw new Error('Set E2E_PASSWORD to the demo password (DEMO_PASSWORD in deploy/compose.env).')
 
