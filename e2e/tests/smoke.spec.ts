@@ -1,25 +1,15 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test } from '@playwright/test'
 
-// The seed's owner (scripts/seed.py). Only on fictional seed data.
-const EMAIL = process.env.E2E_EMAIL ?? 'olivia.hart@northwind.example'
-const PASSWORD = process.env.E2E_PASSWORD ?? 'Hourwisely-demo-2026'
+import { OWNER, PASSWORD, watch } from './helpers'
 
-/** Content Security Policy refusals and uncaught page errors, collected while the test runs. */
-function watch(page: Page): { csp: string[]; crashes: string[] } {
-  const found = { csp: [] as string[], crashes: [] as string[] }
-  page.on('console', (m) => { if (/Content Security Policy|Refused to/i.test(m.text())) found.csp.push(m.text()) })
-  page.on('pageerror', (e) => found.crashes.push(String(e)))
-  return found
-}
-
-test('signs in over plain http on localhost with production settings', async ({ page }) => {
+test('signs in over plain http on localhost with the demo (production) settings', async ({ page }) => {
   const found = watch(page)
   const signin = await page.goto('/signin')
   const headers = signin!.headers()
   expect(headers['content-security-policy']).toContain("default-src 'self'")
   expect(headers['strict-transport-security']).toBe('max-age=31536000')
 
-  await page.getByLabel('Work email').fill(EMAIL)
+  await page.getByLabel('Work email').fill(OWNER)
   await page.locator('input[type="password"]').fill(PASSWORD)  // its label reads "Password *" (required)
   await page.getByRole('button', { name: 'Sign in' }).click()
   await expect(page).toHaveURL(/\/home$/)
