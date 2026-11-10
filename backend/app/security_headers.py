@@ -2,7 +2,7 @@
 
 The CSP allows only this origin, plus what the UI really loads:
   * style-src 'unsafe-inline': MUI (Emotion) inserts <style> tags at runtime;
-  * Google Fonts: Inter, used only by Kalven's public site pages (frontend/index.html);
+  * no third-party origins: every font is self-hosted (frontend/src/main.tsx);
   * img-src blob: data:: receipt, evidence and logo previews are blob: URLs, and so is the
     camera photo preview planned for Step 6.
 Development through Vite (port 5173) never sees these on the page itself, only on /api calls: check the
@@ -17,9 +17,9 @@ from app.config import get_settings
 CONTENT_SECURITY_POLICY = "; ".join([
     "default-src 'self'",
     "script-src 'self'",
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-    # data:: Vite embeds the small self-hosted font files (Manrope, JetBrains Mono) in the CSS.
-    "font-src 'self' data: https://fonts.gstatic.com",
+    "style-src 'self' 'unsafe-inline'",
+    # data:: Vite embeds the small self-hosted font files (Inter, Manrope, JetBrains Mono) in the CSS.
+    "font-src 'self' data:",
     "img-src 'self' data: blob:",
     "connect-src 'self'",
     "object-src 'none'",

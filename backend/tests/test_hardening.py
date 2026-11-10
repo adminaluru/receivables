@@ -132,7 +132,8 @@ def test_every_response_carries_the_security_headers(client: TestClient) -> None
         csp = h["content-security-policy"]
         assert "default-src 'self'" in csp and "frame-ancestors 'none'" in csp and "object-src 'none'" in csp
         assert "img-src 'self' data: blob:" in csp  # previews and the Step 6 camera photo
-        assert "font-src 'self' data: https://fonts.gstatic.com" in csp  # fonts Vite embeds in the CSS
+        assert "font-src 'self' data:;" in csp  # fonts Vite embeds in the CSS
+        assert "googleapis" not in csp and "gstatic" not in csp  # every font is self-hosted
         assert "strict-transport-security" not in h  # development: no HSTS
 
 
