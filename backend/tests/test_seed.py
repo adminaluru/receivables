@@ -1,7 +1,7 @@
 """The demo seed (scripts/seed.py): development or demo, never production; two fictional companies with every status the
 app has, deterministic, and never touching Kalven."""
 import json
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from collections import Counter
 
 import pytest
@@ -226,6 +226,7 @@ def test_seeds_a_full_billing_month_whatever_day_it_runs(client: TestClient, dev
         assert seed.main([]) == 0
     run_day = date.fromisoformat(today)
     month_hours = 160 if today == "2026-03-04" else 162
+    billing_month = (run_day.replace(day=1) - timedelta(days=1)).replace(day=1).isoformat()
 
     for owner, prefix in ((NW_OWNER, ""), (BP_OWNER, "BP-")):
         h = login(client, owner, seed.SEED_PASSWORD)
@@ -236,7 +237,8 @@ def test_seeds_a_full_billing_month_whatever_day_it_runs(client: TestClient, dev
         assert all(i["number"].startswith(prefix) for i in listed if i["number"])
 
         # Fabrikam: the cap billed, 2 h held; +2 h amended into a supplementary invoice; Net 45 from receipt
-        [main] = [i for i in by_client["Fabrikam Logistics"] if i["supplements_invoice_id"] is None]
+        [main] = [i for i in by_client["Fabrikam Logistics"]
+                  if i["supplements_invoice_id"] is None and i["period_start"] == billing_month]
         [extra] = [i for i in by_client["Fabrikam Logistics"] if i["supplements_invoice_id"] == main["id"]]
         assert (main["total_cents"], main["held_cents"]) == ((month_hours - 2) * 5000, 2 * 5000)
         assert (extra["total_cents"], extra["held_cents"], extra["status"]) == (10000, 0, "submitted")
@@ -257,15 +259,16 @@ def test_seeds_a_full_billing_month_whatever_day_it_runs(client: TestClient, dev
         assert sum(i["held_cents"] for i in contoso) == 2 * 7000
         resubmitted = [d for d in (client.get(f"/api/admin/invoices/{i['id']}", headers=h).json() for i in contoso)
                        if len(d["submissions"]) == 2]
-        assert len(resubmitted) == 1
-        assert resubmitted[0]["submissions"][0]["number"] == resubmitted[0]["submissions"][1]["number"]
-        assert resubmitted[0]["status"] == "submitted"
+        assert len(resubmitted) == 2  # the billing month's first week, and one older week (P5-18)
+        assert all(d["submissions"][0]["number"] == d["submissions"][1]["number"] for d in resubmitted)
+        [month_one] = [d for d in resubmitted if d["period_start"] >= billing_month]
+        assert month_one["status"] == "submitted"
         payments = client.get("/api/admin/payments", headers=h).json()
         assert any(p["client_name"] == "Contoso Health" and len(p["allocations"]) == 2 for p in payments)
 
-        # Litware: every half month invoiced, none paid, the oldest overdue
+        # Litware: every half month of the history and the billing month invoiced, none paid, the oldest overdue
         litware = by_client["Litware Bank"]
-        assert len(litware) == 4 and all(i["paid_cents"] == 0 for i in litware)
+        assert len(litware) == 2 * (seed.HISTORY_MONTHS + 1) and all(i["paid_cents"] == 0 for i in litware)
         assert any(i["display_status"] == "overdue" for i in litware)
 
         # nothing dated after the day it ran; the month's invoices dated after it ended
@@ -279,6 +282,92 @@ def test_seeds_a_full_billing_month_whatever_day_it_runs(client: TestClient, dev
             found = {s.status for s in db.scalars(select(TimesheetSubmission).where(
                 TimesheetSubmission.company_id == company_id))}
             assert {"approved", "submitted", "returned"} <= found, (slug, found)
+
+
+# ------------------------------------------------------------------ P5-18: months of history
+def test_seeds_months_of_history_with_stories_to_find(client: TestClient, development) -> None:
+    """The history before the billing month (docs/demo-story.md): aging up to 61-90 days, a PO near its
+    cap and one about to end, a PDF on every PO version, clients that pay on time, late or not at all,
+    rejections, a late submitter and a slow client approver. In both companies."""
+    from zoneinfo import ZoneInfo
+
+    from freezegun import freeze_time
+
+    from app.db import session_factory
+    from app.models import (Assignment, ClientApproval, Company, Invoice, InvoiceSubmission, Party, Payment,
+                            PaymentAllocation,
+                            PurchaseOrder, PurchaseOrderDocument, PurchaseOrderVersion, TimesheetSubmission, User)
+    from app.services import aging, purchase_orders
+    from app.tenancy import scope_to_company
+    from scripts import seed
+    run_day = date(2026, 11, 4)
+    with freeze_time("2026-11-04 14:00:00"):
+        assert seed.main([]) == 0
+        with session_factory()() as db:
+            for slug, prefix in (("northwind", "NW"), ("bluepeak", "BP")):
+                company = db.scalar(select(Company).where(Company.slug == slug))
+                scope_to_company(db, company.id)
+                owner = db.scalar(select(User).where(User.company_id == company.id, User.role == "owner"))
+                party = {p.name: p.id for p in db.scalars(select(Party).where(Party.company_id == company.id))}
+
+                # aging: money 1-30, 31-60 and 61-90 days late
+                [total] = aging.receivables(db, owner).totals
+                assert all(total.cents[k] > 0 for k in (2, 3, 4)), (slug, total.cents)
+
+                # POs: Litware about 85% used, Tailspin's ends within 14 days, every version has its PDF
+                pos = {p.number: p for p in purchase_orders.list_pos(db, owner)}
+                litware = pos[f"PO-{prefix}-3300"]
+                assert 80 <= (litware.used_minutes + litware.over_minutes) * 100 / litware.cap_minutes < 90
+                assert pos[f"SUM-{prefix}-5120"].end_date <= run_day + timedelta(days=14)
+                versions = {(v.purchase_order_id, v.version) for v in db.scalars(select(PurchaseOrderVersion).where(
+                    PurchaseOrderVersion.company_id == company.id))}
+                documents = {(d.purchase_order_id, d.version) for d in db.scalars(select(PurchaseOrderDocument).where(
+                    PurchaseOrderDocument.company_id == company.id))}
+                assert versions == documents and len(versions) == 6
+
+                # Fabrikam pays on time, Contoso late (one only half), Litware not at all
+                invoices = {i.id: i for i in db.scalars(select(Invoice).where(Invoice.company_id == company.id))}
+                paid = [(invoices[a.invoice_id], p, a) for p, a in db.execute(
+                    select(Payment, PaymentAllocation).join(PaymentAllocation, PaymentAllocation.payment_id == Payment.id)
+                    .where(Payment.company_id == company.id)).all()]
+                fabrikam = [(i, p) for i, p, _ in paid if i.party_id == party["Fabrikam Logistics"]
+                            and i.period_start < date(2026, 10, 1)]
+                assert len(fabrikam) >= 2 and all(p.received_on <= i.due_date for i, p in fabrikam)
+                contoso = [(i, p, a) for i, p, a in paid if i.party_id == party["Contoso Health"]]
+                assert any(p.received_on >= i.due_date + timedelta(days=14) for i, p, _ in contoso)
+                assert any(a.amount_cents < i.total_cents and len([x for x in contoso if x[0] is i]) == 1
+                           for i, _, a in contoso)
+                assert not [i for i, _, _ in paid if i.party_id == party["Litware Bank"]]
+
+                # rejected by the client: 2 at Contoso, 2 at Litware
+                rejected = db.scalars(select(InvoiceSubmission).where(InvoiceSubmission.company_id == company.id,
+                                                                      InvoiceSubmission.outcome == "rejected")).all()
+                assert Counter(invoices[s.invoice_id].party_id for s in rejected) == {
+                    party["Contoso Health"]: 2, party["Litware Bank"]: 2}
+
+                # the Fabrikam consultant submits the older weeks late, on the Monday after
+                zone = ZoneInfo("America/Chicago")
+                consultant = db.scalar(select(User).where(User.company_id == company.id, User.email.like(
+                    {"northwind": "daniel.kim@%", "bluepeak": "hannah.wright@%"}[slug])))
+                older = [s for s in db.scalars(select(TimesheetSubmission).where(
+                    TimesheetSubmission.user_id == consultant.id)) if s.week_start + timedelta(days=6) < date(2026, 10, 1)]
+                assert older and all(s.submitted_at.astimezone(zone).weekday() == 0 for s in older)
+
+                # Tailspin's approver answers 6 days after the request (or by now, if that day hasn't come);
+                # the others the same day
+                now = datetime.now(timezone.utc)
+                client_of = {a.id: a.party_id for a in db.scalars(select(Assignment).where(
+                    Assignment.company_id == company.id))}
+                delays = Counter()
+                for approval in db.scalars(select(ClientApproval).where(ClientApproval.company_id == company.id,
+                                                                        ClientApproval.received_at.is_not(None))):
+                    days = (approval.received_at - approval.requested_at).days
+                    if client_of[approval.assignment_id] == party["Tailspin Air"]:
+                        assert days == 6 or approval.received_at >= now - timedelta(minutes=1), days
+                        delays[days] += 1
+                    else:
+                        assert days == 0
+                assert delays[6] >= 5
 
 
 def test_the_demo_seeds_and_resets_with_its_own_password(client: TestClient, monkeypatch: pytest.MonkeyPatch,

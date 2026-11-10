@@ -8,8 +8,9 @@ development; in demo, DEMO_PASSWORD from the server's settings (never printed). 
 email addresses use the reserved .example domain, so nothing can ever be delivered, and the seed
 sends no email. Kalven, and any company other than the two below, is never read or changed.
 
-What each company gets, in three parts (at least 8 weeks of history, ending today):
-    * the month before last, the start of the history: old enough to be overdue and paid;
+What each company gets, in three parts (HISTORY_MONTHS full months before the billing month, then
+the billing month and this month to today; the story for testers is docs/demo-story.md):
+    * the HISTORY: old enough to be overdue, paid on time, paid late or still unpaid (P5-18);
     * the BILLING MONTH, the last full calendar month: every day approved, confirmed by the client
       and invoiced at month end (Phase 3 Step 12);
     * this month to today: everything still in progress (timesheets waiting, sent back or not
@@ -42,6 +43,13 @@ What each company gets, in three parts (at least 8 weeks of history, ending toda
           one rejected by the client and resubmitted under the same number, the older weeks paid
           (one payment split across two invoices), 2 h held at the PO cap
         - Litware (semi-monthly, Net 30): every half month invoiced; the oldest ones overdue, unpaid
+    * P5-18, the history's stories for the aging, the pilot numbers and the agents:
+        - Fabrikam: an earlier PO and one invoice per month, received 2 days later and paid on time
+        - Contoso: older weeks paid 2, 4 or 6 weeks late (one only half), the newest not yet
+        - Litware: a PO about 85% used (past the 80% warning); two invoices rejected and resubmitted
+        - Tailspin: a PO issued by the prime vendor that ends in 10 days; its hours stay unbilled
+        - the Fabrikam consultant usually submits late; Tailspin's approver answers 6 days later
+        - every PO version has a made-up PO PDF laid out like a real one (_po_pdf)
 
 Timesheets, receipts, advances, policies, POs, invoices and payments go through the app's own services, so
 totals, overtime, pay, held hours and invoice numbers are exactly what the app would compute. Past steps
@@ -94,7 +102,8 @@ from app.services import receipts as receipt_service
 from app.tenancy import scope_to_company
 
 SEED_PASSWORD = "Hourwisely-demo-2026"
-WEEKS = 8  # at least; the history starts with the month before the billing month
+WEEKS = 8  # at least; the history starts HISTORY_MONTHS full months before the billing month
+HISTORY_MONTHS = 3  # P5-18: months of history before the billing month (aging reaches 61-90 days)
 MONTH_HOURS = 162  # Fabrikam's confirmed hours in the billing month: 2 h over its 160 h PO
 FABRIKAM_RATE = 5000  # $50.00/h, as in the brief's worked example
 _SEED = "hourwisely-seed-1"
@@ -193,10 +202,106 @@ def _at(day: date, hour: int) -> datetime:
 
 
 def _sample_pdf(title: str, lines: list[str]) -> bytes:
-    """The sample document as a one-page PDF (a dummy PO)."""
+    """The sample document as a one-page PDF (a signed timesheet)."""
     img = Image.open(io.BytesIO(_sample_image(title, lines))).convert("RGB")
     out = io.BytesIO()
     img.save(out, format="PDF")
+    return out.getvalue()
+
+
+def _money(cents: int) -> str:
+    return f"${cents / 100:,.2f}"
+
+
+@dataclass(frozen=True)
+class PoSheet:
+    """What one PO PDF shows: laid out like a real purchase order, clearly marked as a sample."""
+    issuer: str            # who issued the PO (the client, or the prime vendor in a vendor chain)
+    issuer_lines: tuple[str, ...]
+    supplier: str
+    supplier_lines: tuple[str, ...]
+    number: str
+    version: str
+    issued: date
+    terms: str
+    requester: str
+    period: str
+    lines: tuple[tuple[str, str, str, str], ...]  # description, quantity, unit price, extended
+    total: str
+    instructions: tuple[str, ...]
+    end_client: str = ""
+
+
+def _po_pdf(sheet: PoSheet) -> bytes:
+    """A one-page PO in the layout real POs use (header, parties, lines, invoicing instructions),
+    with a red SAMPLE band. invariant=1: the same sheet gives the same bytes."""
+    from reportlab.lib.pagesizes import letter
+    from reportlab.pdfgen import canvas
+
+    out = io.BytesIO()
+    pdf = canvas.Canvas(out, pagesize=letter, invariant=1)
+    pdf.setTitle(f"Purchase order {sheet.number} (sample)")
+    width, height = letter
+    left, right = 48, width - 48
+    pdf.setFillColorRGB(0.75, 0.12, 0.18)
+    pdf.rect(0, height - 30, width, 30, fill=1, stroke=0)
+    pdf.setFillColorRGB(1, 1, 1)
+    pdf.setFont("Helvetica-Bold", 10)
+    pdf.drawString(left, height - 19, "SAMPLE - demo data, not a real document")
+    pdf.setFillColorRGB(0, 0, 0)
+    y = height - 66
+    pdf.setFont("Helvetica-Bold", 18)
+    pdf.drawString(left, y, sheet.issuer)
+    pdf.setFont("Helvetica", 10)
+    pdf.drawString(left, y - 16, "Purchase Order" + (" - Contingent Labor" if sheet.end_client else ""))
+
+    def row(y: float, cells: list[tuple[float, str]], *, bold: bool = False, size: int = 9) -> None:
+        pdf.setFont("Helvetica-Bold" if bold else "Helvetica", size)
+        for x, text_ in cells:
+            pdf.drawString(x, y, text_)
+
+    y -= 44
+    columns = [left, left + 110, left + 190, left + 280, left + 350]
+    row(y, list(zip(columns, ["PO Number", "Version", "PO Date", "Currency", "Payment Terms"])), bold=True)
+    row(y - 14, list(zip(columns, [sheet.number, sheet.version, sheet.issued.strftime("%m/%d/%Y"), "USD",
+                                    sheet.terms])))
+    pdf.line(left, y - 22, right, y - 22)
+
+    y -= 46
+    half = left + (right - left) / 2
+    row(y, [(left, "Buyer / Bill to"), (half, "Supplier / Vendor")], bold=True)
+    for k, (a, b) in enumerate(zip((sheet.issuer, *sheet.issuer_lines), (sheet.supplier, *sheet.supplier_lines))):
+        row(y - 14 * (k + 1), [(left, a), (half, b)])
+    y -= 14 * (max(len(sheet.issuer_lines), len(sheet.supplier_lines)) + 2)
+    if sheet.end_client:
+        y -= 8
+        row(y, [(left, "End client")], bold=True)
+        row(y - 14, [(left, sheet.end_client)])
+        y -= 34
+    row(y, [(left, "Requester"), (half, "Service period")], bold=True)
+    row(y - 14, [(left, sheet.requester), (half, sheet.period)])
+    pdf.line(left, y - 22, right, y - 22)
+
+    y -= 46
+    columns = [left, left + 290, left + 370, left + 440]
+    row(y, list(zip(columns, ["Description", "Qty / UoM", "Unit Price", "Extended"])), bold=True)
+    for description, qty, unit, extended in sheet.lines:
+        y -= 14
+        row(y, list(zip(columns, [description, qty, unit, extended])))
+    y -= 18
+    row(y, [(left, "PO Total (not to exceed)"), (columns[3], sheet.total)], bold=True)
+    pdf.line(left, y - 8, right, y - 8)
+
+    y -= 32
+    row(y, [(left, "Invoicing instructions")], bold=True)
+    for k, line in enumerate(sheet.instructions, start=1):
+        y -= 14
+        row(y, [(left, f"{k}. {line}")])
+    pdf.setFont("Helvetica", 8)
+    pdf.setFillColorRGB(0.45, 0.45, 0.45)
+    pdf.drawString(left, 36, "Fictional document for Hourwisely test data. Not a real purchase order.")
+    pdf.showPage()
+    pdf.save()
     return out.getvalue()
 
 
@@ -282,7 +387,10 @@ class _Seeder:
         self.this_month = self.today.replace(day=1)
         self.month_end = self.this_month - timedelta(days=1)  # the billing month: the last full one
         self.month_start = self.month_end.replace(day=1)
-        self.history_start = (self.month_start - timedelta(days=1)).replace(day=1)  # the month before it
+        start = self.month_start
+        for _ in range(HISTORY_MONTHS):  # HISTORY_MONTHS full months before the billing month
+            start = (start - timedelta(days=1)).replace(day=1)
+        self.history_start = start
         this_week = week_start_sunday(self.today)
         first = min(week_start_sunday(self.history_start), this_week - timedelta(weeks=WEEKS))
         self.weeks = [first + timedelta(weeks=k) for k in range((this_week - first).days // 7)]  # oldest first
@@ -409,7 +517,9 @@ class _Seeder:
                 days[0] = days[0].model_copy(update={"entry_type": EntryType.HOLIDAY, "note": "Public holiday"})
             if i == SENT_BACK and n == 2:
                 days[4] = days[4].model_copy(update={"entry_type": EntryType.TIME_OFF, "note": "Personal day"})
-            self._submit(user, week, self._link(user, days), pending if n == len(weeks) - 1 else "approved")
+            # P5-18: the Fabrikam consultant usually submits late (the Monday after) in the older weeks.
+            late = i == WAITING and week_end_saturday(week) < self.month_start
+            self._submit(user, week, self._link(user, days), pending if n == len(weeks) - 1 else "approved", late=late)
         if i == STEADY:  # this week so far: logged, not submitted yet; its first new day has no client yet
             days = self._link(user, self._this_week_days())
             first = min((d.work_date for d in days if d.work_date > self.month_end), default=None)
@@ -438,14 +548,15 @@ class _Seeder:
     def _save(self, user: User, week: date, days: list[TimeEntryIn]) -> None:
         timesheets.save_week(self.db, user.id, TimesheetWeekIn(week_start=week, entries=days))
 
-    def _submit(self, user: User, week: date, days: list[TimeEntryIn], outcome: str) -> None:
+    def _submit(self, user: User, week: date, days: list[TimeEntryIn], outcome: str, *, late: bool = False) -> None:
         """Save the week and submit it: its days up to the end of the billing month first, approved;
         then its later days, with `outcome` ("approved", "submitted", "returned"; "draft": left
         unsubmitted). Each on the clock of its day: submitted on the Friday evening (or the month's
-        last day), decided the next morning."""
+        last day; `late`: the Monday after), decided the next morning."""
         self._save(user, week, days)
         friday = week + timedelta(days=5)
-        parts = (([d for d in days if d.work_date <= self.month_end], "approved", min(friday, self.month_end)),
+        sent = friday + timedelta(days=3) if late else friday
+        parts = (([d for d in days if d.work_date <= self.month_end], "approved", min(sent, self.month_end)),
                  ([d for d in days if d.work_date > self.month_end], outcome, friday))
         for n, (part, result, sent_on) in enumerate(parts):
             if not part or result == "draft":
@@ -644,6 +755,8 @@ class _Seeder:
             later = [r for r in ranges if r[0] > self.month_end]
             channel = str(resolve_policy(self.db, assignment_id=a.id, as_of=self.today).get("approval_channel") or "email")
             channel = channel if channel in ApprovalChannel.ALL else ApprovalChannel.EMAIL
+            # P5-18: Tailspin's approver is slow: answers 6 days after the request, not the same day.
+            wait = timedelta(days=6) if self.parties[n].name == "Tailspin Air" else timedelta(0)
             for first, last, inside in ranges:
                 regular, overtime = billing_hours.regular_and_overtime(inside)
                 status = latest_state[n] if later and first == later[-1][0] else ApprovalStatus.CONFIRMED
@@ -658,8 +771,9 @@ class _Seeder:
                     approver_name=manager.name if answered else "", approver_email=manager.email if answered else "",
                     note="Thursday looks too high: please check" if status == ApprovalStatus.DISPUTED else "",
                     requested_by_email=self.admin.email, requested_at=self._stamp(last + timedelta(days=1), 9),
-                    received_at=self._stamp(last + timedelta(days=1), 12) if answered else None,
-                    confirmed_at=self._stamp(last + timedelta(days=1), 13) if status == ApprovalStatus.CONFIRMED else None,
+                    received_at=self._stamp(last + timedelta(days=1) + wait, 12) if answered else None,
+                    confirmed_at=self._stamp(last + timedelta(days=1) + wait, 13)
+                    if status == ApprovalStatus.CONFIRMED else None,
                     confirmed_by_email=self.admin.email if status == ApprovalStatus.CONFIRMED else "")
                 self.db.add(approval)
                 self.db.flush()
@@ -689,6 +803,7 @@ class _Seeder:
         self._contoso(step)
         self._fabrikam(step)
         self._litware(step)
+        self._tailspin(step)
         for day, hour, _, action in sorted(steps, key=lambda s: s[:3]):
             with self._clock(day, hour):
                 action()
@@ -719,31 +834,62 @@ class _Seeder:
             method="ach", reference=f"ACH-{party.name.split()[0].upper()}-{on:%m%d}", allocations=allocations))
 
     def _po(self, party: Party, assignment: Assignment, number: str, cap_type: str, rate: int | None, terms: int,
-            start: date, **caps: int) -> int:
+            start: date, *, end: date | None = None, **caps: int) -> int:
         body = PoIn(party_id=party.id, number=number, cap_type=cap_type, start_date=start,
-                    end_date=self.today + timedelta(days=120), net_terms_days=terms, rate_cents=rate,
+                    end_date=end or self.today + timedelta(days=120), net_terms_days=terms, rate_cents=rate,
                     assignment_ids=[assignment.id], **caps)
         return purchase_orders.create_po(self.db, self.admin, body).id
+
+    def _po_document(self, po_id: int, version: int, party: Party, assignment: Assignment, number: str, *,
+                     issued: date, start: date, end: date, terms: str, lines: list[tuple[str, str, str, str]],
+                     total: str, instructions: list[str]) -> None:
+        """Attach a made-up PO PDF to this PO version (P5-18), in the layout of a real PO."""
+        domain = f"{party.name.split()[0].lower()}.example"
+        n = next(k for k, p in enumerate(self.parties) if p.id == party.id)
+        issuer, issuer_lines, end_client = party.legal_name, (party.address, f"ap@{domain}"), ""
+        if party.parent_party_id:  # a vendor chain: the prime vendor issues the PO
+            issuer, end_client = f"{_PRIME_VENDOR}, Inc.", f"{party.legal_name} (worksite: Dallas, TX)"
+            issuer_lines = ("200 Market St, Dallas, TX 75201", "ap@summittalent.example")
+        worker = next(u.full_name for u in self.employees if u.id == assignment.user_id)
+        sheet = PoSheet(
+            issuer=issuer, issuer_lines=issuer_lines, supplier=self.company.legal_name,
+            supplier_lines=(self.company.address, f"billing@{self.spec.domain}"), number=number,
+            version="0 (original)" if version == 1 else f"{version - 1} (amendment)", issued=issued, terms=terms,
+            requester=f"{_MANAGERS[n]} Morgan, client manager",
+            period=f"{start.strftime('%m/%d/%Y')} - {end.strftime('%m/%d/%Y')}",
+            lines=tuple((d.replace("{worker}", worker), q, u, e) for d, q, u, e in lines), total=total,
+            instructions=tuple(instructions), end_client=end_client)
+        purchase_orders.add_document(self.db, self.admin, po_id, version, _po_pdf(sheet),
+                                     f"{number.lower()}-v{version}.pdf")
 
     def _contoso(self, step: Callable) -> None:
         """Weekly, 30-day window that voids. Its PO is set 2 h short of the billing month's confirmed
         hours (2 h held) and prints the first rate (a rate flag after the rate review, resolved).
         The second week is built but never submitted (it expires); the billing month's first week
-        is rejected by the client and resubmitted under the same number; the weeks before the
-        billing month are paid, the first two by one payment split across them."""
+        is rejected by the client and resubmitted under the same number, and so is one older week
+        (hours that don't match the approval). The weeks before the billing month: the first two
+        paid on time by one payment split across them; the rest paid 2, 4 or 6 weeks late (one
+        only half), or not yet when that day hasn't come (P5-18)."""
         contoso, steady = self.parties[0], self.assignments[0]
         number = f"PO-{self.spec.code_prefix}-4500"
         terms = _COMPANY_POLICIES[self.spec.slug]["payment_terms_days"]  # as the company's own: no terms flag
         start = steady.start_date  # the PO covers the current assignment, not the ended one
         confirmed = sum(p.minutes for p in billing_hours.approved_pieces(self.db, [steady.id], start, self.month_end))
+        cap = max(confirmed - 120, 0)
         ids: dict[date, int] = {}
 
         def create() -> None:
-            po = self._po(contoso, steady, number, "hours", 6000, terms, start, cap_minutes=max(confirmed - 120, 0))
-            pdf = _sample_pdf(f"Purchase order {number}",
-                              [f"Bill to: {contoso.legal_name}", contoso.address, f"Vendor: {self.company.name}",
-                               f"Start: {start.isoformat()}", "Rate: $60.00 per hour", f"Terms: Net {terms}"])
-            purchase_orders.add_document(self.db, self.admin, po, 1, pdf, "po-4500.pdf")
+            po = self._po(contoso, steady, number, "hours", 6000, terms, start, cap_minutes=cap)
+            self._po_document(
+                po, 1, contoso, steady, number, issued=self.weeks[0], start=start, end=self.today + timedelta(days=120),
+                terms=f"Net {terms} from invoice date",
+                lines=[("Contract services - {worker}, straight time", f"{cap / 60:,.2f} HR", "$60.00",
+                        _money(cap * 6000 // 60))],
+                total=_money(cap * 6000 // 60),
+                instructions=["Invoice weekly. The work week runs Sunday through Saturday.",
+                              "Submit each invoice within 30 days after the week ends, or it is void.",
+                              "Attach the timesheet signed by the client manager to every invoice.",
+                              f"Quote PO {number} on every invoice. Hours above the PO are not payable."])
             self.contoso_po = po
 
         def resolve_rate() -> None:
@@ -754,40 +900,61 @@ class _Seeder:
         step(self.weeks[4], 8, resolve_rate)
         periods = [w for w in self.weeks if week_end_saturday(w) <= self.month_end
                    and self._has_hours(contoso, w, week_end_saturday(w))]
-        rejected = next((w for w in periods if w >= self.month_start), None)
+        older = [w for k, w in enumerate(periods) if k != 1 and w < self.month_start]  # sent before the billing month
+        reasons = {w: r for w, r in (
+            (next((w for w in periods if w >= self.month_start), None), f"The PO number is missing: please add {number}"),
+            (older[3] if len(older) > 3 else None, "Hours do not match the approved time: Thursday is invoiced at "
+                                                   "10.00 h, the signed timesheet shows 8.00 h")) if w}
+        sent: dict[date, date] = {}  # each week's invoice date (a resubmission is dated when it went again)
         for k, week in enumerate(periods):
             billed = week_end_saturday(week) + timedelta(days=1)
             step(billed, 9, lambda w=week: ids.__setitem__(w, self._invoice(contoso, w)))
             if k == 1:
                 continue  # built, never submitted: its window closes and it expires
             step(billed, 10, lambda w=week: self._send(ids[w]))
-            if week == rejected:
+            sent[week] = billed
+            if week in reasons:  # rejected by the client, resubmitted under the same number
                 step(billed + timedelta(days=2), 11, lambda w=week: invoices.reject(
-                    self.db, self.admin, ids[w], InvoiceReasonIn(reason=f"The PO number is missing: please add {number}")))
+                    self.db, self.admin, ids[w], InvoiceReasonIn(reason=reasons[w])))
                 step(billed + timedelta(days=3), 10, lambda w=week: self._send(ids[w]))
-        paid = [w for k, w in enumerate(periods) if k != 1 and w < self.month_start]
-        if len(paid) >= 2:
-            step(week_end_saturday(paid[1]) + timedelta(days=11), 14, lambda: self._pay(contoso, [ids[w] for w in paid[:2]],
-                                                                                        week_end_saturday(paid[1]) + timedelta(days=11)))
-        if len(paid) > 2:
-            step(self.month_start + timedelta(days=10), 14,
-                 lambda: self._pay(contoso, [ids[w] for w in paid[2:]], self.month_start + timedelta(days=10)))
+                sent[week] = billed + timedelta(days=3)
+        if len(older) >= 2:  # on time: one payment split across the first two
+            split_on = week_end_saturday(older[1]) + timedelta(days=11)
+            step(split_on, 14, lambda: self._pay(contoso, [ids[w] for w in older[:2]], split_on))
+        for j, week in enumerate(older[2:]):  # late: 2, 4 or 6 weeks after the due date; the second only half
+            on = sent[week] + timedelta(days=terms + 14 * (1 + j % 3))
+            if on <= self.today:
+                half = j == 1
+                step(on, 14, lambda w=week, on=on, half=half: self._pay(
+                    contoso, [ids[w]], on, amount=InvoiceRepository(self.db).get(ids[w]).total_cents // 2 if half else None))
 
     def _fabrikam(self, step: Callable) -> None:
         """Monthly, Net 45 from receipt. The billing month: MONTH_HOURS confirmed against a PO for
         2 h less (it prints Net 60: a terms flag, resolved), so the invoice bills the cap and holds
         2 h. Its receipt date sets the due date; the PO is amended +2 h and a supplementary invoice
-        bills them (no receipt date yet: no due date); a partial payment is applied to the first."""
+        bills them (no receipt date yet: no due date); a partial payment is applied to the first.
+        Before that (P5-18): an earlier PO (an amount cap) and one invoice per month of the history,
+        each received 2 days after it was sent and paid on time, 40 days after receipt."""
         fabrikam = self.parties[1]
         [person] = self._linked(fabrikam)
         number = f"PO-{self.spec.code_prefix}-7710"
         hours = sum(self._month_minutes().values())
         got: dict[str, int] = {}
         closing = self.this_month
+        self._fabrikam_history(step, fabrikam, person)
+        rules = ["Invoice monthly, one invoice per PO per month, after the month ends.",
+                 "Payment Net 45 from the day we receive a valid invoice.",
+                 "Hours are approved by the client manager by email; bill approved hours only.",
+                 "Hours above the PO total are not payable without a PO amendment."]
 
         def create() -> None:
             got["po"] = self._po(fabrikam, person, number, "hours", FABRIKAM_RATE, 60, self.month_start,
                                  cap_minutes=hours - 120)
+            self._po_document(got["po"], 1, fabrikam, person, number, issued=self.month_start, start=self.month_start,
+                              end=self.today + timedelta(days=120), terms="Net 60",
+                              lines=[("Contract services - {worker}", f"{(hours - 120) / 60:,.2f} HR",
+                                      _money(FABRIKAM_RATE), _money((hours - 120) * FABRIKAM_RATE // 60))],
+                              total=_money((hours - 120) * FABRIKAM_RATE // 60), instructions=rules)
 
         def invoice() -> None:
             purchase_orders.resolve_flag(self.db, self.admin, got["po"], PoFlagResolveIn(
@@ -799,6 +966,12 @@ class _Seeder:
             purchase_orders.amend(self.db, self.admin, got["po"], PoAmendIn(
                 cap_minutes=hours, end_date=self.today + timedelta(days=120), net_terms_days=60,
                 reason="The client approved the 2 extra hours"))
+            self._po_document(got["po"], 2, fabrikam, person, number, issued=closing + timedelta(days=3),
+                              start=self.month_start, end=self.today + timedelta(days=120), terms="Net 60",
+                              lines=[("Contract services - {worker}", f"{hours / 60:,.2f} HR", _money(FABRIKAM_RATE),
+                                      _money(hours * FABRIKAM_RATE // 60)),
+                                     ("Amendment 1: +2.00 HR approved by the client", "", "", "")],
+                              total=_money(hours * FABRIKAM_RATE // 60), instructions=rules)
             got["supplementary"] = self._invoice(fabrikam, self.month_start)
             self._send(got["supplementary"])
 
@@ -810,19 +983,107 @@ class _Seeder:
         step(closing + timedelta(days=5), 14, lambda: self._pay(fabrikam, [got["invoice"]], closing + timedelta(days=5),
                                                                 amount=500_000))
 
+    def _fabrikam_history(self, step: Callable, fabrikam: Party, person: Assignment) -> None:
+        """P5-18: the months before the billing month, under an earlier PO that ends the day before
+        the billing month's PO starts (an assignment is on one PO at a time). Fabrikam pays on time."""
+        number = f"PO-{self.spec.code_prefix}-7700"
+        cap, end = 4_000_000, self.month_start - timedelta(days=1)
+        got: dict[date, int] = {}
+
+        def create() -> None:
+            po = self._po(fabrikam, person, number, "amount", FABRIKAM_RATE, 45, person.start_date, end=end,
+                          cap_cents=cap)
+            self._po_document(po, 1, fabrikam, person, number, issued=person.start_date, start=person.start_date,
+                              end=end, terms="Net 45 from invoice receipt",
+                              lines=[("Contract services - {worker}", "as worked", _money(FABRIKAM_RATE), "")],
+                              total=_money(cap),
+                              instructions=["Invoice monthly, one invoice per PO per month, after the month ends.",
+                                            "Payment Net 45 from the day we receive a valid invoice.",
+                                            "Notify the requester when 80% of the PO total has been invoiced."])
+
+        step(person.start_date, 8, create)
+        month = self.history_start
+        while month < self.month_start:
+            month_end = (month + timedelta(days=32)).replace(day=1) - timedelta(days=1)
+            if self._has_hours(fabrikam, month, month_end):
+                billed = month_end + timedelta(days=1)
+
+                def send(m: date = month) -> None:
+                    got[m] = self._invoice(fabrikam, m)
+                    self._send(got[m])
+
+                step(billed, 9, send)
+                received = billed + timedelta(days=2)
+                step(received, 10, lambda m=month, on=received: invoices.record_receipt_date(
+                    self.db, self.admin, got[m], ReceiptDateIn(received_on=on)))
+                if received + timedelta(days=40) <= self.today:
+                    step(received + timedelta(days=40), 14, lambda m=month, on=received + timedelta(days=40):
+                         self._pay(fabrikam, [got[m]], on))
+            month = month_end + timedelta(days=1)
+
     def _litware(self, step: Callable) -> None:
         """Semi-monthly, Net 30: every half month of the history up to the billing month's end is
-        invoiced the day after it ends and none is paid, so the oldest are overdue."""
+        invoiced the day after it ends and none is paid, so the oldest are overdue. P5-18: a PO about
+        85% used (past the 80% warning), and two invoices rejected by the client and resubmitted."""
         litware = self.parties[2]
+        [person] = [a for a in self._linked(litware) if a.end_date is None]
+        number = f"PO-{self.spec.code_prefix}-3300"
+        rate = 7500  # the assignment's bill rate (_bill_rates): no rate flag
+        used = sum(p.minutes for p in billing_hours.approved_pieces(self.db, [person.id], person.start_date, self.today))
+        cap = -(-used * 100 // 85 // 60) * 60  # whole hours, so the used hours are about 85% of it
+
+        def create() -> None:
+            po = self._po(litware, person, number, "hours", rate, 30, person.start_date, cap_minutes=cap)
+            self._po_document(po, 1, litware, person, number, issued=person.start_date, start=person.start_date,
+                              end=self.today + timedelta(days=120), terms="Net 30",
+                              lines=[("Contract services - {worker}", f"{cap // 60:,} HR", _money(rate),
+                                      _money(cap // 60 * rate))],
+                              total=_money(cap // 60 * rate),
+                              instructions=["Invoice twice a month: the 1st to the 15th, and the 16th to the month end.",
+                                            "Overtime is not billable on this PO.",
+                                            "Quote the client manager's approval reference on every invoice.",
+                                            "Notify the requester when 80% of the PO hours have been invoiced."])
+
+        step(person.start_date, 8, create)
+        rejections = ("The approval reference is missing: please quote the client manager's approval",
+                      "Hours do not match the approved time: the approval shows 8.00 h less for this period")
         ids: dict[date, int] = {}
-        day = self.history_start
+        day, n = self.history_start, 0
         while day <= self.month_end:
             period = period_containing(day, "semi_monthly")
             if self._has_hours(litware, period.start, period.end):
                 billed = period.end + timedelta(days=1)
                 step(billed, 9, lambda p=period: ids.__setitem__(p.start, self._invoice(litware, p.start)))
                 step(billed, 10, lambda p=period: self._send(ids[p.start]))
+                if n in (1, 3):  # the 2nd and 4th: returned by the client, sent again 3 days later
+                    reason = rejections[n // 2]
+                    step(billed + timedelta(days=3), 11, lambda p=period, r=reason: invoices.reject(
+                        self.db, self.admin, ids[p.start], InvoiceReasonIn(reason=r)))
+                    step(billed + timedelta(days=6), 10, lambda p=period: self._send(ids[p.start]))
+                n += 1
             day = period.end + timedelta(days=1)
+
+    def _tailspin(self, step: Callable) -> None:
+        """P5-18: Tailspin is reached through the prime vendor, which issues the PO for Priya's second
+        assignment. It ends in 10 days (the Assignments board shows "Expires"). No invoices: Tailspin
+        bills through its portal, so these hours stay unbilled."""
+        tailspin, person = self.parties[3], self.second_assignment
+        terms = _COMPANY_POLICIES[self.spec.slug]["payment_terms_days"]
+        number, cap, end = f"SUM-{self.spec.code_prefix}-5120", 6_000_000, self.today + timedelta(days=10)
+
+        def create() -> None:
+            po = self._po(tailspin, person, number, "amount", None, terms, person.start_date, end=end, cap_cents=cap)
+            self._po_document(po, 1, tailspin, person, number, issued=person.start_date, start=person.start_date,
+                              end=end, terms=f"Net {terms}, from receipt of a valid invoice",
+                              lines=[("Contract services - {worker} (C2C via Ridge Staffing)", "as worked",
+                                      "per assignment", "")],
+                              total=_money(cap),
+                              instructions=["Time is approved by the end-client manager in the Beeline portal.",
+                                            "Submit invoices every two weeks through the Beeline portal.",
+                                            "Weekend support is billed at double time (pre-approved).",
+                                            "Payment is not contingent on payment from the end client."])
+
+        step(person.start_date, 8, create)
 
     def _policies(self) -> None:
         """First versions start with the assignments (a scope's first version may be backdated), so
@@ -903,7 +1164,8 @@ def seed(reset: bool = False) -> int:
           "see Admin > Policies as an owner or admin.")
     print("Billing: last month is fully confirmed and invoiced (Fabrikam 160 h + 2 h held, then a $100 "
           "supplementary; Contoso expired, rejected-and-resubmitted and paid weeks; Litware overdue). "
-          "See Billing > Invoices, Payments and Deadlines.")
+          f"Before it, {HISTORY_MONTHS} months of history: paid on time (Fabrikam), late (Contoso), not at all "
+          "(Litware). See Billing > Invoices, Payments and Deadlines, and docs/demo-story.md.")
     return 0
 
 
