@@ -1,0 +1,107 @@
+# CI (tracker P6-09): on every pull request to main, check the frontend, then start the whole app as
+# the demo and run the browser tests against it, exactly as on the laptop (e2e/README.md).
+# The full backend suite (~1h50m) is not run here: it stays a laptop run before each merge.
+# No repository secrets are used: every password is made up fresh for each run and thrown away.
+# The AI is "mock", so nothing is sent to any AI service.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+# A new push to the same pull request cancels the older run.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    name: Frontend lint and build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: actions/setup-node@v4.4.0
+        with:
+          node-version: 24.16.0            # the same Node as the Dockerfile's UI stage
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: Lint (oxlint)
+        run: npm run lint
+      - name: Build (TypeScript check + Vite)
+        run: npm run build
+
+  browser-tests:
+    name: Browser tests on the demo stack
+    needs: frontend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4.2.2
+
+      - name: Make throwaway settings for this run
+        run: |
+          new_secret() { python3 -c "import secrets; print(secrets.token_urlsafe(32))"; }
+          : > deploy/compose.env
+          for name in PG_SUPERUSER_PASSWORD HW_ADMIN_PASSWORD HW_APP_PASSWORD JWT_SECRET DEMO_PASSWORD; do
+            value="$(new_secret)"
+            echo "::add-mask::$value"          # hidden in the logs from here on
+            echo "$name=$value" >> deploy/compose.env
+            if [ "$name" = DEMO_PASSWORD ]; then echo "E2E_PASSWORD=$value" >> "$GITHUB_ENV"; fi
+          done
+          {
+            echo "HW_ADMIN_USER=hw_admin"
+            echo "HW_APP_USER=hw_app"
+            echo "HW_DB=hourwisely"
+            echo "HW_PORT=8000"
+            echo "APP_BASE_URL=https://demo.hourwisely.com"
+            echo "LLM_PROVIDER=mock"
+            echo "LLM_MODEL=mock"
+            echo "EMAIL_ALLOWLIST=ci@hourwisely.example"
+            echo "DEMO_RESET_TIME=03:00"
+          } >> deploy/compose.env
+
+      - name: Start the app (docker compose, APP_ENV=demo)
+        run: docker compose --env-file deploy/compose.env up -d --build
+
+      - name: Wait until the app answers and the demo data is seeded
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8000/healthz > /dev/null 2>&1 \
+               && docker compose --env-file deploy/compose.env logs demo-reset | grep -q "Demo reset done"; then
+              echo "Ready after about $((i * 5)) seconds"; exit 0
+            fi
+            sleep 5
+          done
+          echo "The app or the demo seed was not ready after 5 minutes"; exit 1
+
+      - name: Run the Playwright tests (e2e/tests)
+        run: >
+          docker run --rm --network container:hourwisely-app-1 -e E2E_PASSWORD
+          -v "$PWD/e2e:/e2e" -w /e2e mcr.microsoft.com/playwright:v1.58.2-noble
+          sh -c "npm ci --no-audit --no-fund && npx playwright test"
+
+      - name: Show the app's logs (only when something failed)
+        if: failure()
+        run: docker compose --env-file deploy/compose.env logs --no-color --tail 300
+
+      - name: Keep the test traces (only when something failed)
+        if: failure()
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: playwright-traces
+          path: e2e/test-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Stop the app
+        if: always()
+        run: docker compose --env-file deploy/compose.env down -v
