@@ -14,7 +14,9 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 @router.post("/login", response_model=TokenResponse)
 def login(body: LoginRequest, request: Request, db: Session = Depends(get_db)) -> TokenResponse:
-    return user_service.authenticate(db, body.email, body.password, client_ip(request))
+    # THROWAWAY (do not merge): sign-in refuses everyone, to prove CI turns red (P6-09).
+    from fastapi import HTTPException
+    raise HTTPException(status_code=401, detail="Incorrect email or password")
 
 
 @router.post("/token", response_model=TokenResponse, include_in_schema=False)
