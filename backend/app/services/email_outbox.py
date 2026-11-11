@@ -9,13 +9,14 @@ and is retried later when it isn't. Nothing here ever raises into the caller.
 import logging
 from datetime import datetime, timedelta, timezone
 
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
-from app import mailer, storage
+from app import email_kinds, mailer, storage
 from app.branding import sender_name
 from app.db import session_factory
 from app.images import mime_for
-from app.models import OutboxStatus, OutgoingEmail
+from app.models import AgentProposal, OutboxStatus, OutgoingEmail, ProposalStatus
 from app.repositories.companies import CompanyRepository
 from app.repositories.email_outbox import EmailOutboxRepository
 from app.services import company_settings
@@ -46,12 +47,14 @@ def queue(to: list[str], subject: str, body: str, kind: str, *, company_id: int 
     `reply_to`: where replies should go (e.g. the visitor who filled in a form).
     `cc` / `bcc`: copies (client-facing email); BCC never shows in a header.
     `attachment_key` / `attachment_name`: a stored file sent with it (an invoice's PDF), read at
-    each attempt, so the exact stored file goes out."""
+    each attempt, so the exact stored file goes out.
+    `kind` must be tagged chasing or transactional (app/email_kinds.py): an untagged kind is refused."""
+    category = email_kinds.category(kind)  # raises before anything is saved
     if not to or not mailer.is_configured():
         return None
     with session_factory()() as db:
         email = EmailOutboxRepository(db).add(OutgoingEmail(
-            company_id=company_id, kind=kind, to_addresses=", ".join(to), subject=subject, body=body,
+            company_id=company_id, kind=kind, category=category, to_addresses=", ".join(to), subject=subject, body=body,
             reply_to=reply_to, contains_secret=contains_secret, status=OutboxStatus.PENDING, next_attempt_at=_now(),
             cc_addresses=", ".join(cc or []), bcc_addresses=", ".join(bcc or []),
             attachment_key=attachment_key, attachment_name=attachment_name,
@@ -73,6 +76,15 @@ def _from_name(db: Session, company_id: int | None) -> str:
     """"Acme Inc via Hourwisely" for a company's email; the product's name alone for a platform email."""
     company = CompanyRepository(db).get(company_id) if company_id is not None else None
     return sender_name(company_settings.sender_for(company)) if company else sender_name()
+
+
+def _proposal_failed(db: Session, email: OutgoingEmail) -> None:
+    """An accepted agent proposal whose email was given up is marked failed, with the error
+    (Phase 6 Step 4). Saved with the email's own update."""
+    db.execute(update(AgentProposal)
+               .where(AgentProposal.outbox_id == email.id, AgentProposal.company_id == email.company_id,
+                      AgentProposal.status.in_((ProposalStatus.ACCEPTED, ProposalStatus.EDITED)))
+               .values(status=ProposalStatus.FAILED, error=f"The email was given up: {email.last_error}"[:2000]))
 
 
 def deliver(email_id: int) -> bool:
@@ -97,6 +109,7 @@ def deliver(email_id: int) -> bool:
             if email.attempts >= MAX_ATTEMPTS:
                 email.status = OutboxStatus.FAILED
                 _forget_secret(email)
+                _proposal_failed(db, email)
                 logger.error("Gave up on email %s (%s) after %d attempts: %s",
                              email.id, email.subject, email.attempts, email.last_error)
             else:

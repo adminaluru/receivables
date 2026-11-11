@@ -407,6 +407,10 @@ class AuditAction:
     PAYMENT_CHECK_DECLINED = "payment_check_declined"
     PAYMENT_REMINDER_SENT = "payment_reminder_sent"
     REMINDER_TIMES_SET = "reminder_times_set"                # target_role "policy": Admin › Reminders (Step 11)
+    AGENT_PROPOSAL_ACCEPTED = "agent_proposal_accepted"      # Phase 6: a person (or an "act" rule) accepted it
+    AGENT_PROPOSAL_EDITED = "agent_proposal_edited"          # accepted after a person changed the draft
+    AGENT_PROPOSAL_REJECTED = "agent_proposal_rejected"
+    AGENT_FLAG_RAISED = "agent_flag_raised"                  # an accepted internal flag
 
 
 # audit_log.target_role of policy changes: the target is a policy scope (labelled in target_email), not an account.
@@ -626,6 +630,9 @@ class OutgoingEmail(CompanyOwned, Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     kind: Mapped[str] = mapped_column(String(40))  # e.g. "timesheet_status", "timesheet_reminder"
+    # "chasing" or "transactional", from the kind's tag (app/email_kinds.py). Only chasing client
+    # emails count toward a contact's limits.
+    category: Mapped[str] = mapped_column(String(20), default="transactional", server_default="transactional")
     to_addresses: Mapped[str] = mapped_column(Text)  # comma-separated
     subject: Mapped[str] = mapped_column(String(300))
     body: Mapped[str] = mapped_column(Text)
@@ -1386,3 +1393,100 @@ class PolicyVersion(CompanyOwned, Base):
     created_by_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_by_email: Mapped[str] = mapped_column(String(255), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+# ---------------------------------------------------------------- Phase 6: agent proposals and contact limits
+class ProposalStatus:
+    PROPOSED = "proposed"  # waiting for a person
+    ACCEPTED = "accepted"  # accepted as written (by a person, or by an "act" rule)
+    EDITED = "edited"      # accepted after a person changed the draft
+    REJECTED = "rejected"  # a person said no, with a reason
+    EXPIRED = "expired"    # nobody answered in time
+    FAILED = "failed"      # accepted, but carrying it out failed (e.g. the email was given up)
+    ALL = (PROPOSED, ACCEPTED, EDITED, REJECTED, EXPIRED, FAILED)
+    DECIDED = (ACCEPTED, EDITED, REJECTED, EXPIRED, FAILED)
+
+
+class ProposalAction:
+    """What a proposal asks for. Each has its own carry-out code (services/proposals.py)."""
+    INTERNAL_FLAG = "internal_flag"    # a note for the company's admins
+    CLIENT_EMAIL = "client_email"      # an email to client contacts, through client_emails and the outbox
+    STAFF_REMINDER = "staff_reminder"  # a reminder to the company's own staff (on the act list; built later)
+    ALL = (INTERNAL_FLAG, CLIENT_EMAIL, STAFF_REMINDER)
+    # The only actions that may be set to "act" (D-24 decision 1; owner, 2026-11-10): internal flags
+    # and reminders to the company's own staff. Never anything to a client contact, never money.
+    ACT_ALLOWED = (INTERNAL_FLAG, STAFF_REMINDER)
+
+
+class AgentProposal(CompanyOwned, Base):
+    """What an agent suggests (Phase 6 Step 4, P6-01b): the one thing an agent run saves. A person
+    accepts, edits or rejects it; accepting runs the app's existing code. The draft's text holds
+    placeholders ({{name}}); `facts` says where each value comes from (tool, input, field), so code
+    fills them in and fetches them again when it is accepted. Never deleted."""
+    __tablename__ = "agent_proposals"
+    __table_args__ = (
+        # The same agent can't propose the same action, about the same record, to the same people,
+        # twice on one day (company time zone).
+        UniqueConstraint("company_id", "dedupe_key", name="uq_agent_proposal_dedupe"),
+        CheckConstraint("status IN ('proposed', 'accepted', 'edited', 'rejected', 'expired', 'failed')",
+                        name="ck_agent_proposal_status"),
+        CheckConstraint("action IN ('internal_flag', 'client_email', 'staff_reminder')", name="ck_agent_proposal_action"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    run_id: Mapped[str] = mapped_column(String(64), index=True)
+    agent: Mapped[str] = mapped_column(String(40))
+    action: Mapped[str] = mapped_column(String(30))
+    message_type: Mapped[str] = mapped_column(String(30), default="", server_default="")  # client_email only
+    target_kind: Mapped[str] = mapped_column(String(40))  # what it is about, e.g. "invoice"
+    target_id: Mapped[int] = mapped_column(Integer)
+    party_id: Mapped[int | None] = mapped_column(ForeignKey("parties.id", ondelete="RESTRICT"), nullable=True, index=True)
+    recipient_contact_ids: Mapped[list] = mapped_column(JSON().with_variant(JSONB(), "postgresql"), default=list)
+    subject: Mapped[str] = mapped_column(String(300), default="", server_default="")  # as the AI wrote it
+    body: Mapped[str] = mapped_column(Text, default="", server_default="")           # as the AI wrote it
+    facts: Mapped[dict] = mapped_column(JSON().with_variant(JSONB(), "postgresql"), default=dict)
+    evidence: Mapped[list] = mapped_column(JSON().with_variant(JSONB(), "postgresql"), default=list)
+    on_behalf_of_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # a delegated run's person
+    dedupe_key: Mapped[str] = mapped_column(String(300))
+    status: Mapped[str] = mapped_column(String(20), default=ProposalStatus.PROPOSED, index=True)
+    proposed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    decided_by_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    decided_by_email: Mapped[str] = mapped_column(String(255), default="", server_default="")
+    decision_reason: Mapped[str] = mapped_column(Text, default="", server_default="")
+    # A person's edit: the text they accepted (placeholders still filled by code). Empty = not edited.
+    edited_subject: Mapped[str] = mapped_column(String(300), default="", server_default="")
+    edited_body: Mapped[str] = mapped_column(Text, default="", server_default="")
+    applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # carried out
+    client_email_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    outbox_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    error: Mapped[str] = mapped_column(Text, default="", server_default="")
+
+
+class MessageSource:
+    PERSON = "person"        # a person pressed Send: counted, never held back
+    AUTOMATIC = "automatic"  # the app's own rules (Phase 3 reminders): counted, never held back (until P6-18)
+    AGENT = "agent"          # an accepted agent proposal: held back at the limit
+    ALL = (PERSON, AUTOMATIC, AGENT)
+
+
+class ContactMessage(CompanyOwned, Base):
+    """One email sent through Hourwisely to one client contact (To or CC), for the per-contact limits
+    (services/contact_limits.py). Counted by contact id, never by address text. Only chasing
+    emails count; transactional ones are kept for the record."""
+    __tablename__ = "contact_messages"
+    __table_args__ = (
+        CheckConstraint("category IN ('chasing', 'transactional')", name="ck_contact_message_category"),
+        CheckConstraint("source IN ('person', 'automatic', 'agent')", name="ck_contact_message_source"),
+        Index("ix_contact_messages_contact_sent", "contact_id", "sent_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    contact_id: Mapped[int] = mapped_column(ForeignKey("party_contacts.id", ondelete="RESTRICT"))
+    party_id: Mapped[int] = mapped_column(ForeignKey("parties.id", ondelete="RESTRICT"), index=True)
+    client_email_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    proposal_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    category: Mapped[str] = mapped_column(String(20))
+    source: Mapped[str] = mapped_column(String(20))
+    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)

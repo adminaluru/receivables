@@ -81,6 +81,8 @@ def test_tools_import_no_ai_library() -> None:
 def test_every_tool_with_an_id_is_swept() -> None:
     from app.tools import REGISTRY
     for t in REGISTRY.values():
+        if t.kind != "read":
+            continue  # propose tools: their isolation is tested in test_agent_proposals.py
         required = [n for n, f in t.args_model.model_fields.items() if f.is_required()]
         if required:
             assert t.name in ID_ARGS and ID_ARGS[t.name][0] in required, (
@@ -166,7 +168,7 @@ def test_a_system_run_sees_only_its_own_company_with_every_tool(client: TestClie
     with system_run(nw, "deadline-guard", REGISTRY) as ctx:
         assert {t.name for t in available(ctx)} == {n for n, t in REGISTRY.items() if t.audience == "admin"}
         own_ids = {"invoice": ctx.db.scalar(select(Invoice.id)), "party": call(ctx, "list_clients")[0].id}
-        for t in available(ctx):
+        for t in (t for t in available(ctx) if t.kind == "read"):  # propose tools: test_agent_proposals.py
             if t.name in ID_ARGS:
                 field, kind = ID_ARGS[t.name]
                 found = call(ctx, t.name, {field: own_ids[kind]})  # its own record: found

@@ -370,7 +370,7 @@ function FieldInput({ field, draft, source, resetting, canReset, onChange, onRes
       case 'autonomy':
         return (
           <TextField fullWidth multiline minRows={2} size="small" label={field.label} value={draft} disabled={resetting}
-            placeholder="send_invoice: draft" onChange={(e) => onChange(e.target.value)} />
+            placeholder="internal_flag: act" onChange={(e) => onChange(e.target.value)} />
         )
       default:
         return (

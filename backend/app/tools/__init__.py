@@ -4,7 +4,7 @@
 
 Importing this package registers every tool.
 """
-from app.tools import read  # noqa: F401  (registers the read tools)
+from app.tools import propose, read  # noqa: F401  (registers the tools)
 from app.tools.context import AgentContext, RunClosed, RunNotAllowed, delegated_run, system_run
 from app.tools.registry import REGISTRY, Tool, ToolInputError, ToolRefused, available, call, may_use
 

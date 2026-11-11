@@ -1129,6 +1129,9 @@ class ClientEmailOut(BaseModel):
     sent_by_email: str
     created_at: datetime
     sent_at: datetime | None
+    # Only right after a person sends a chasing email that puts a contact at or over the weekly
+    # limit: it went out anyway, and agents pause for that contact (services/contact_limits.py).
+    limit_note: str = ""
 
 
 class ProfileClientParty(BaseModel):
@@ -1887,3 +1890,61 @@ class ReminderTimesIn(BaseModel):
 
 class ReminderTimesOut(ReminderTimesIn):
     time_zone: str  # the hours are in it; only the owner changes it (Company page)
+
+
+# ---------------------------------------------------------------- Phase 6: agent proposals (P6-01b)
+ProposalStatusName = Literal["proposed", "accepted", "edited", "rejected", "expired", "failed"]
+
+
+class ProposalRecipientOut(BaseModel):
+    contact_id: int
+    name: str
+    email: str
+
+
+class ProposalFactOut(BaseModel):
+    """One placeholder: where its value comes from and what it reads as."""
+    name: str
+    tool: str
+    path: str
+    format: str
+    value: object = None
+    shown_as: str
+
+
+class AgentProposalOut(BaseModel):
+    id: int
+    run_id: str
+    agent: str
+    action: Literal["internal_flag", "client_email", "staff_reminder"]
+    message_type: str
+    target_kind: str
+    target_id: int
+    party_id: int | None
+    recipients: list[ProposalRecipientOut]
+    subject: str       # as it will be sent: placeholders filled in (a person's edit, if any)
+    body: str
+    draft_subject: str  # as the agent wrote it, with placeholders
+    draft_body: str
+    facts: list[ProposalFactOut]
+    evidence: list[dict]
+    status: ProposalStatusName
+    proposed_at: datetime
+    expires_at: datetime
+    decided_at: datetime | None
+    decided_by_email: str
+    decision_reason: str
+    edited: bool
+    applied_at: datetime | None
+    error: str
+
+
+class ProposalAcceptIn(BaseModel):
+    """Accept as written (no fields), or with a person's changes to the draft. Placeholders such as
+    {{invoice_total}} may stay in the text: code fills them in."""
+    subject: str | None = Field(default=None, max_length=300)
+    body: str | None = Field(default=None, max_length=10000)
+
+
+class ProposalRejectIn(BaseModel):
+    reason: str = Field(min_length=1, max_length=2000)

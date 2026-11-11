@@ -19,12 +19,14 @@ from sqlalchemy.orm import Session
 
 from app import mailer
 from app.errors import Conflict, InvalidInput, NotFound
-from app.models import AuditAction, ClientEmail, ClientEmailStatus, InvoiceEvent, Party, User
+from app.models import (AuditAction, ClientEmail, ClientEmailStatus, InvoiceEvent, MessageSource, Party, PartyContact,
+                        User)
 from app.repositories.client_emails import ClientEmailRepository
 from app.repositories.invoices import InvoiceRepository
 from app.repositories.parties import PartyRepository
 from app.schemas import ClientEmailCreate, ClientEmailEdit, ClientEmailOut
-from app.services import activity, audit, contacts, email_outbox, invoice_balance
+from app import email_kinds
+from app.services import activity, audit, contact_limits, contacts, email_outbox, invoice_balance
 from app.services.invoice_pdf import file_name
 from app.services.policies import company_today
 from app.timeutil import as_utc
@@ -138,7 +140,8 @@ def send(db: Session, actor: User, email_id: int) -> ClientEmailOut:
             db, invoice, company_today(db, email.company_id))
         if blocked:
             raise Conflict(f"This payment reminder can't be sent now: {blocked}")
-    _queue(db, email, actor.email)
+    reached = _queue(db, email, actor.email, MessageSource.PERSON)
+    note = contact_limits.person_note(db, email, reached)
     if invoice is not None:
         cc = f" (cc {', '.join(email.cc_addresses)})" if email.cc_addresses else ""
         InvoiceRepository(db).stage(InvoiceEvent(invoice_id=invoice.id, actor_email=actor.email,
@@ -147,7 +150,7 @@ def send(db: Session, actor: User, email_id: int) -> ClientEmailOut:
             "to": list(email.to_addresses), "cc": list(email.cc_addresses)})
         InvoiceRepository(db).save()
     activity.record(actor.id, "client_email_sent", party_id=email.party_id, client_email_id=email.id)
-    return _out(email, db)
+    return _out(email, db).model_copy(update={"limit_note": note})
 
 
 def require_mail() -> None:
@@ -155,24 +158,32 @@ def require_mail() -> None:
         raise Conflict("Email isn't set up on this server yet, so nothing can be sent")
 
 
-def _queue(db: Session, email: ClientEmail, sender: str) -> None:
-    """Queue the email through the outbox and mark it sent (commits), then try to deliver it."""
+def _queue(db: Session, email: ClientEmail, sender: str, source: str,
+           proposal_id: int | None = None) -> list[PartyContact]:
+    """Queue the email through the outbox, mark it sent and count it for each contact it reaches
+    (services/contact_limits.py; commits), then try to deliver it. Returns the contacts counted."""
     require_mail()
     key, name = _attachment(db, email)
-    outbox_id = email_outbox.queue(list(email.to_addresses), email.subject, email.body, f"client_{email.message_type}",
+    outbox_id = email_outbox.queue(list(email.to_addresses), email.subject, email.body,
+                                   email_kinds.client_kind(email.message_type),
                                    company_id=email.company_id, cc=list(email.cc_addresses),
                                    bcc=list(email.bcc_addresses), attachment_key=key, attachment_name=name)
     email.status, email.outbox_id = ClientEmailStatus.SENT, outbox_id
     email.sent_by_email, email.sent_at = sender, datetime.now(timezone.utc)
+    db.flush()
+    reached = contact_limits.record(db, email, source, proposal_id, now=email.sent_at)
     ClientEmailRepository(db).save(email)
     if outbox_id is not None:
         email_outbox.deliver(outbox_id)
+    return reached
 
 
 def send_now(db: Session, sender: str, party_id: int, message_type: str, to: list[str], cc: list[str], bcc: list[str],
-             subject: str, body: str, related_kind: str = "", related_id: int | None = None) -> ClientEmail:
-    """An email that goes out without a draft (approval requests and reminders: Step 5). Kept in
-    client_emails like any other client email, so its actions can be tracked. BCC is checked."""
+             subject: str, body: str, related_kind: str = "", related_id: int | None = None, *,
+             source: str, proposal_id: int | None = None) -> ClientEmail:
+    """An email that goes out without a draft (approval requests and reminders: Step 5; accepted
+    agent proposals). Kept in client_emails like any other client email, so its actions can be
+    tracked. BCC is checked. `source`: who sent it, for the contact limits (MessageSource)."""
     require_mail()
     bcc = _addresses(bcc)
     contacts.check_bcc(db, bcc)
@@ -180,5 +191,5 @@ def send_now(db: Session, sender: str, party_id: int, message_type: str, to: lis
         party_id=party_id, message_type=message_type, to_addresses=_addresses(to), cc_addresses=_addresses(cc),
         bcc_addresses=bcc, subject=subject, body=body, status=ClientEmailStatus.DRAFT, related_kind=related_kind,
         related_id=related_id, created_by_email=sender))
-    _queue(db, email, sender)
+    _queue(db, email, sender, source, proposal_id)
     return email

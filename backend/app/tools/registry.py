@@ -115,4 +115,6 @@ def call(ctx: "AgentContext", name: str, args: dict | BaseModel | None = None) -
             args.model_dump() if isinstance(args, BaseModel) else (args or {}))
     except ValidationError as exc:
         raise ToolInputError(f"Tool {name!r}: {exc.errors(include_url=False)}") from exc
-    return t.fn(ctx, parsed)
+    result = t.fn(ctx, parsed)
+    ctx.note_seen(result)
+    return result

@@ -15,18 +15,22 @@ Each run opens its OWN session on the app's restricted database login (row-level
 scoped to the company before the first query. Every audit entry staged in it carries the run id
 (services/audit.AgentStamp).
 
-A run changes no business data: tools only read (Step 4 adds proposals, the one thing a run will
-save). Some services do housekeeping when they are read, exactly as when a person opens the same
-screen: listing invoices records the ones seen expired for the first time (services/invoices.
-record_expiry) and commits that. Such housekeeping is kept, and its audit entries carry the run id.
-Anything else left uncommitted when a run ends is rolled back.
+A run changes no business data. The one thing it saves is a proposal (propose tools, services/
+proposals.py), which commits; a person decides on it later. Internal flags set to "act" are
+accepted by code at once, through the same accept path. Some services do housekeeping when they
+are read, exactly as when a person opens the same screen: listing invoices records the ones seen
+expired for the first time (services/invoices.record_expiry) and commits that. Such housekeeping is
+kept, and its audit entries carry the run id. Anything else left uncommitted when a run ends is
+rolled back.
 """
 import re
 import uuid
 from collections.abc import Iterable, Iterator
+from typing import Any
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -54,6 +58,9 @@ class AgentContext:
     run_id: str
     allowed_tools: frozenset[str]
     person: User | None = None  # the person a delegated run acts for; None = a system run
+    # Every record a tool returned in this run, as (kind, id): a proposal may only point at these
+    # ("records only from this run", P6-17 item 3).
+    seen: set[tuple[str, int]] = field(default_factory=set, repr=False)
     _open: bool = field(default=True, repr=False)
 
     @property
@@ -70,11 +77,44 @@ class AgentContext:
         return User(id=None, company_id=self.company_id, email=self.label, full_name=self.label, role=Role.ADMIN,
                     is_active=True)
 
+    def note_seen(self, result: Any) -> None:
+        _collect(result, self.seen)
+
     def ensure_open(self) -> None:
         if not self._open:
             raise RunClosed(f"Run {self.run_id} has ended")
         if company_of(self.db) != self.company_id:  # a tool must never move the session to another company
             raise RunNotAllowed(f"Run {self.run_id} lost its company scope")
+
+
+# Result models whose `id` names a record of another kind than their class name says.
+_KIND_OF_MODEL = {"InvoiceOut": "invoice", "InvoiceDetailOut": "invoice", "PartyOut": "party", "ContactOut": "contact",
+                  "PoOut": "po", "ClientApprovalOut": "client_approval", "TimesheetReview": "timesheet",
+                  "TimesheetHistoryRow": "timesheet", "MyAssignmentOut": "assignment"}
+
+
+def _kind(model: BaseModel) -> str:
+    name = type(model).__name__
+    if name in _KIND_OF_MODEL:
+        return _KIND_OF_MODEL[name]
+    base = name.removesuffix("Out")
+    return re.sub(r"(?<!^)(?=[A-Z])", "_", base).lower()
+
+
+def _collect(value: Any, seen: set[tuple[str, int]]) -> None:
+    """Every (kind, id) in a tool's result: each model's own id, and every `<kind>_id` field."""
+    if isinstance(value, BaseModel):
+        for name, item in value:
+            if isinstance(item, int) and not isinstance(item, bool):
+                if name == "id":
+                    seen.add((_kind(value), item))
+                elif name.endswith("_id"):
+                    seen.add((name.removesuffix("_id"), item))
+            else:
+                _collect(item, seen)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _collect(item, seen)
 
 
 def _check_agent(agent: str) -> None:
@@ -111,7 +151,7 @@ def _run(company_id: int, agent: str, tools: Iterable[str], person_id: int | Non
     finally:
         if ctx is not None:
             ctx._open = False
-        db.rollback()  # read-only for now (see the module docstring)
+        db.rollback()  # anything not committed (see the module docstring)
         db.close()
 
 

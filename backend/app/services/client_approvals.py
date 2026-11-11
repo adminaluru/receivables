@@ -33,7 +33,7 @@ from app import images, storage
 from app.errors import Conflict, InvalidInput, NotFound
 from app.models import (
     ApprovalChannel, ApprovalLink, ApprovalStatus, Assignment, AuditAction, ClientApproval, ClientApprovalDay,
-    ClientApprovalEvidence, ClientEmailAction, ClientEmailActionKind, MessageType, Party, PartyContact, User,
+    ClientApprovalEvidence, ClientEmailAction, ClientEmailActionKind, MessageSource, MessageType, Party, PartyContact, User,
 )
 from app.money import week_end_saturday, week_start_sunday
 from app.policy.resolve import resolve_policy
@@ -296,8 +296,10 @@ def send_email(db: Session, c: _Ctx, sender: str, reminder: int = 0, today: date
     token = _new_link(db, a, now)
     url = _link(f"/approve/{token}")
     subject, body = _body(db, c, url, reminder)
+    # The request is a person's (an admin pressed Send); reminders are the app's own (Phase 3).
+    source = MessageSource.AUTOMATIC if reminder else MessageSource.PERSON
     email = client_emails.send_now(db, sender, c.party.id, MessageType.APPROVAL_REQUEST, to, cc, bcc, subject, body,
-                                   RELATED, a.id)
+                                   RELATED, a.id, source=source)
     link = ClientApprovalRepository(db).link_by_hash(_hash(token))
     if link is not None:
         link.client_email_id = email.id
