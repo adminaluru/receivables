@@ -12,7 +12,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 
 from app.errors import InvalidInput
-from app.models import PolicyScope
+from app.models import PolicyScope, ProposalAction
 from app.schemas import Category
 
 COMPANY, PARTY, ASSIGNMENT = PolicyScope.COMPANY, PolicyScope.PARTY, PolicyScope.ASSIGNMENT
@@ -28,7 +28,17 @@ GROUPS = {
     "alerts_agents": "Alerts and agents",
 }
 
-AUTONOMY = ("suggest", "draft", "act")
+# Agent autonomy per action (D-24 decision 1). "act": code accepts the proposal and the normal
+# accept path carries it out; allowed only for ProposalAction.ACT_ALLOWED.
+AUTONOMY = ("off", "propose", "act")
+# Before Phase 6 Step 4 the levels were suggest / draft / act: both old ones read as propose
+# (migration 0033 also wrote a new version; past versions are never changed).
+LEGACY_AUTONOMY = {"suggest": "propose", "draft": "propose"}
+
+
+def autonomy_level(level: object) -> object:
+    """A stored level as it reads today (suggest and draft are propose)."""
+    return LEGACY_AUTONOMY.get(level, level) if isinstance(level, str) else level
 _ACTION = re.compile(r"[a-z][a-z0-9_]{0,49}")
 _CURRENCY = re.compile(r"[A-Z]{3}")
 # Literal text plus {YYYY} and {seq} or {seq:N} (zero-padded to N digits).
@@ -135,7 +145,7 @@ FIELDS: tuple[PolicyField, ...] = (
     _f("unbilled_aging_alert_days", "alerts_agents", "Unbilled work alerts (days)", "int_list", [30, 60, 90],
        (COMPANY,), minimum=1, maximum=3650, max_items=10),
     _f("agent_autonomy", "alerts_agents", "Agent autonomy", "autonomy", {}, (COMPANY,), max_items=50,
-       help="Action → suggest, draft or act. Actions not listed: suggest."),
+       help="Action → off, propose or act. Actions not listed: propose. Act only for internal flags and staff reminders."),
 )
 BY_NAME: dict[str, PolicyField] = {f.name: f for f in FIELDS}
 
@@ -261,9 +271,12 @@ def _clean_one(f: PolicyField, v: object) -> object:
         case "autonomy":
             if not isinstance(v, dict) or len(v) > f.max_items:
                 raise _bad(f, f"a map of at most {f.max_items} actions")
+            v = {action: autonomy_level(level) for action, level in v.items()}
             for action, level in v.items():
                 if not isinstance(action, str) or not _ACTION.fullmatch(action) or level not in AUTONOMY:
-                    raise _bad(f, "each action (lower_case_name) maps to suggest, draft or act")
+                    raise _bad(f, "each action (lower_case_name) maps to off, propose or act")
+                if level == "act" and action not in ProposalAction.ACT_ALLOWED:
+                    raise _bad(f, f"{action} can't be set to act: only {' and '.join(ProposalAction.ACT_ALLOWED)} can")
             return dict(sorted(v.items()))
     raise AssertionError(f"unknown field kind {f.kind}")
 
@@ -306,6 +319,7 @@ def _check_partners(values: dict[str, object]) -> None:
 _TYPED: dict[str, Callable[[object], object]] = {
     "decimal": lambda v: Decimal(v),
     "date": lambda v: date.fromisoformat(v),
+    "autonomy": lambda v: {k: autonomy_level(x) for k, x in dict(v).items()},  # old versions: suggest/draft → propose
 }
 
 

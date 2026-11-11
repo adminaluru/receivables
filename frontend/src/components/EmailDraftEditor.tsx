@@ -46,6 +46,8 @@ export function EmailDraftEditor({ email, contacts, onChanged }: Props) {
     to: email.to, cc: email.cc, bcc: email.bcc, subject: email.subject, body: email.body,
   }))
   const [error, setError] = useState('')
+  // Right after sending: the contact is at or over the weekly limit (the email still went out).
+  const [limitNote, setLimitNote] = useState('')
   const [busy, setBusy] = useState(false)
   const set = (patch: Partial<ClientEmailEdit>) => setForm((f) => ({ ...f, ...patch }))
   const sent = email.status === 'sent'
@@ -60,7 +62,10 @@ export function EmailDraftEditor({ email, contacts, onChanged }: Props) {
     setError('')
     try {
       let saved = dirty ? await api.editClientEmail(email.id, form) : email
-      if (action === 'send') saved = await api.sendClientEmail(saved.id)
+      if (action === 'send') {
+        saved = await api.sendClientEmail(saved.id)
+        setLimitNote(saved.limit_note ?? '')
+      }
       onChanged(saved)
     } catch (e) {
       setError(message(e, action === 'send' ? 'Could not send the email' : 'Could not save the draft'))
@@ -75,6 +80,7 @@ export function EmailDraftEditor({ email, contacts, onChanged }: Props) {
       {sent && (
         <Alert severity="success">Sent {email.sent_at ? formatWhen(email.sent_at) : ''} by {email.sent_by_email}.</Alert>
       )}
+      {limitNote && <Alert severity="info" onClose={() => setLimitNote('')}>{limitNote}</Alert>}
       <AddressLine label="To" value={form.to} options={contactEmails} disabled={sent} onChange={(to) => set({ to })} />
       <AddressLine label="CC" value={form.cc} options={contactEmails} disabled={sent} onChange={(cc) => set({ cc })} />
       <AddressLine label="BCC (your staff only)" value={form.bcc} options={[]} disabled={sent} warn={isClient}

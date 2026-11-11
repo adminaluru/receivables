@@ -11,7 +11,7 @@ added below (swept by id, read as a list, or marked as touching only the caller'
 """
 import re
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -34,7 +34,7 @@ LIST_ROUTES = {
     "/api/admin/purchase-orders", "/api/admin/client-approvals", "/api/admin/client-approvals/to-request",
     "/api/receipts/billing-options", "/api/admin/billable-expenses", "/api/admin/invoices",
     "/api/admin/invoices/to-build", "/api/company/billing", "/api/admin/payments", "/api/admin/aging/receivables",
-    "/api/admin/aging/unbilled",
+    "/api/admin/aging/unbilled", "/api/admin/agent-proposals",
 }
 # Routes that take another record's id in the BODY or QUERY (swept like path ids).
 BODY_OR_QUERY_ID = {("POST", "/api/admin/advances"), ("GET", "/api/admin/advances"),
@@ -101,7 +101,7 @@ class World:
 def world(client: TestClient, admin_headers: dict, monkeypatch: pytest.MonkeyPatch) -> World:
     from app import config
     from app.db import session_factory
-    from app.models import (Advance, Assignment, ClientApproval, ClientApprovalEvidence, ClientEmail, Company, Inquiry,
+    from app.models import (AgentProposal, Advance, Assignment, ClientApproval, ClientApprovalEvidence, ClientEmail, Company, Inquiry,
                             Invoice, InvoiceLine, Party, PartyContact, Payment, PaymentAllocation, PurchaseOrder,
                             Receipt, TimeEntry, TimesheetSubmission, User)
     from scripts import seed
@@ -149,6 +149,15 @@ def world(client: TestClient, admin_headers: dict, monkeypatch: pytest.MonkeyPat
         db.add(payment)
         db.commit()
         ids |= {"payment_id": payment.id, "allocation_id": payment.allocations[0].id}
+        # A Bluepeak agent proposal, waiting for a person (the seed has none).
+        proposal = AgentProposal(
+            company_id=bp, run_id=f"c{bp}-po-watcher-000000000000", agent="po-watcher", action="internal_flag",
+            target_kind="party", target_id=ids["party_id"], recipient_contact_ids=[], body="Bluepeak PO nearly used",
+            facts={}, evidence=[], dedupe_key="po-watcher|internal_flag|bluepeak", status="proposed",
+            expires_at=datetime.now(timezone.utc) + timedelta(days=7))
+        db.add(proposal)
+        db.commit()
+        ids |= {"proposal_id": proposal.id}
         markers = ["bluepeak", "Bluepeak", ADMIN_EMAIL, "Kalven", "ada@example.com", "Ada Kalven-Lead",
                    *(u.full_name for u in bp_users), *(u.email for u in bp_users)]
     actors = {role: login(client, email, seed.SEED_PASSWORD) for role, email in (
@@ -185,7 +194,8 @@ def _company_fingerprint(company_id: int) -> list[tuple]:
               "client_approval_evidence": "id, file_key", "approval_links": "id, used_at, cancelled_at",
               "invoices": "id, status, number, total_cents", "invoice_lines": "id, amount_cents",
               "invoice_submissions": "id, outcome", "payments": "id, status, amount_cents, void_requested_at",
-              "payment_allocations": "id, status, amount_cents, removal_requested_at"}
+              "payment_allocations": "id, status, amount_cents, removal_requested_at",
+              "agent_proposals": "id, status, decided_by_email, applied_at", "contact_messages": "id, contact_id"}
     with session_factory()() as db:
         return [(t, *row) for t, cols in tables.items()
                 for row in db.execute(text(f"SELECT {cols} FROM {t} WHERE company_id = :c ORDER BY 1"),
@@ -259,6 +269,8 @@ def _bodies(w: World) -> dict[str, dict]:
                       "allocations": [{"invoice_id": w.ids["invoice_id"], "amount_cents": 100}]},
         "AllocationsIn": {"allocations": [{"invoice_id": w.ids["invoice_id"], "amount_cents": 1}]},
         "PaymentReasonIn": {"reason": "Hijacked"},
+        "ProposalAcceptIn": {},
+        "ProposalRejectIn": {"reason": "Hijacked"},
     }
 
 

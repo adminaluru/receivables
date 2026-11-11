@@ -16,7 +16,9 @@ const CHOICE_LABEL: Record<string, string> = {
   hours: 'Hours', amount: 'Amount', both: 'Hours and amount',
   hold_for_amendment: 'Hold for a PO amendment', block: 'Block',
   yes: 'Yes', no: 'No', some: 'Some',
-  suggest: 'Suggest', draft: 'Draft', act: 'Act',
+  off: 'Off', propose: 'Propose', act: 'Act',
+  // Before Phase 6 Step 4: both read as Propose.
+  suggest: 'Propose', draft: 'Propose',
 }
 
 export const choiceLabel = (value: string): string => CHOICE_LABEL[value] ?? value
@@ -66,7 +68,7 @@ export function formatPolicyValue(field: PolicyField, value: unknown): string {
     case 'choice_list': return (value as string[]).length ? (value as string[]).join(', ') : 'None'
     case 'autonomy': {
       const entries = Object.entries(value as Record<string, string>)
-      return entries.length ? entries.map(([k, v]) => `${k.replace(/_/g, ' ')}: ${choiceLabel(v)}`).join(', ') : 'Suggest for all'
+      return entries.length ? entries.map(([k, v]) => `${k.replace(/_/g, ' ')}: ${choiceLabel(v)}`).join(', ') : 'Propose for all'
     }
     default: return String(value)
   }

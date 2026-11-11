@@ -852,6 +852,9 @@ export interface ClientEmailOut extends ClientEmailEdit {
   sent_by_email: string
   created_at: string
   sent_at: string | null
+  /** Only right after a person sends a chasing email that puts a contact at or over the weekly
+   *  limit: it went out anyway, and agents pause for that contact this week. */
+  limit_note?: string
 }
 
 export interface ProfileClientParty {

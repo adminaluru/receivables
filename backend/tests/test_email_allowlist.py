@@ -80,7 +80,7 @@ def test_a_fully_suppressed_email_is_done_and_never_retried(client: TestClient, 
     from app.models import OutboxStatus, OutgoingEmail
     from app.services import email_outbox
 
-    email_id = email_outbox.queue(["real.person@gmail.com"], "Reminder", "Body", "test", company_id=None)
+    email_id = email_outbox.queue(["real.person@gmail.com"], "Reminder", "Body", "admin_alert", company_id=None)
     assert email_outbox.deliver(email_id) is True
     with session_factory()() as db:
         email = db.get(OutgoingEmail, email_id)

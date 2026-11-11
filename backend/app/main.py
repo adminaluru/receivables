@@ -20,8 +20,9 @@ from app.errors import DomainError
 from app.frontend import mount_frontend
 from app.migrations import current_revision, head_revision, migrate
 from app.routers import (
-    admin, advances, auth, bulk_import, client_approvals, clients, company, feed, health, inquiries, invoices, leads,
-    meta, overview, payments, policies, profile, purchase_orders, receipts, reminder_times, reports, timesheets,
+    admin, advances, agent_proposals, auth, bulk_import, client_approvals, clients, company, feed, health, inquiries,
+    invoices, leads, meta, overview, payments, policies, profile, purchase_orders, receipts, reminder_times, reports,
+    timesheets,
 )
 from app.security_headers import add_security_headers
 from app.startup_checks import (
@@ -159,6 +160,7 @@ app.include_router(payments.router)
 app.include_router(reminder_times.router)
 app.include_router(inquiries.router)
 app.include_router(leads.router)
+app.include_router(agent_proposals.router)
 
 
 app.include_router(health.router)
