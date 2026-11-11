@@ -89,6 +89,17 @@ class Company(Base):
         String(30), default=lambda: day_codes(get_settings().admin_digest_days), server_default="fri,sat,sun")
     admin_digest_hour: Mapped[int] = mapped_column(
         Integer, default=lambda: get_settings().admin_digest_hour, server_default="9")
+    # Agents (Phase 6 Step 5). The monthly AI cost limit in US cents: NULL = the platform default for
+    # this environment (config.ai_limit_cents_default); set with scripts/platform_admin.py.
+    ai_monthly_limit_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # The month ("2026-11") the owner was last emailed at 80% and at 100% of the limit: once each a month.
+    ai_alert_80_month: Mapped[str] = mapped_column(String(7), default="", server_default="")
+    ai_alert_100_month: Mapped[str] = mapped_column(String(7), default="", server_default="")
+    # When the daily agent jobs are queued, "HH:MM" in the company's time zone.
+    agents_daily_time: Mapped[str] = mapped_column(String(5), default="06:00", server_default="06:00")
+    # Emergency stop (P6-17 item 1): every agent of the company, or the agents named in the list.
+    agents_stopped: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    agents_stopped_list: Mapped[list] = mapped_column(JSON().with_variant(JSONB(), "postgresql"), default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
 
@@ -411,6 +422,8 @@ class AuditAction:
     AGENT_PROPOSAL_EDITED = "agent_proposal_edited"          # accepted after a person changed the draft
     AGENT_PROPOSAL_REJECTED = "agent_proposal_rejected"
     AGENT_FLAG_RAISED = "agent_flag_raised"                  # an accepted internal flag
+    AGENTS_STOPPED = "agents_stopped"                        # the emergency stop (target_role "policy": "Agents")
+    AGENTS_RESTARTED = "agents_restarted"
 
 
 # audit_log.target_role of policy changes: the target is a policy scope (labelled in target_email), not an account.
@@ -1462,6 +1475,8 @@ class AgentProposal(CompanyOwned, Base):
     client_email_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     outbox_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     error: Mapped[str] = mapped_column(Text, default="", server_default="")
+    # The run had read text a person typed (P6-12): shown to the reviewer; such a run never "acts".
+    read_untrusted: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
 
 
 class MessageSource:
@@ -1490,3 +1505,110 @@ class ContactMessage(CompanyOwned, Base):
     category: Mapped[str] = mapped_column(String(20))
     source: Mapped[str] = mapped_column(String(20))
     sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+# ---------------------------------------------------------------- Phase 6 Step 5: the agent runner
+class PlatformSetting(Base):
+    """One row (id 1) of platform-wide switches, set from scripts/platform_admin.py and read by the
+    runner on every check, so a change takes effect without a restart. Not company data."""
+    __tablename__ = "platform_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    agents_off: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))  # the off switch
+    runner_paused: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))  # demo reset
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
+    updated_by: Mapped[str] = mapped_column(String(255), default="", server_default="")
+
+
+class JobStatus:
+    QUEUED = "queued"
+    RUNNING = "running"
+    DONE = "done"
+    FAILED = "failed"
+    SKIPPED = "skipped"  # stopped, or over the AI limit: logged as a run, never retried
+    ALL = (QUEUED, RUNNING, DONE, FAILED, SKIPPED)
+
+
+class AgentJob(CompanyOwned, Base):
+    """Work waiting for the runner: one agent, one company, one trigger key ("daily:2026-11-11",
+    "invoice_built:42"). The key exists once per company and agent, so a job is never queued twice."""
+    __tablename__ = "agent_jobs"
+    __table_args__ = (
+        UniqueConstraint("company_id", "agent", "key", name="uq_agent_job_key"),
+        CheckConstraint("status IN ('queued', 'running', 'done', 'failed', 'skipped')", name="ck_agent_job_status"),
+        Index("ix_agent_jobs_due", "status", "run_after"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    agent: Mapped[str] = mapped_column(String(40))
+    trigger: Mapped[str] = mapped_column(String(20))  # daily | event | manual
+    key: Mapped[str] = mapped_column(String(200))
+    payload: Mapped[dict] = mapped_column(JSON().with_variant(JSONB(), "postgresql"), default=dict)
+    status: Mapped[str] = mapped_column(String(20), default=JobStatus.QUEUED)
+    run_after: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str] = mapped_column(Text, default="", server_default="")
+    note: Mapped[str] = mapped_column(String(200), default="", server_default="")  # e.g. "made by the demo reset"
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class RunStatus:
+    RUNNING = "running"
+    DONE = "done"
+    FAILED = "failed"            # the error says why: "timed out", "provider quota reached", ...
+    STOPPED = "stopped"          # an emergency stop
+    OVER_BUDGET = "over_budget"  # the company's monthly AI limit
+    ALL = (RUNNING, DONE, FAILED, STOPPED, OVER_BUDGET)
+
+
+class AgentRun(CompanyOwned, Base):
+    """The run log (P6-14): one summary row per agent run, kept. Its tool calls are in agent_run_steps."""
+    __tablename__ = "agent_runs"
+    __table_args__ = (
+        CheckConstraint("status IN ('running', 'done', 'failed', 'stopped', 'over_budget')",
+                        name="ck_agent_run_status"),
+        Index("ix_agent_runs_company_started", "company_id", "started_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    run_id: Mapped[str] = mapped_column(String(64), unique=True)
+    job_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    agent: Mapped[str] = mapped_column(String(40))
+    agent_version: Mapped[str] = mapped_column(String(20), default="", server_default="")
+    trigger: Mapped[str] = mapped_column(String(20), default="", server_default="")
+    on_behalf_of_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    provider: Mapped[str] = mapped_column(String(40), default="", server_default="")  # who handled the data (P6-13)
+    model: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    prompt_version: Mapped[str] = mapped_column(String(40), default="", server_default="")
+    status: Mapped[str] = mapped_column(String(20), default=RunStatus.RUNNING)
+    error: Mapped[str] = mapped_column(Text, default="", server_default="")
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    model_calls: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    tokens_in: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    tokens_out: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    cost_micros: Mapped[int] = mapped_column(Integer, default=0, server_default="0")  # millionths of a US dollar
+    tool_calls: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    proposal_ids: Mapped[list] = mapped_column(JSON().with_variant(JSONB(), "postgresql"), default=list)
+    read_untrusted: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+
+
+class AgentRunStep(CompanyOwned, Base):
+    """One tool call of a run: the full trace (P6-14). Deleted after AGENT_TRACE_DAYS (default 90)."""
+    __tablename__ = "agent_run_steps"
+    __table_args__ = (
+        CheckConstraint("outcome IN ('ok', 'refused', 'error')", name="ck_agent_run_step_outcome"),
+        Index("ix_agent_run_steps_company_created", "company_id", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    run_id: Mapped[str] = mapped_column(String(64), index=True)
+    step: Mapped[int] = mapped_column(Integer)
+    tool: Mapped[str] = mapped_column(String(60))
+    input: Mapped[dict] = mapped_column(JSON().with_variant(JSONB(), "postgresql"), default=dict)
+    outcome: Mapped[str] = mapped_column(String(20))
+    error: Mapped[str] = mapped_column(Text, default="", server_default="")
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)

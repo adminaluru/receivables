@@ -22,7 +22,7 @@ class InvoiceFilter(BaseModel):
     overdue_only: bool = Field(default=False, description="Only invoices past their due date and not fully paid")
 
 
-@tool("list_invoices", kind="read", audience="admin")
+@tool("list_invoices", kind="read", audience="admin", untrusted=("partial_reason",))
 def list_invoices(ctx: AgentContext, args: InvoiceFilter) -> list[InvoiceOut]:
     """Invoices of this company, as on Billing > Invoices: client, period, number, status, totals,
     amount paid and still owed, invoice date and due date. Optionally only one client's, or only
@@ -39,7 +39,8 @@ class InvoiceId(BaseModel):
     invoice_id: int = Field(ge=1, description="The invoice's id, from list_invoices")
 
 
-@tool("get_invoice", kind="read", audience="admin")
+@tool("get_invoice", kind="read", audience="admin",
+      untrusted=("partial_reason", "reason", "text", "description"))
 def get_invoice(ctx: AgentContext, args: InvoiceId) -> InvoiceDetailOut:
     """One invoice in full: its lines, every submission to the client (with rejection reasons),
     payments applied and its history."""
@@ -79,7 +80,7 @@ class ApprovalFilter(BaseModel):
         default="open", description='One status, or "open" for everything not yet confirmed or withdrawn')
 
 
-@tool("list_client_approvals", kind="read", audience="admin")
+@tool("list_client_approvals", kind="read", audience="admin", untrusted=("note", "filename"))
 def list_client_approvals(ctx: AgentContext, args: ApprovalFilter) -> list[ClientApprovalOut]:
     """Requests to clients to confirm hours: who, which dates, the hours on each side, the status,
     and when it was requested and answered."""
@@ -87,13 +88,13 @@ def list_client_approvals(ctx: AgentContext, args: ApprovalFilter) -> list[Clien
     return client_approvals.list_approvals(ctx.db, statuses)
 
 
-@tool("timesheets_waiting", kind="read", audience="admin")
+@tool("timesheets_waiting", kind="read", audience="admin", untrusted=("admin_comment", "original_filename"))
 def timesheets_waiting(ctx: AgentContext, args: NoArgs) -> list[TimesheetReview]:
     """Timesheets submitted by employees and waiting for an admin's approval (Work > Approvals)."""
     return timesheets.review_queue(ctx.db)
 
 
-@tool("list_clients", kind="read", audience="admin")
+@tool("list_clients", kind="read", audience="admin", untrusted=("address",))
 def list_clients(ctx: AgentContext, args: NoArgs) -> list[PartyOut]:
     """Clients, prime vendors and sub-vendors of this company, with legal names and addresses."""
     return [PartyOut.model_validate(p) for p in clients.list_parties(ctx.db)]

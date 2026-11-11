@@ -94,14 +94,42 @@ def wait_for_database(present: Callable[[], bool], sleep: Callable[[float], None
             waited += 5
 
 
+def _pause_runner(paused: bool) -> None:
+    """The agent runner waits while the demo is reset (Phase 6 Step 5): a flag in the database it reads
+    on every check. Never raises: a reset must not fail because of it."""
+    try:
+        from app.services import agent_controls
+        with session_factory()() as db:
+            agent_controls.set_platform_switch(db, runner_paused=paused, by="demo reset")
+    except Exception:
+        logger.exception("Could not %s the agent runner", "pause" if paused else "resume")
+
+
+def _mark_agents_done() -> None:
+    """The reset makes the demo's ready-made proposals itself: today's daily agent jobs count as done,
+    so the runner never makes them again."""
+    try:
+        from app.agents.core import runner
+        with session_factory()() as db:
+            ids = list(db.scalars(select(Company.id).where(Company.slug.in_(seed.SEED_SLUGS))).all())
+        runner.mark_daily_done(ids, note="made by the demo reset")
+    except Exception:
+        logger.exception("Could not mark today's agent jobs as done")
+
+
 def reset_once() -> bool:
     """One reset; True when it worked. Failures are logged, never raised, so the nightly loop keeps going."""
     started = time.monotonic()
+    _pause_runner(True)
     try:
         ok = seed.main(["--reset"]) == 0
+        if ok:
+            _mark_agents_done()
     except Exception:
         logger.exception("Demo reset failed")
         return False
+    finally:
+        _pause_runner(False)
     if ok:
         write_last_reset(datetime.now(timezone.utc))
         logger.info("Demo reset done in %.0f s", time.monotonic() - started)

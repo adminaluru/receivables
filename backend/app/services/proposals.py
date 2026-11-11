@@ -202,6 +202,7 @@ def create(ctx, draft: ProposalDraft) -> AgentProposalOut:  # ctx: app.tools.Age
         party_id=draft.party_id, recipient_contact_ids=list(draft.recipient_contact_ids), subject=draft.subject,
         body=draft.body, facts=facts, evidence=[e.model_dump() for e in draft.evidence],
         on_behalf_of_id=ctx.person.id if ctx.person else None, dedupe_key=_dedupe_key(ctx.agent, draft, today),
+        read_untrusted=ctx.read_untrusted,
         status=ProposalStatus.PROPOSED, proposed_at=now, expires_at=expires)
     try:
         with db.begin_nested():
@@ -211,7 +212,8 @@ def create(ctx, draft: ProposalDraft) -> AgentProposalOut:  # ctx: app.tools.Age
         raise ProposalRefused("The same proposal was already made today") from None
 
     reaches_client = draft.action == ProposalAction.CLIENT_EMAIL
-    if level == autonomy.ACT and autonomy.may_act(draft.action, reaches_client):
+    # A run that read text a person typed may only propose (P6-12): never act on it.
+    if level == autonomy.ACT and autonomy.may_act(draft.action, reaches_client) and not ctx.read_untrusted:
         _carry_out(db, p, ctx.label, None, ctx.company_id, subject=p.subject, body=p.body, edited=False)
     else:
         db.commit()
@@ -243,7 +245,7 @@ def _refetch(actor: User, p: AgentProposal) -> None:
 
     tools = {f["tool"] for f in p.facts.values()}
     try:
-        with delegated_run(actor, p.agent, tools) as ctx:
+        with delegated_run(actor, p.agent, tools, check_stops=False) as ctx:
             for name, f in sorted(p.facts.items()):
                 now = placeholders.extract(call(ctx, f["tool"], f["args"]), f["path"])
                 if now != f["value"]:
@@ -377,5 +379,5 @@ def out(db: Session, p: AgentProposal) -> AgentProposalOut:
         evidence=list(p.evidence), status=p.status, proposed_at=as_utc(p.proposed_at),
         expires_at=as_utc(p.expires_at), decided_at=as_utc(p.decided_at) if p.decided_at else None,
         decided_by_email=p.decided_by_email, decision_reason=p.decision_reason, edited=edited,
-        applied_at=as_utc(p.applied_at) if p.applied_at else None, error=p.error)
+        applied_at=as_utc(p.applied_at) if p.applied_at else None, error=p.error, read_untrusted=p.read_untrusted)
 

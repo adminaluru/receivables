@@ -44,6 +44,8 @@ EMAIL_CATEGORY: dict[str, str] = {
     "temporary_password": TRANSACTIONAL,
     "bank_details_changed": TRANSACTIONAL,
     "lead": TRANSACTIONAL,
+    "ai_limit": TRANSACTIONAL,        # the owner: agents used 80% / 100% of the month's AI limit
+    "agents_stopped": TRANSACTIONAL,  # the owner: an admin pressed the emergency stop
 }
 
 

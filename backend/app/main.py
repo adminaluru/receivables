@@ -20,14 +20,15 @@ from app.errors import DomainError
 from app.frontend import mount_frontend
 from app.migrations import current_revision, head_revision, migrate
 from app.routers import (
-    admin, advances, agent_proposals, auth, bulk_import, client_approvals, clients, company, feed, health, inquiries,
-    invoices, leads, meta, overview, payments, policies, profile, purchase_orders, receipts, reminder_times, reports,
-    timesheets,
+    admin, advances, agent_proposals, agents, auth, bulk_import, client_approvals, clients, company, feed, health,
+    inquiries, invoices, leads, meta, overview, payments, policies, profile, purchase_orders, receipts,
+    reminder_times, reports, timesheets,
 )
 from app.security_headers import add_security_headers
 from app.startup_checks import (
     admin_password_problem, app_base_url_problem, database_login_problems, email_allowlist_problem,
 )
+from app.agents.core import runner as agent_runner
 from app.services import mail_worker, receipt_queue, users
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -108,7 +109,9 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     if resumed:
         logger.warning("Resumed reading %d receipt(s) interrupted by a restart", resumed)
     mail_worker.start()  # email retries + Thursday/Friday timesheet reminders
+    agent_runner.start()  # agent jobs; its first check catches up on missed daily and stuck jobs
     yield
+    agent_runner.stop()
     mail_worker.stop()
     if receipt_queue.stop():
         close_graph()  # only once no receipt is mid-read (closing it under the worker would fail that receipt)
@@ -161,6 +164,7 @@ app.include_router(reminder_times.router)
 app.include_router(inquiries.router)
 app.include_router(leads.router)
 app.include_router(agent_proposals.router)
+app.include_router(agents.router)
 
 
 app.include_router(health.router)

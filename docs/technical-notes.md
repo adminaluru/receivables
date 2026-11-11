@@ -359,6 +359,37 @@ Change `LLM_PROVIDER` / `LLM_MODEL` in `.env` and install that provider's packag
 python -m scripts.eval_providers --images C:\path\to\receipts --labels C:\path\to\labels.json
 ```
 
+## Agents: the runner, limits and the emergency stop (Phase 6 Step 5)
+- **Runner.** A background thread beside the mail worker (`app/agents/core/runner.py`), off with
+  `AGENT_RUNNER_ENABLED=false`. Jobs sit in `agent_jobs`, one per company + agent + trigger key, and are
+  claimed with `FOR UPDATE SKIP LOCKED`, so two app copies never run the same job. A daily job missed
+  while the app was off is queued at the next start.
+- **Time limits.** One model call: `AGENT_MODEL_CALL_SECONDS` (default 120). One job:
+  `AGENT_JOB_SECONDS` (default 600); a job over it ends "failed: timed out". A job left "running" by a
+  stopped app is ended at the next start or check, and retried only if it saved no proposal.
+- **Retries.** Only after a temporary error (a model call timing out, a dropped connection, a database
+  hiccup), never after the run saved a proposal, at most 3 tries. "Too many requests" from the provider
+  is waited out (2, 4, 8 … seconds, up to `AGENT_QUOTA_WAIT_SECONDS`), then the run stops with "provider
+  quota reached".
+- **Monthly AI limit.** Per company, in `companies.ai_monthly_limit_cents`; blank = the environment's
+  default (none on the laptop, $10 in the demo, $25 in production, or `AI_MONTHLY_LIMIT_CENTS_DEFAULT`).
+  Checked before every model call. **Overshoot rule:** a call already in progress when the limit is
+  reached may finish, so a company can go over its limit by at most one model call per job running at
+  that moment. The owner is emailed once at 80% and once at 100% each month. At the limit the run ends
+  as over_budget and no more runs start that month.
+- **Emergency stop.** Owners and admins stop every agent or one (`POST /api/company/agents/stop`); only
+  the owner restarts (`/restart`); the owner is emailed when an admin stops them. Effective before the
+  next job and between tool calls. The platform's own off switch is a database flag, no restart needed.
+- **Production data** goes only to a provider listed in `LLM_PRODUCTION_PROVIDERS` (blank = no AI calls
+  in production). Every run logs its provider and model (`agent_runs`); tool traces (`agent_run_steps`)
+  are deleted after `AGENT_TRACE_DAYS` (default 90), run summaries are kept.
+- **Commands** (from `backend`, on the server):
+  ```powershell
+  python -m scripts.platform_admin agents-off          # every company; agents-on to undo
+  python -m scripts.platform_admin agents-restart --company northwind [--agent deadline-guard]
+  python -m scripts.platform_admin ai-limit --company northwind --dollars 25   # or default; no --dollars = show
+  ```
+
 ## Known Phase 1 limits (planned for Phase 2)
 - Pilot runs on your laptop through a Cloudflare Quick Tunnel (see above); a named tunnel with a fixed URL comes next.
 - No HEIC (iPhone) or PDF receipts; images on local disk.

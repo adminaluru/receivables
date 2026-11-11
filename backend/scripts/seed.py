@@ -175,7 +175,8 @@ _SHARED_RECEIPT = ("Metro Transit", (("Monthly transit pass", 12700, Category.TR
 
 # Deleted children first; every table here has company_id (the company-owned tables of migrations 0013, 0018, 0019).
 # Children before parents: time entries point at assignments (RESTRICT), assignments at parties.
-_COMPANY_TABLES = ("payment_allocations", "payments", "invoice_events", "invoice_submissions", "invoice_line_days",
+_COMPANY_TABLES = ("agent_run_steps", "agent_runs", "agent_jobs", "agent_proposals", "contact_messages",
+                   "payment_allocations", "payments", "invoice_events", "invoice_submissions", "invoice_line_days",
                    "invoice_lines", "invoices", "invoice_number_counters", "advance_repayments", "advances", "line_items", "receipts", "timesheet_attachments", "time_entries",
                    "timesheet_submissions", "policy_versions", "assignment_bill_rates", "approval_links",
                    "client_approval_evidence", "client_approval_days", "client_approvals", "po_flag_resolutions",

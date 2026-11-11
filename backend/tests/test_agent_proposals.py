@@ -401,8 +401,7 @@ def test_a_rejection_needs_a_reason_and_is_final(client: TestClient, admin_heade
     assert sent == []
 
 
-def test_an_email_given_up_marks_the_proposal_failed(
-        client: TestClient, admin_headers: dict, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_email_given_up_marks_the_proposal_failed(client: TestClient, admin_headers: dict) -> None:
     from app import mailer
     from app.models import OutgoingEmail
     from app.services import email_outbox
@@ -412,8 +411,10 @@ def test_an_email_given_up_marks_the_proposal_failed(
     def down(*_a, **_k):
         raise ConnectionError("mail server down")
 
-    with capture_mail():
-        monkeypatch.setattr(mailer, "send", down)
+    # Swapped and put back INSIDE capture_mail: patching it with the test's own monkeypatch would put
+    # capture_mail's stand-in back at the end, and every later test would send nothing.
+    with capture_mail(), pytest.MonkeyPatch.context() as mp:
+        mp.setattr(mailer, "send", down)
         r = client.post(f"{PROPOSALS}/{p.id}/accept", headers=admin_headers, json={})
         assert r.status_code == 200 and r.json()["status"] == "accepted"  # queued: applied, retried later
         with _db() as db:
@@ -479,7 +480,7 @@ def test_old_autonomy_values_get_a_new_version_and_past_versions_never_change(cl
                 {"c": company_id, "v": version,
                  "vals": '{"agent_autonomy": {"client_email": "draft", "internal_flag": "suggest"}}'})
         with engine.begin() as conn:
-            command.upgrade(_config(conn), "0033")
+            command.upgrade(_config(conn), "head")  # 0033 converts; later migrations only add
         with engine.begin() as conn:
             if conn.dialect.name == "postgresql":
                 conn.execute(text("SELECT set_config('app.system', 'on', true)"))
