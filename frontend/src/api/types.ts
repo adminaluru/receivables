@@ -110,6 +110,10 @@ export interface AuditEntry {
   target_email: string
   target_role: Role | 'policy'
   changes: Record<string, unknown>
+  /** Set when an agent acted for a person (Phase 6). */
+  on_behalf_of_email: string
+  /** The agent run that made this entry; empty for people's own actions. */
+  run_id: string
 }
 
 export interface NewAdminAlert {

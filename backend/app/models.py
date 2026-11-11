@@ -432,6 +432,11 @@ class AuditEntry(CompanyOwned, Base):
     # The target's role when the action happened — decides who may see the entry.
     target_role: Mapped[str] = mapped_column(String(20), index=True)
     changes: Mapped[str] = mapped_column(Text, default="{}")
+    # Agent work (P6-01a, D-24 decision 2): the person a delegated agent run acted for (copied in as
+    # plain text like the actor), and the run that made the change. Blank for people's own actions.
+    on_behalf_of_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    on_behalf_of_email: Mapped[str] = mapped_column(String(255), default="", server_default="")
+    run_id: Mapped[str] = mapped_column(String(64), default="", server_default="", index=True)
 
 
 class LoginFailure(Base):

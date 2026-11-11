@@ -204,6 +204,8 @@ class AuditEntryOut(BaseModel):
     target_email: str
     target_role: str
     changes: dict
+    on_behalf_of_email: str = ""  # agent work (P6-01a): the person a delegated run acted for
+    run_id: str = ""              # agent work: the run that made the change
 
 
 class NewAdminAlert(BaseModel):
