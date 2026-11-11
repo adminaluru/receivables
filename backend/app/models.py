@@ -3,7 +3,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 
 from sqlalchemy import (
-    JSON, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, func,
+    JSON, BigInteger, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, func,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -111,7 +111,8 @@ class CompanyOwned:
 
 class PlatformAdmin(Base):
     """Runs the platform (creates companies and their owners). Not tied to any company and never in
-    the users table. No web sign-in yet: managed with scripts/platform_admin.py."""
+    the users table. Managed with scripts/platform_admin.py; signs in on the platform address
+    (P7-06a) with a password AND an authenticator code."""
     __tablename__ = "platform_admins"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -121,6 +122,39 @@ class PlatformAdmin(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     token_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    # The authenticator secret, encrypted with PLATFORM_TOTP_KEY ("" = not set up: no web sign-in).
+    totp_secret_encrypted: Mapped[str] = mapped_column(Text, default="", server_default="")
+    # The 30-second time step of the last code accepted: a code is never accepted twice.
+    totp_last_step: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+
+
+class PlatformSession(Base):
+    """One signed-in browser on the platform address. The cookie holds a random token; only its
+    SHA-256 hash is stored. Ends after PLATFORM_IDLE_MINUTES without a user action, after
+    PLATFORM_SESSION_HOURS in all, at sign-out, or when the admin is deactivated."""
+    __tablename__ = "platform_sessions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    admin_id: Mapped[int] = mapped_column(ForeignKey("platform_admins.id", ondelete="CASCADE"), index=True)
+    token_version: Mapped[int] = mapped_column(Integer, default=0)  # the admin's at sign-in
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    last_active_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    ip: Mapped[str] = mapped_column(String(64), default="")
+
+
+class PlatformAuditEntry(Base):
+    """Every platform sign-in, failed try, sign-out and action. The app's database login may only add
+    and read rows (migration 0035): never change or delete one."""
+    __tablename__ = "platform_audit"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
+    admin_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    admin_email: Mapped[str] = mapped_column(String(255), default="")  # "" for an unknown email
+    action: Mapped[str] = mapped_column(String(40))
+    detail: Mapped[dict] = mapped_column(JSON().with_variant(JSONB(), "postgresql"), default=dict)
+    ip: Mapped[str] = mapped_column(String(64), default="")
 
 
 class ReceiptStatus:

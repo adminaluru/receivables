@@ -225,6 +225,32 @@ _TEMP_PASSWORD_EMAILS = {
 PLATFORM_TEAM = f"The {PRODUCT_NAME} team"  # `by` for passwords issued by the platform (server scripts)
 
 
+def temporary_password_message(db: Session, user: User, issued_by: str, password: str, expires_at: datetime,
+                               reason: str) -> tuple[str, str]:
+    """(subject, body) of the email giving `user` their temporary password. `db` is scoped to the
+    user's company."""
+    company = CompanyRepository(db).get(user.company_id)
+    names = {"by": issued_by, "product": PRODUCT_NAME,
+             "company": (company.display_name or company.name) if company else ""}
+    subject, happened, tell = (part.format(**names) for part in _TEMP_PASSWORD_EMAILS[reason])
+    link = _link("/signin")
+    lines = [
+        f"Hi {_name(user)},",
+        "",
+        happened,
+        "",
+        f"Email: {user.email}",
+        f"Temporary password: {password}",
+        "",
+        f"It expires {as_utc(expires_at):%b %d, %Y at %H:%M} UTC. When you first sign in with it you'll "
+        "choose your own password.",
+        f"Sign in: {link}" if link else f"Sign in to {PRODUCT_NAME} with your email and this password.",
+        "",
+        f"If you didn't expect this email, tell {tell}.",
+    ]
+    return subject, "\n".join(lines)
+
+
 def temporary_password(user_id: int, issued_by: str, password: str, expires_at: datetime, reason: str) -> bool:
     """Email an admin or owner the temporary password they were just given (`reason`: a key of
     _TEMP_PASSWORD_EMAILS). It is never shown to whoever issued it, and the outbox forgets the email's
@@ -233,26 +259,8 @@ def temporary_password(user_id: int, issued_by: str, password: str, expires_at: 
     with _session_for(user_id) as (db, user):
         if user is None:
             return False
-        company = CompanyRepository(db).get(user.company_id)
-        names = {"by": issued_by, "product": PRODUCT_NAME,
-                 "company": (company.display_name or company.name) if company else ""}
-        subject, happened, tell = (part.format(**names) for part in _TEMP_PASSWORD_EMAILS[reason])
-        link = _link("/signin")
-        lines = [
-            f"Hi {_name(user)},",
-            "",
-            happened,
-            "",
-            f"Email: {user.email}",
-            f"Temporary password: {password}",
-            "",
-            f"It expires {as_utc(expires_at):%b %d, %Y at %H:%M} UTC. When you first sign in with it you'll "
-            "choose your own password.",
-            f"Sign in: {link}" if link else f"Sign in to {PRODUCT_NAME} with your email and this password.",
-            "",
-            f"If you didn't expect this email, tell {tell}.",
-        ]
-        return email_outbox.queue_and_send([user.email], subject, "\n".join(lines), "temporary_password",
+        subject, body = temporary_password_message(db, user, issued_by, password, expires_at, reason)
+        return email_outbox.queue_and_send([user.email], subject, body, "temporary_password",
                                            company_id=user.company_id, contains_secret=True)
 
 

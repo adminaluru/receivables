@@ -40,7 +40,8 @@ def _now() -> datetime:
 
 def queue(to: list[str], subject: str, body: str, kind: str, *, company_id: int | None,
           contains_secret: bool = False, reply_to: str = "", cc: list[str] | None = None,
-          bcc: list[str] | None = None, attachment_key: str = "", attachment_name: str = "") -> int | None:
+          bcc: list[str] | None = None, attachment_key: str = "", attachment_name: str = "",
+          db: Session | None = None) -> int | None:
     """Save the email for sending. None (and nothing saved) when SMTP isn't configured.
     `company_id`: the company the email is about (None only for platform emails).
     `contains_secret`: the body holds a temporary password; it is wiped once sent or given up.
@@ -48,18 +49,24 @@ def queue(to: list[str], subject: str, body: str, kind: str, *, company_id: int 
     `cc` / `bcc`: copies (client-facing email); BCC never shows in a header.
     `attachment_key` / `attachment_name`: a stored file sent with it (an invoice's PDF), read at
     each attempt, so the exact stored file goes out.
-    `kind` must be tagged chasing or transactional (app/email_kinds.py): an untagged kind is refused."""
+    `kind` must be tagged chasing or transactional (app/email_kinds.py): an untagged kind is refused.
+    `db`: stage it in the caller's transaction (the caller commits; the id is known after a flush)
+    instead of saving it in a session of its own. The mail worker sends it."""
     category = email_kinds.category(kind)  # raises before anything is saved
     if not to or not mailer.is_configured():
         return None
-    with session_factory()() as db:
-        email = EmailOutboxRepository(db).add(OutgoingEmail(
-            company_id=company_id, kind=kind, category=category, to_addresses=", ".join(to), subject=subject, body=body,
-            reply_to=reply_to, contains_secret=contains_secret, status=OutboxStatus.PENDING, next_attempt_at=_now(),
-            cc_addresses=", ".join(cc or []), bcc_addresses=", ".join(bcc or []),
-            attachment_key=attachment_key, attachment_name=attachment_name,
-        ))
+    email = OutgoingEmail(
+        company_id=company_id, kind=kind, category=category, to_addresses=", ".join(to), subject=subject, body=body,
+        reply_to=reply_to, contains_secret=contains_secret, status=OutboxStatus.PENDING, next_attempt_at=_now(),
+        cc_addresses=", ".join(cc or []), bcc_addresses=", ".join(bcc or []),
+        attachment_key=attachment_key, attachment_name=attachment_name,
+    )
+    if db is not None:
+        db.add(email)
+        db.flush()
         return email.id
+    with session_factory()() as own:
+        return EmailOutboxRepository(own).add(email).id
 
 
 def _split(addresses: str) -> list[str]:

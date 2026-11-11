@@ -21,9 +21,10 @@ from app.frontend import mount_frontend
 from app.migrations import current_revision, head_revision, migrate
 from app.routers import (
     admin, advances, agent_proposals, agents, auth, bulk_import, client_approvals, clients, company, feed, health,
-    inquiries, invoices, leads, meta, overview, payments, policies, profile, purchase_orders, receipts,
+    inquiries, invoices, leads, meta, overview, payments, platform, policies, profile, purchase_orders, receipts,
     reminder_times, reports, timesheets,
 )
+from app.platform import hosts as platform_hosts
 from app.security_headers import add_security_headers
 from app.startup_checks import (
     admin_password_problem, app_base_url_problem, database_login_problems, email_allowlist_problem,
@@ -71,6 +72,11 @@ def _startup_checks() -> None:
         logger.warning("SMTP_STARTTLS=false: email to %s is sent unencrypted. Only for a local mail catcher.",
                        s.smtp_host)
     logger.info("LLM provider=%s model=%s", s.llm_provider, s.llm_model)
+    problem = s.platform_signin_problem
+    if problem:
+        logger.info("Platform admin web sign-in: off (%s)", problem)
+    else:
+        logger.info("Platform admin web sign-in: on, at %s only", s.platform_hostname)
 
 
 def bootstrap_default_owner() -> None:
@@ -132,7 +138,17 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["Authorization", "Content-Type"],
 )
-add_security_headers(app)
+
+
+@app.middleware("http")
+async def separate_addresses(request: Request, call_next):  # noqa: ANN001, ANN201
+    """The platform answers only on PLATFORM_HOST and the company API never does (platform/hosts.py)."""
+    if platform_hosts.refused(request):
+        return JSONResponse(status_code=404, content={"detail": "Not Found"})
+    return await call_next(request)
+
+
+add_security_headers(app)  # added last = outermost: the 404s above get the headers too
 
 
 @app.exception_handler(DomainError)
@@ -165,6 +181,7 @@ app.include_router(inquiries.router)
 app.include_router(leads.router)
 app.include_router(agent_proposals.router)
 app.include_router(agents.router)
+app.include_router(platform.router)
 
 
 app.include_router(health.router)

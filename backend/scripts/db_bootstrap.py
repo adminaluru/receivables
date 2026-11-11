@@ -12,10 +12,12 @@ Normally it runs inside the migrate step (python -m scripts.migrate). Safe to ru
   silently overwrite or rotate it; changing it is a deliberate --reset-app-password. The password is
   sent as a SCRAM-SHA-256 verifier (like psql's \\password), never as plain text the server could log.
 * Rights: read and write rows on every table, and use every sequence — except the leads tables, which
-  keep migration 0017's narrower rights (the app may only add a lead, never read one). Default
+  keep migration 0017's narrower rights (the app may only add a lead, never read one), and
+  platform_audit (migration 0035: add and read only). It may run the platform functions of 0035. Default
   privileges for the admin login (whichever role it is: not hard-coded to "postgres") cover the tables
   and sequences future migrations create.
-* Checks: the login exists, can't skip row-level security, owns nothing, has the leads rights exactly,
+* Checks: the login exists, can't skip row-level security, owns nothing, has the leads and
+  platform_audit rights exactly, may run the platform functions,
   and every company table has row-level security enabled AND forced.
 Works with an admin that is not a superuser but has CREATEROLE and owns the tables (Azure Flexible).
 """
@@ -36,7 +38,11 @@ _ROLE_NAME = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 _ROW_RIGHTS = "SELECT, INSERT, UPDATE, DELETE"
 _SEQUENCE_RIGHTS = "USAGE, SELECT, UPDATE"
 # Narrower than "read and write rows" (migration 0017), re-applied after every blanket grant.
-NARROW = {"leads": "INSERT", "lead_rate_limits": "SELECT, INSERT, DELETE"}
+NARROW = {"leads": "INSERT", "lead_rate_limits": "SELECT, INSERT, DELETE",
+          "platform_audit": "SELECT, INSERT"}  # migration 0035: the platform trail is never changed
+# The platform pages' only way across companies (migration 0035): the app login may run them.
+PLATFORM_FUNCTIONS = ("platform_company_list()", "platform_health()", "platform_email_taken(text)",
+                      "platform_slug_taken(text)")
 
 
 def scram_sha256(password: str, iterations: int = 4096) -> str:
@@ -96,6 +102,9 @@ def grant(conn: Connection, app: str, database: str) -> None:
         conn.exec_driver_sql(f"GRANT {rights} ON {table} TO {role}")
         conn.exec_driver_sql(f"REVOKE ALL ON SEQUENCE {table}_id_seq FROM {role}")
         conn.exec_driver_sql(f"GRANT USAGE ON SEQUENCE {table}_id_seq TO {role}")
+    for signature in PLATFORM_FUNCTIONS:
+        if conn.execute(text("SELECT to_regprocedure(:f)"), {"f": signature}).scalar() is not None:
+            conn.exec_driver_sql(f"GRANT EXECUTE ON FUNCTION {signature} TO {role}")
 
 
 def _company_tables() -> list[str]:
@@ -136,6 +145,12 @@ def check(conn: Connection, app: str) -> list[str]:
                                {"n": app, "t": f"public.{table}", "r": right}).scalar()
             if has != (right in allowed):
                 problems.append(f"the app's login {'has' if has else 'lacks'} {right} on {table}")
+    for signature in PLATFORM_FUNCTIONS:
+        if conn.execute(text("SELECT to_regprocedure(:f)"), {"f": signature}).scalar() is None:
+            continue
+        if not conn.execute(text("SELECT has_function_privilege(:n, :f, 'EXECUTE')"),
+                            {"n": app, "f": signature}).scalar():
+            problems.append(f"the app's login can't run {signature}")
     return problems
 
 

@@ -389,6 +389,60 @@ python -m scripts.eval_providers --images C:\path\to\receipts --labels C:\path\t
   python -m scripts.platform_admin agents-restart --company northwind [--agent deadline-guard]
   python -m scripts.platform_admin ai-limit --company northwind --dollars 25   # or default; no --dollars = show
   ```
+  The platform page (below) sets the AI limit too.
+
+## Platform admin web sign-in (P7-06a, D-26)
+- **Where.** Only on `PLATFORM_HOST` (laptop: `admin.localhost`, production: e.g. `admin.hourwisely.com`).
+  `/api/platform/*` answers nowhere else, and the company API never answers there (both 404; only
+  `/api/health` is shared). Off, always, when `APP_ENV=demo`, and off while `PLATFORM_HOST` or
+  `PLATFORM_TOTP_KEY` is missing or the key is invalid (the start-up log says which).
+- **Laptop.** In `backend/.env`: `PLATFORM_HOST=admin.localhost` and `PLATFORM_TOTP_KEY=<a Fernet key>`.
+  With `npm run dev`, open `http://admin.localhost:5173`; with the built page, `http://admin.localhost:8000`.
+  Browsers send every `*.localhost` address to your own computer, so nothing else needs setting up.
+- **Sign-in.** Email, password and the 6-digit authenticator code, all three at once. Any wrong part:
+  the same "Incorrect email, password or code", and a failed try (5 lock the account for 15 minutes, 20
+  lock the network address). A code is never accepted twice. There is no password reset by email.
+- **Session.** The `hw_platform` cookie (HttpOnly, SameSite=Strict, host-only, `Path=/api/platform`,
+  Secure outside the laptop). It ends after 30 minutes without a user action (the page's automatic
+  refresh of the health tiles sends `X-Hw-Background: 1` and doesn't count), after 12 hours in all, at
+  sign-out, and on the next request after the admin is deactivated, signed out everywhere, has their
+  password reset or their authenticator set up again. Every change must come from the platform page
+  itself (Origin check).
+- **Never every company at once.** Platform requests run outside any company and can never turn on the
+  every-company mode (`tenancy.mark_platform`: trying is an error). Cross-company numbers come only from
+  the database functions of migration 0035 (`platform_company_list`, `platform_health`,
+  `platform_email_taken`, `platform_slug_taken`), which return counts, totals and the agreed fields.
+  Add a company and the AI limit work inside that one company only.
+- **Audit.** `platform_audit` records every sign-in, failed or blocked try, sign-out, ended session,
+  Add a company, AI limit change and command below. The app's database login can only add and read
+  rows, never change or delete them.
+- **Commands** (from `backend`, on the server; the command line is the backup way in):
+  ```powershell
+  python -m scripts.platform_admin create --email you@example.com --name "Your Name"
+  python -m scripts.platform_admin totp-setup --email you@example.com     # QR code + key, shown once
+  python -m scripts.platform_admin unlock --email you@example.com         # after too many wrong tries
+  python -m scripts.platform_admin reset-password --email you@example.com
+  python -m scripts.platform_admin sign-out-all --email you@example.com
+  python -m scripts.platform_admin deactivate --email someone@example.com # never the last active one
+  python -m scripts.platform_admin activate --email someone@example.com
+  python -m scripts.platform_admin list
+  ```
+- **Lost or new phone.** On the server, run `totp-setup` again for that admin and scan the new QR code
+  (or type the key it prints). The old phone's codes stop working at once and every session of that
+  admin ends. If the QR code doesn't show properly in the terminal, type the key instead. If
+  `PLATFORM_TOTP_KEY` itself is lost or changed, nobody's code can be checked: set a new key and run
+  `totp-setup` for every platform admin.
+- **Cloudflare Access (plan, not built).** Put Cloudflare Access in front of `admin.hourwisely.com`,
+  allowing only the owner's email. **Access protects the platform only if the server can be reached
+  solely through the Cloudflare Tunnel**: anyone who reaches the server directly skips Access. Steps:
+  1. On the Azure VM, check for open ports: the network security group's inbound rules, `ss -tlnp` on
+     the VM, and a port scan from outside (e.g. `nmap` against the VM's public IP).
+  2. Close everything except what the tunnel needs (cloudflared only connects outwards; no inbound
+     port is required). SSH only from your own IP, or through Azure Bastion.
+  3. Create the Access application for `admin.hourwisely.com` with a policy allowing only the
+     owner's email.
+  4. Re-check step 1 after every infrastructure change.
+  Access is an extra lock in front: the app's own two-step sign-in stays required either way.
 
 ## Known Phase 1 limits (planned for Phase 2)
 - Pilot runs on your laptop through a Cloudflare Quick Tunnel (see above); a named tunnel with a fixed URL comes next.

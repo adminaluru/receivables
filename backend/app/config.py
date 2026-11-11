@@ -150,6 +150,16 @@ class Settings(BaseSettings):
     # Fernet key that encrypts the company's bank details for invoices (services/bank_details.py).
     # Empty: bank details can't be saved. Moves to the secrets manager in P4-05.
     invoice_bank_key: str = ""
+    # --- Platform admin web sign-in (P7-06a, D-26) ---
+    # The address the platform pages answer on (laptop: admin.localhost; production:
+    # admin.hourwisely.com). Its own session cookie; the company app never answers there, and the
+    # platform never answers anywhere else. Blank = no platform sign-in.
+    platform_host: str = ""
+    # Fernet key that encrypts each platform admin's authenticator secret. Blank = no platform sign-in.
+    # Losing it means every authenticator is set up again (scripts/platform_admin.py totp-setup).
+    platform_totp_key: str = ""
+    platform_idle_minutes: int = Field(default=30, ge=1, le=240)
+    platform_session_hours: int = Field(default=12, ge=1, le=72)
 
     # Address people use to open the app (e.g. https://receivables.example.com), for links in
     # emails. Blank = emails are sent without links.
@@ -187,6 +197,26 @@ class Settings(BaseSettings):
     @property
     def is_demo(self) -> bool:
         return self.app_env == "demo"
+
+    @property
+    def platform_signin_problem(self) -> str | None:
+        """Why the platform sign-in is off, or None when it is on. Off in the demo, always."""
+        if self.is_demo:
+            return "the demo has no platform sign-in"
+        if not self.platform_host.strip():
+            return "PLATFORM_HOST is not set"
+        if not self.platform_totp_key.strip():
+            return "PLATFORM_TOTP_KEY is not set"
+        try:
+            from cryptography.fernet import Fernet
+            Fernet(self.platform_totp_key.strip().encode())
+        except (ValueError, TypeError):
+            return "PLATFORM_TOTP_KEY is not a valid key"
+        return None
+
+    @property
+    def platform_hostname(self) -> str:
+        return self.platform_host.strip().lower().split(":")[0]
 
     @property
     def migrate_at_startup(self) -> bool:
