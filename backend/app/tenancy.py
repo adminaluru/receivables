@@ -33,6 +33,7 @@ from app.models import CompanyOwned
 _COMPANY = "company_id"
 _UNSCOPED = "unscoped"
 _REQUEST = "request"
+_PLATFORM = "platform"
 
 
 class NoCompanyScope(RuntimeError):
@@ -43,10 +44,27 @@ class CrossCompanyWrite(RuntimeError):
     """A scoped session tried to write a row belonging to another company."""
 
 
+class PlatformSystemMode(RuntimeError):
+    """A platform web request tried to turn on the "every company" mode (app.system). Never allowed:
+    the platform sees across companies only through the database functions of migration 0035."""
+
+
 def mark_request(db: Session) -> None:
     """A request session: company data is off limits until it is scoped."""
     db.info[_REQUEST] = True
     _resync(db)
+
+
+def mark_platform(db: Session) -> None:
+    """A platform web request (P7-06a): a request session that may never see every company. It may be
+    scoped to ONE company (Add a company, the AI limit); `unscoped` raises."""
+    db.info[_REQUEST] = True
+    db.info[_PLATFORM] = True
+    _resync(db)
+
+
+def is_platform(db: Session) -> bool:
+    return bool(db.info.get(_PLATFORM))
 
 
 def scope_to_company(db: Session, company_id: int) -> None:
@@ -60,7 +78,10 @@ def company_of(db: Session) -> int | None:
 
 @contextmanager
 def unscoped(db: Session) -> Iterator[Session]:
-    """Look across companies for the duration (sign-in lookups only). Writes stay guarded."""
+    """Look across companies for the duration (sign-in lookups only). Writes stay guarded.
+    Never on a platform request."""
+    if db.info.get(_PLATFORM):
+        raise PlatformSystemMode("A platform request may not look across companies")
     previous = db.info.get(_UNSCOPED, False)
     db.info[_UNSCOPED] = True
     _resync(db)
@@ -76,6 +97,8 @@ def _database_scope(info: dict) -> tuple[str, str]:
     """(app.company_id, app.system) for a session's current scope."""
     company_id = info.get(_COMPANY)
     system = info.get(_UNSCOPED) or (company_id is None and not info.get(_REQUEST))
+    if system and info.get(_PLATFORM):
+        raise PlatformSystemMode("A platform request may not turn on the every-company mode")
     return ("" if company_id is None else str(company_id)), ("on" if system else "off")
 
 

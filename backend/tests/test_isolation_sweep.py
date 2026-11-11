@@ -71,6 +71,14 @@ OWN_DATA = {
     ("GET", "/api/public/approvals/{token}"), ("POST", "/api/public/approvals/{token}/approve"),
     ("POST", "/api/public/approvals/{token}/request-changes"),
 }
+# The platform pages (P7-06a): no company sign-in works there and they answer only on PLATFORM_HOST
+# (404 on every company address). Their own sweep, the allowed fields of every response and the
+# every-company mode staying off, are in test_platform_signin.py.
+PLATFORM_ROUTES = {
+    ("POST", "/api/platform/sign-in"), ("POST", "/api/platform/sign-out"), ("GET", "/api/platform/me"),
+    ("GET", "/api/platform/companies"), ("POST", "/api/platform/companies"),
+    ("PUT", "/api/platform/companies/{company_id}/ai-limit"), ("GET", "/api/platform/health"),
+}
 
 
 def _routes() -> list[tuple[str, str, dict]]:
@@ -81,7 +89,7 @@ def _routes() -> list[tuple[str, str, dict]]:
 def test_every_route_is_classified(client: TestClient) -> None:
     routes = {(m, p) for m, p, _ in _routes()}
     classified = {(m, p) for m, p in routes if ID_PARAM.search(p)} | BODY_OR_QUERY_ID | OWN_DATA \
-        | {("GET", p) for p in LIST_ROUTES}
+        | {("GET", p) for p in LIST_ROUTES} | PLATFORM_ROUTES
     assert routes - classified == set(), "classify these routes in test_isolation_sweep.py"
     assert classified - routes == set(), "these classified routes no longer exist"
 
@@ -313,7 +321,8 @@ def _call(client: TestClient, method: str, path: str, op: dict, w: World, header
 @pytest.mark.parametrize("actor", ["owner", "admin", "user"])
 def test_another_companys_ids_are_never_found(client: TestClient, world: World, actor: str) -> None:
     before = _company_fingerprint(world.bp)
-    swept = [(m, p, op) for m, p, op in _routes() if ID_PARAM.search(p) or (m, p) in BODY_OR_QUERY_ID]
+    swept = [(m, p, op) for m, p, op in _routes()
+             if (m, p) not in PLATFORM_ROUTES and (ID_PARAM.search(p) or (m, p) in BODY_OR_QUERY_ID)]
     problems = []
     for method, path, op in swept:
         r = _call(client, method, path, op, world, world.actors[actor])

@@ -8,7 +8,7 @@ import os
 from os import PathLike
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.responses import Response
@@ -41,8 +41,10 @@ def mount_frontend(app: FastAPI, dist: Path) -> None:
     if (dist / "assets").is_dir():
         app.mount("/assets", _HashedAssets(directory=dist / "assets"), name="assets")
 
+    platform_page = dist / "platform.html"
+
     @app.get("/{path:path}", include_in_schema=False)
-    def spa(path: str) -> FileResponse:
+    def spa(path: str, request: Request) -> FileResponse:
         # Unknown API paths stay real 404s instead of returning the web page; so do the API docs'
         # addresses when the docs are off (main.api_docs), so nobody mistakes a 200 for open docs.
         if path == "api" or path.startswith("api/") or path in _API_DOCS:
@@ -51,5 +53,13 @@ def mount_frontend(app: FastAPI, dist: Path) -> None:
         # Top-level files from public/ (favicon.svg, ...); never anything outside dist.
         if path and candidate.is_relative_to(dist) and candidate.is_file():
             return FileResponse(candidate, headers=_IMMUTABLE if path.startswith("assets/") else _NO_CACHE)
+        # On the platform address every page is the platform page (P7-06a), never the company app;
+        # with the platform sign-in off (the demo) there is nothing there.
+        from app.platform import hosts
+        if hosts.on_platform_host(request):
+            from app.config import get_settings
+            if get_settings().platform_signin_problem is not None or not platform_page.is_file():
+                raise HTTPException(status_code=404, detail="Not Found")
+            return FileResponse(platform_page, headers=_NO_CACHE)
         # Every other path is a page of the single-page app (/receipts/12, /admin/activity, ...).
         return FileResponse(index, headers=_NO_CACHE)

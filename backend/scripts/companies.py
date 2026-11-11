@@ -1,5 +1,5 @@
 """Companies — run ONLY on the server, from the backend folder. There is no API for this yet (the
-platform UI comes later).
+platform page, P7-06a, does the same).
 
     python -m scripts.companies create --name "Acme Inc" --slug acme \\
             --owner-email jo@acme.com --owner-name "Jo Smith" --by you@platform.com
@@ -15,25 +15,21 @@ must not belong to any account in any company (one email = one account).
 """
 import argparse
 import logging
-import re
 import sys
 
 from sqlalchemy import select
 
-from app import mailer
 from app.db import session_factory, use_admin_login
-from app.models import AuditAction, Company, CompanyStatus, PlatformAdmin, Role, User
-from app.repositories.companies import CompanyRepository
+from app.errors import InvalidInput
+from app.models import Company, PlatformAdmin
+from app.platform import companies as platform_companies
 from app.repositories.users import UserRepository
-from app.services import audit, notifications
-from app.services.users import issue_temp_password, normalise_email
+from app.services import email_outbox
+from app.services.users import normalise_email
 
 logger = logging.getLogger("companies")
 
-# Lowercase letters and digits, hyphens between them: "acme", "acme-inc".
-_SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
-_SLUG_MAX = 60
-NO_EMAIL = "Email isn't set up (SMTP_* in .env), so the owner's temporary password can't be sent."
+NO_EMAIL = platform_companies.NO_EMAIL
 
 
 def _active_platform_admin(db, email: str) -> PlatformAdmin | None:  # noqa: ANN001
@@ -42,45 +38,23 @@ def _active_platform_admin(db, email: str) -> PlatformAdmin | None:  # noqa: ANN
 
 
 def create(name: str, slug: str, owner_email: str, owner_name: str, by: str) -> int:
-    name, slug, email = name.strip(), slug.strip().lower(), normalise_email(owner_email)
-    if not name:
-        print("Enter the company's name.")
-        return 1
-    if not _SLUG.fullmatch(slug) or len(slug) > _SLUG_MAX:
-        print("The slug must be lowercase letters and digits, with hyphens between them (e.g. acme or acme-inc).")
-        return 1
-    if "@" not in email:
-        print("Enter a valid email address for the owner.")
-        return 1
-    if not mailer.is_configured():
-        print(NO_EMAIL + " Nothing was created.")
-        return 1
+    """The same code as the platform page's Add a company (app/platform/companies.py); the email is
+    then sent straight away (the mail worker retries it if that fails)."""
     with session_factory()() as db:
         admin = _active_platform_admin(db, by)
         if admin is None:
             print(f"{by} is not an active platform admin (see scripts/platform_admin.py).")
             return 1
-        companies, users = CompanyRepository(db), UserRepository(db)
-        if companies.get_by_slug(slug) is not None:
-            print(f"Another company already has the slug {slug!r}.")
+        try:
+            created = platform_companies.add_company(db, name=name, slug=slug, owner_email=owner_email,
+                                                     owner_name=owner_name, admin=admin, ip="command line")
+        except InvalidInput as exc:
+            print(exc.message)
             return 1
-        if users.get_by_email(email) is not None:
-            print(f"{email} already has an account (one email = one account, across all companies).")
-            return 1
-        company = companies.stage(Company(name=name, slug=slug, status=CompanyStatus.ACTIVE, display_name=name,
-                                          logo_path="", primary_color="", email_sender_name=name))
-        owner = users.stage(User(company_id=company.id, email=email, full_name=owner_name.strip(), role=Role.OWNER,
-                                 password_hash="!", token_version=0))
-        issued = issue_temp_password(owner)
-        audit.record(db, f"platform admin {admin.email}", AuditAction.CREATED, owner,
-                     {"company": name, "email": email, "full_name": owner.full_name, "role": Role.OWNER,
-                      "temporary_password_expires_at": issued.expires_at})
-        users.save()
-        owner_id = owner.id
-    logger.warning("Company %s (%s) created by platform admin %s; owner %s", slug, name, admin.email, email)
-    sent = notifications.temporary_password(owner_id, notifications.PLATFORM_TEAM, issued.password,
-                                            issued.expires_at, "company_created")
-    print(f"Done. {name} ({slug}) is created and {email} is its owner.")
+    slug, email = slug.strip().lower(), normalise_email(owner_email)
+    logger.warning("Company %s (%s) created by platform admin %s; owner %s", slug, name.strip(), admin.email, email)
+    sent = created.email_id is not None and email_outbox.deliver(created.email_id)
+    print(f"Done. {name.strip()} ({slug}) is created and {email} is its owner.")
     print(f"Their temporary password was emailed to {email}." if sent else
           f"The email to {email} couldn't go out yet; it is queued and the mail worker retries it.")
     return 0

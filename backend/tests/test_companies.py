@@ -309,7 +309,7 @@ def test_platform_admin_script(client: TestClient, capsys: pytest.CaptureFixture
         admin = db.scalar(select(PlatformAdmin))
         assert (admin.email, admin.is_active, admin.token_version) == ("me@platform.example", True, 1)
         assert db.scalar(select(User).where(User.email == "me@platform.example")) is None  # not in any company
-    # no web sign-in for platform admins yet
+    # platform admins never sign in to the company app (theirs is on the platform address)
     r = client.post("/api/auth/login", json={"email": "me@platform.example", "password": "platform-pass-2"})
     assert r.status_code == 401
 
