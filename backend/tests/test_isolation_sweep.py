@@ -34,7 +34,7 @@ LIST_ROUTES = {
     "/api/admin/purchase-orders", "/api/admin/client-approvals", "/api/admin/client-approvals/to-request",
     "/api/receipts/billing-options", "/api/admin/billable-expenses", "/api/admin/invoices",
     "/api/admin/invoices/to-build", "/api/company/billing", "/api/admin/payments", "/api/admin/aging/receivables",
-    "/api/admin/aging/unbilled", "/api/admin/agent-proposals",
+    "/api/admin/aging/unbilled", "/api/admin/agent-proposals", "/api/company/agents",
 }
 # Routes that take another record's id in the BODY or QUERY (swept like path ids).
 BODY_OR_QUERY_ID = {("POST", "/api/admin/advances"), ("GET", "/api/admin/advances"),
@@ -65,6 +65,8 @@ OWN_DATA = {
     ("GET", "/api/admin/import/template"), ("POST", "/api/admin/import/preview"), ("POST", "/api/admin/import/confirm"),
     # The caller's own company's reminder times (test_reminder_times.py::test_a_company_only_ever_changes_its_own_reminder_times).
     ("GET", "/api/admin/reminder-times"), ("PUT", "/api/admin/reminder-times"),
+    # The caller's own company's agents: stop and restart name an agent, never a record or company.
+    ("POST", "/api/company/agents/stop"), ("POST", "/api/company/agents/restart"),
     # The one-click approval page: no sign-in; the link's random token is the only key (unknown → 404).
     ("GET", "/api/public/approvals/{token}"), ("POST", "/api/public/approvals/{token}/approve"),
     ("POST", "/api/public/approvals/{token}/request-changes"),
@@ -195,7 +197,8 @@ def _company_fingerprint(company_id: int) -> list[tuple]:
               "invoices": "id, status, number, total_cents", "invoice_lines": "id, amount_cents",
               "invoice_submissions": "id, outcome", "payments": "id, status, amount_cents, void_requested_at",
               "payment_allocations": "id, status, amount_cents, removal_requested_at",
-              "agent_proposals": "id, status, decided_by_email, applied_at", "contact_messages": "id, contact_id"}
+              "agent_proposals": "id, status, decided_by_email, applied_at", "contact_messages": "id, contact_id",
+              "agent_jobs": "id, status", "agent_runs": "id, status", "agent_run_steps": "id"}
     with session_factory()() as db:
         return [(t, *row) for t, cols in tables.items()
                 for row in db.execute(text(f"SELECT {cols} FROM {t} WHERE company_id = :c ORDER BY 1"),

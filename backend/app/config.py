@@ -221,6 +221,40 @@ class Settings(BaseSettings):
     llm_max_retries: int = 2
     ollama_base_url: str = "http://localhost:11434"
 
+    # --- Agents (Phase 6 Step 5, P6-01c + P6-14) ---
+    # The agent runner: a background thread that runs agent jobs (off in the tests, which call it directly).
+    agent_runner_enabled: bool = True
+    agent_runner_check_seconds: int = Field(default=15, ge=1, le=3600)
+    # Time limits: one model call, and one whole job. A job over its limit ends "failed: timed out".
+    agent_model_call_seconds: int = Field(default=120, ge=1, le=3600)
+    agent_job_seconds: int = Field(default=600, ge=5, le=86400)
+    # "Too many requests" from the model provider: wait 2, 4, 8 … seconds, at most this long in all,
+    # then stop the run with "provider quota reached".
+    agent_quota_wait_seconds: int = Field(default=60, ge=0, le=3600)
+    # Full tool traces are deleted after this many days; run summaries are kept.
+    agent_trace_days: int = Field(default=90, ge=1, le=3650)
+    # Monthly AI cost limit per company, in US cents, unless the company has its own (set with
+    # scripts/platform_admin.py). Blank = by environment: none on the laptop, $10 in the demo, $25 in production.
+    ai_monthly_limit_cents_default: int | None = None
+    # Price of the agents' text model, in US dollars per million tokens (0 for Ollama and mock).
+    llm_price_input_per_mtok: float = Field(default=0.0, ge=0)
+    llm_price_output_per_mtok: float = Field(default=0.0, ge=0)
+    # Production only: the model providers allowed to receive real company data (D1). Comma-separated;
+    # blank = none, so agents make no AI calls in production until one is approved.
+    llm_production_providers: str = ""
+
+    @field_validator("ai_monthly_limit_cents_default", mode="before")
+    @classmethod
+    def _blank_limit(cls, v: object) -> object:
+        return None if isinstance(v, str) and not v.strip() else v
+
+    @property
+    def ai_limit_cents_default(self) -> int | None:
+        """The monthly AI limit for a company with none of its own (D-25)."""
+        if self.ai_monthly_limit_cents_default is not None:
+            return self.ai_monthly_limit_cents_default
+        return {"development": None, "demo": 1000}.get(self.app_env, 2500)
+
     def sqlalchemy_url(self) -> URL:
         """Database URL for SQLAlchemy. No defaults for credentials — they never live in code."""
         if self.database_url:

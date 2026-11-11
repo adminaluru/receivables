@@ -22,20 +22,30 @@ are read, exactly as when a person opens the same screen: listing invoices recor
 expired for the first time (services/invoices.record_expiry) and commits that. Such housekeeping is
 kept, and its audit entries carry the run id. Anything else left uncommitted when a run ends is
 rolled back.
+
+Every check before a tool call (ensure_open, Step 5): the run is still open and still in its company;
+the job's time limit hasn't passed and the runner hasn't given up on it; and no emergency stop is on
+(the platform's off switch, the company's stop, or this agent's stop), read from the database each
+time so a stop takes effect between tool calls without a restart. A person's own action that opens a
+run (re-checking a proposal's figures when accepting it) skips the stop check: a stop halts agents,
+not people.
 """
 import re
+import threading
+import time
 import uuid
 from collections.abc import Iterable, Iterator
-from typing import Any
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Any
 
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import session_factory
-from app.models import Company, CompanyStatus, Role, User
+from app.models import Company, CompanyStatus, PlatformSetting, Role, User
 from app.services.audit import AGENT_STAMP, AgentStamp
 from app.tenancy import company_of, mark_request, scope_to_company
 
@@ -50,6 +60,29 @@ class RunClosed(RuntimeError):
     """A tool was called after its run ended."""
 
 
+class RunStopped(Exception):
+    """An emergency stop is on: the platform's off switch, the company's stop, or this agent's."""
+
+
+class RunTimedOut(Exception):
+    """The job went over its time limit (AGENT_JOB_SECONDS), or the runner gave up waiting for it."""
+
+
+def stop_reason(db: Session, company_id: int, agent: str) -> str:
+    """Why agents may not run now for this company and agent; empty = they may."""
+    fresh = {"populate_existing": True}  # never a copy cached earlier in the run: a stop must be seen at once
+    if db.scalar(select(PlatformSetting.agents_off).where(PlatformSetting.id == 1)):
+        return "Agents are switched off for the whole platform"
+    company = db.scalar(select(Company).where(Company.id == company_id).execution_options(**fresh))
+    if company is None:
+        return "The company is gone"
+    if company.agents_stopped:
+        return "Agents are stopped for this company"
+    if agent in (company.agents_stopped_list or []):
+        return f"{agent} is stopped for this company"
+    return ""
+
+
 @dataclass
 class AgentContext:
     db: Session
@@ -61,6 +94,22 @@ class AgentContext:
     # Every record a tool returned in this run, as (kind, id): a proposal may only point at these
     # ("records only from this run", P6-17 item 3).
     seen: set[tuple[str, int]] = field(default_factory=set, repr=False)
+    # The run had read a free-text field a person typed (P6-12): from then on it may only propose.
+    read_untrusted: bool = False
+    # Limits and stops (Step 5). deadline: time.monotonic() after which the job has timed out.
+    deadline: float | None = None
+    cancelled: threading.Event | None = None  # set by the runner when it gives up on the job
+    check_stops: bool = True
+    # The run log (P6-14): tool calls, and what the model doorway used.
+    steps: list[dict] = field(default_factory=list, repr=False)
+    provider: str = ""
+    model: str = ""
+    prompt_version: str = ""
+    model_calls: int = 0
+    tokens_in: int = 0
+    tokens_out: int = 0
+    cost_micros: int = 0
+    ai_limit_reached: bool = False  # the doorway refused a call: the run ends as over_budget
     _open: bool = field(default=True, repr=False)
 
     @property
@@ -80,11 +129,24 @@ class AgentContext:
     def note_seen(self, result: Any) -> None:
         _collect(result, self.seen)
 
+    def trace(self, tool: str, args: dict, outcome: str, error: str, started: float) -> None:
+        """One step of the run's trace (written to agent_run_steps by the runner)."""
+        self.steps.append({"step": len(self.steps) + 1, "tool": tool, "input": args, "outcome": outcome,
+                           "error": error[:2000], "duration_ms": int((time.perf_counter() - started) * 1000),
+                           "created_at": datetime.now(timezone.utc)})
+
     def ensure_open(self) -> None:
         if not self._open:
             raise RunClosed(f"Run {self.run_id} has ended")
         if company_of(self.db) != self.company_id:  # a tool must never move the session to another company
             raise RunNotAllowed(f"Run {self.run_id} lost its company scope")
+        if (self.cancelled is not None and self.cancelled.is_set()) or (
+                self.deadline is not None and time.monotonic() > self.deadline):
+            raise RunTimedOut("timed out")
+        if self.check_stops:
+            why = stop_reason(self.db, self.company_id, self.agent)
+            if why:
+                raise RunStopped(why)
 
 
 # Result models whose `id` names a record of another kind than their class name says.
@@ -122,13 +184,15 @@ def _check_agent(agent: str) -> None:
         raise RunNotAllowed(f"Agent name {agent!r}: lowercase letters, digits and dashes, 2-40 characters")
 
 
-def _new_run_id(company_id: int, agent: str) -> str:
+def new_run_id(company_id: int, agent: str) -> str:
     """Includes the company, so a run id can never be confused across companies (D-24 decision 4)."""
     return f"c{company_id}-{agent}-{uuid.uuid4().hex[:12]}"
 
 
 @contextmanager
-def _run(company_id: int, agent: str, tools: Iterable[str], person_id: int | None) -> Iterator[AgentContext]:
+def _run(company_id: int, agent: str, tools: Iterable[str], person_id: int | None, *, run_id: str | None = None,
+         seconds: float | None = None, cancelled: threading.Event | None = None,
+         check_stops: bool = True) -> Iterator[AgentContext]:
     _check_agent(agent)
     db = session_factory()()
     ctx: AgentContext | None = None
@@ -143,10 +207,11 @@ def _run(company_id: int, agent: str, tools: Iterable[str], person_id: int | Non
             person = db.scalar(select(User).where(User.id == person_id))  # scoped: only this company's people
             if person is None or not person.is_active or person.must_change_password:
                 raise RunNotAllowed("This account can't start an agent run")
-        run_id = _new_run_id(company_id, agent)
+        run_id = run_id or new_run_id(company_id, agent)
         db.info[AGENT_STAMP] = AgentStamp(run_id, person.id if person else None, person.email if person else "")
         ctx = AgentContext(db=db, company_id=company_id, agent=agent, run_id=run_id,
-                           allowed_tools=frozenset(tools), person=person)
+                           allowed_tools=frozenset(tools), person=person, cancelled=cancelled,
+                           deadline=None if seconds is None else time.monotonic() + seconds, check_stops=check_stops)
         yield ctx
     finally:
         if ctx is not None:
@@ -155,12 +220,17 @@ def _run(company_id: int, agent: str, tools: Iterable[str], person_id: int | Non
         db.close()
 
 
-def system_run(company_id: int, agent: str, tools: Iterable[str]) -> AbstractContextManager[AgentContext]:
-    """A scheduled or event run of `agent` for one company, limited to `tools`."""
-    return _run(company_id, agent, tools, None)
+def system_run(company_id: int, agent: str, tools: Iterable[str], *, run_id: str | None = None,
+               seconds: float | None = None,
+               cancelled: threading.Event | None = None) -> AbstractContextManager[AgentContext]:
+    """A scheduled or event run of `agent` for one company, limited to `tools`. The runner passes the
+    run id it logged, the job's time limit, and an event it sets when it gives up on the job."""
+    return _run(company_id, agent, tools, None, run_id=run_id, seconds=seconds, cancelled=cancelled)
 
 
-def delegated_run(person: User, agent: str, tools: Iterable[str]) -> AbstractContextManager[AgentContext]:
+def delegated_run(person: User, agent: str, tools: Iterable[str], *,
+                  check_stops: bool = True) -> AbstractContextManager[AgentContext]:
     """A run started by `person`, inside their company, seeing only what they may see. The person is
-    re-read in the run's own scoped session: a stale or foreign object grants nothing."""
-    return _run(person.company_id, agent, tools, person.id)
+    re-read in the run's own scoped session: a stale or foreign object grants nothing.
+    `check_stops=False` only for a person's own action (re-checking figures when accepting)."""
+    return _run(person.company_id, agent, tools, person.id, check_stops=check_stops)

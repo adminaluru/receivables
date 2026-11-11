@@ -1937,6 +1937,7 @@ class AgentProposalOut(BaseModel):
     edited: bool
     applied_at: datetime | None
     error: str
+    read_untrusted: bool = False  # the run read text a person typed: check it with extra care
 
 
 class ProposalAcceptIn(BaseModel):
@@ -1948,3 +1949,20 @@ class ProposalAcceptIn(BaseModel):
 
 class ProposalRejectIn(BaseModel):
     reason: str = Field(min_length=1, max_length=2000)
+
+
+# ---------------------------------------------------------------- Phase 6 Step 5: agents' status and stop
+class AgentsStatusOut(BaseModel):
+    stopped: bool                 # every agent of the company is stopped
+    stopped_agents: list[str]     # agents stopped one by one
+    platform_off: bool            # the platform's own off switch
+    daily_time: str               # "HH:MM", company time
+    agents: list[str]             # the agents that exist
+    limit_cents: int | None       # the monthly AI limit; None = no limit
+    spent_cents: float            # this month so far
+    percent_used: float | None
+    can_restart: bool             # only the owner starts agents again
+
+
+class AgentStopIn(BaseModel):
+    agent: str | None = Field(default=None, max_length=40)  # None = every agent

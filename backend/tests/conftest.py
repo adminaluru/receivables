@@ -69,6 +69,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
         monkeypatch.setenv(name, "")
     monkeypatch.setenv("INVOICE_BANK_KEY", TEST_BANK_KEY)  # never the key in backend/.env
     monkeypatch.setenv("EMAIL_WORKER_ENABLED", "false")  # no background mail thread; tests call the services
+    monkeypatch.setenv("AGENT_RUNNER_ENABLED", "false")  # no agent runner thread; tests call it directly
 
     from app import config, db
     from app.agents import receipt_graph
