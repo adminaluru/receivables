@@ -105,6 +105,28 @@ def _automatic(party: int, to: list[str], message_type: str = "approval_request"
                                "Please approve the hours.", source=MessageSource.AUTOMATIC)
 
 
+def _daily_send() -> list[dict]:
+    """Run the client's daily send (P6-18) at the time the waiting items go out; the emails sent."""
+    from app.models import WaitingMessage
+    from app.services import daily_messages
+    from app.tenancy import scope_to_company
+    with _db() as db:
+        scope_to_company(db, _owner().company_id)
+        items = db.scalars(select(WaitingMessage).where(WaitingMessage.status == "waiting")).all()
+        at = max(daily_messages.out(db, i).sends_at for i in items)
+    with capture_mail() as sent:
+        daily_messages.send_due(at)
+    return sent
+
+
+def _waiting() -> list:
+    from app.models import WaitingMessage
+    from app.tenancy import scope_to_company
+    with _db() as db:
+        scope_to_company(db, _owner().company_id)
+        return [w.id for w in db.scalars(select(WaitingMessage).where(WaitingMessage.status == "waiting"))]
+
+
 def _counts(contact_id: int):
     from app.services import contact_limits
     with _db() as db:
@@ -116,7 +138,7 @@ def test_every_email_kind_is_tagged_and_an_untagged_one_is_refused(client: TestC
     from app import email_kinds
     from app.models import MessageType, OutgoingEmail
     from app.services import email_outbox
-    assert set(email_kinds.CLIENT_MESSAGE_CATEGORY) == set(MessageType.ALL)
+    assert set(email_kinds.CLIENT_MESSAGE_CATEGORY) == {*MessageType.ALL, MessageType.COMBINED}
     assert email_kinds.CLIENT_MESSAGE_CATEGORY["invoice_submission"] == email_kinds.TRANSACTIONAL
     assert {email_kinds.CLIENT_MESSAGE_CATEGORY[t] for t in ("po_request", "approval_request", "payment_reminder")} == {
         email_kinds.CHASING}
@@ -282,6 +304,7 @@ def test_at_most_fifty_a_day_and_one_per_record_and_recipients_a_day(
 
 # ------------------------------------------------------------------ accepting, editing, rejecting
 def test_accepting_sends_once_through_the_outbox_and_is_audited(client: TestClient, admin_headers: dict) -> None:
+    """Accepted, the email waits for the client's daily send (P6-18), then goes out once."""
     from app.models import AuditEntry, ContactMessage, OutgoingEmail
     s = _setup(client, admin_headers)
     p = _propose_email(s)
@@ -295,8 +318,11 @@ def test_accepting_sends_once_through_the_outbox_and_is_audited(client: TestClie
     assert again.status_code == 409 and "already decided" in again.text
     done = r.json()
     assert (done["status"], done["decided_by_email"], done["edited"]) == ("accepted", ADMIN_EMAIL, False)
-    assert done["applied_at"] is not None
+    assert sent == [] and done["applied_at"] is None and done["sends_at"] is not None  # waiting
+    sent = _daily_send()
     assert [(m["to"], m["subject"], m["body"]) for m in sent] == [(["pat@contoso.example"], SUBJECT, p.body)]
+    assert client.get(f"{PROPOSALS}/{p.id}", headers=admin_headers).json()["applied_at"] is not None
+    assert _waiting() == []  # sent: nothing left waiting
     with _db() as db:
         entry = db.scalar(select(AuditEntry).where(AuditEntry.action == "agent_proposal_accepted"))
         assert entry.actor_email == ADMIN_EMAIL and p.run_id in entry.changes
@@ -311,7 +337,7 @@ def test_two_accepts_at_the_same_moment_carry_it_out_once(
     from app.errors import Conflict
     from app.models import User
     from app.schemas import ProposalAcceptIn
-    from app.services import contact_limits, proposals
+    from app.services import proposals
     from app.tenancy import mark_request, scope_to_company
     s = _setup(client, admin_headers)
     p = _propose_email(s)
@@ -323,7 +349,7 @@ def test_two_accepts_at_the_same_moment_carry_it_out_once(
         scope_to_company(db, owner.company_id)
         return db, db.scalar(select(User).where(User.id == owner.id))
 
-    real, raced = contact_limits.check_agent, []
+    real, raced = proposals._check_text, []
 
     def second_click_lands_first(*args, **kw):
         real(*args, **kw)
@@ -333,12 +359,13 @@ def test_two_accepts_at_the_same_moment_carry_it_out_once(
             with db2:
                 proposals.accept(db2, me2, p.id, ProposalAcceptIn())
 
-    monkeypatch.setattr(contact_limits, "check_agent", second_click_lands_first)
+    monkeypatch.setattr(proposals, "_check_text", second_click_lands_first)
     db1, me1 = session()
     with capture_mail() as sent, db1:
         with pytest.raises(Conflict, match="already decided"):
             proposals.accept(db1, me1, p.id, ProposalAcceptIn())
-    assert raced and len(sent) == 1
+    assert raced and sent == [] and len(_waiting()) == 1  # queued once
+    assert len(_daily_send()) == 1
 
 
 def test_data_changed_since_it_was_proposed_refuses_the_accept(client: TestClient, admin_headers: dict) -> None:
@@ -378,9 +405,10 @@ def test_a_persons_edit_is_checked_again_and_recorded(client: TestClient, admin_
         r = client.post(url, headers=admin_headers, json={"body": bad})
         assert r.status_code in (400, 409) and why in r.text, r.text
     edit = "Hello {{who}}, the 2 weeks ending Nov 7 are waiting for your approval. Thanks, Sam"
-    with capture_mail() as sent:  # a person may write digits: the number rule is for the AI's text only
+    with capture_mail():  # a person may write digits: the number rule is for the AI's text only
         r = client.post(url, headers=admin_headers, json={"body": edit})
     assert r.status_code == 200, r.text
+    sent = _daily_send()
     done = r.json()
     assert (done["status"], done["edited"], done["draft_body"]) == ("edited", True, BODY)
     assert done["body"] == sent[0]["body"] == "Hello Pat Lee, the 2 weeks ending Nov 7 are waiting for your approval. Thanks, Sam"
@@ -413,10 +441,12 @@ def test_an_email_given_up_marks_the_proposal_failed(client: TestClient, admin_h
 
     # Swapped and put back INSIDE capture_mail: patching it with the test's own monkeypatch would put
     # capture_mail's stand-in back at the end, and every later test would send nothing.
+    with capture_mail():
+        r = client.post(f"{PROPOSALS}/{p.id}/accept", headers=admin_headers, json={})
+    assert r.status_code == 200 and r.json()["status"] == "accepted"  # waiting for the daily send
     with capture_mail(), pytest.MonkeyPatch.context() as mp:
         mp.setattr(mailer, "send", down)
-        r = client.post(f"{PROPOSALS}/{p.id}/accept", headers=admin_headers, json={})
-        assert r.status_code == 200 and r.json()["status"] == "accepted"  # queued: applied, retried later
+        _daily_send()  # queued in the outbox: applied, retried later
         with _db() as db:
             outbox = db.scalar(select(OutgoingEmail))
             outbox.attempts, outbox.status = email_outbox.MAX_ATTEMPTS - 1, "pending"

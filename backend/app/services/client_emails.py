@@ -159,7 +159,8 @@ def require_mail() -> None:
 
 
 def _queue(db: Session, email: ClientEmail, sender: str, source: str,
-           proposal_id: int | None = None) -> list[PartyContact]:
+           proposal_id: int | None = None, category: str | None = None,
+           at: datetime | None = None) -> list[PartyContact]:
     """Queue the email through the outbox, mark it sent and count it for each contact it reaches
     (services/contact_limits.py; commits), then try to deliver it. Returns the contacts counted."""
     require_mail()
@@ -169,9 +170,9 @@ def _queue(db: Session, email: ClientEmail, sender: str, source: str,
                                    company_id=email.company_id, cc=list(email.cc_addresses),
                                    bcc=list(email.bcc_addresses), attachment_key=key, attachment_name=name)
     email.status, email.outbox_id = ClientEmailStatus.SENT, outbox_id
-    email.sent_by_email, email.sent_at = sender, datetime.now(timezone.utc)
+    email.sent_by_email, email.sent_at = sender, at or datetime.now(timezone.utc)
     db.flush()
-    reached = contact_limits.record(db, email, source, proposal_id, now=email.sent_at)
+    reached = contact_limits.record(db, email, source, proposal_id, now=email.sent_at, category=category)
     ClientEmailRepository(db).save(email)
     if outbox_id is not None:
         email_outbox.deliver(outbox_id)
@@ -180,10 +181,13 @@ def _queue(db: Session, email: ClientEmail, sender: str, source: str,
 
 def send_now(db: Session, sender: str, party_id: int, message_type: str, to: list[str], cc: list[str], bcc: list[str],
              subject: str, body: str, related_kind: str = "", related_id: int | None = None, *,
-             source: str, proposal_id: int | None = None) -> ClientEmail:
-    """An email that goes out without a draft (approval requests and reminders: Step 5; accepted
-    agent proposals). Kept in client_emails like any other client email, so its actions can be
-    tracked. BCC is checked. `source`: who sent it, for the contact limits (MessageSource)."""
+             source: str, proposal_id: int | None = None, category: str | None = None,
+             at: datetime | None = None) -> ClientEmail:
+    """An email that goes out without a draft (approval requests; the daily send of approval
+    reminders and accepted agent proposals, services/daily_messages.py). Kept in client_emails like
+    any other client email, so its actions can be tracked. BCC is checked. `source`: who sent it,
+    for the contact limits (MessageSource). `category`: see contact_limits.record. `at`: when it
+    was sent (the daily send's time; now by default)."""
     require_mail()
     bcc = _addresses(bcc)
     contacts.check_bcc(db, bcc)
@@ -191,5 +195,5 @@ def send_now(db: Session, sender: str, party_id: int, message_type: str, to: lis
         party_id=party_id, message_type=message_type, to_addresses=_addresses(to), cc_addresses=_addresses(cc),
         bcc_addresses=bcc, subject=subject, body=body, status=ClientEmailStatus.DRAFT, related_kind=related_kind,
         related_id=related_id, created_by_email=sender))
-    _queue(db, email, sender, source, proposal_id)
+    _queue(db, email, sender, source, proposal_id, category, at)
     return email

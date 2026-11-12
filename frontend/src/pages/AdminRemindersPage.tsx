@@ -2,8 +2,12 @@
 // zone. The owner and admins set the days and hour of the employees' timesheet reminder and of the
 // admins' "waiting for approval" summary. The time zone is shown read-only: only the owner changes it,
 // on the Company page, because it also drives invoice dates, due dates and deadlines. Audited.
+// Client emails (P6-18): the hour the app's own client emails go out, in each client's time zone,
+// and whether weekends are skipped.
 import { useEffect, useState } from 'react'
-import { Alert, Button, Card, CardContent, Chip, LinearProgress, MenuItem, Stack, TextField, Typography } from '@mui/material'
+import {
+  Alert, Button, Card, CardContent, Chip, FormControlLabel, LinearProgress, MenuItem, Stack, Switch, TextField, Typography,
+} from '@mui/material'
 import { Link as RouterLink } from 'react-router-dom'
 import { api } from '../api/client'
 import type { DayCode, ReminderTimesIn, ReminderTimesOut } from '../api/types'
@@ -23,6 +27,7 @@ function form(t: ReminderTimesOut): ReminderTimesIn {
   return {
     timesheet_reminder_days: t.timesheet_reminder_days, timesheet_reminder_hour: t.timesheet_reminder_hour,
     admin_digest_days: t.admin_digest_days, admin_digest_hour: t.admin_digest_hour,
+    client_send_hour: t.client_send_hour, client_weekdays_only: t.client_weekdays_only,
   }
 }
 
@@ -114,6 +119,25 @@ export function AdminRemindersPage() {
             days={draft.admin_digest_days} hour={draft.admin_digest_hour} disabled={busy}
             onDays={(d) => setDraft({ ...draft, admin_digest_days: d })}
             onHour={(h) => setDraft({ ...draft, admin_digest_hour: h })} />
+          <Card>
+            <CardContent>
+              <Typography variant="h6">Client emails</Typography>
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+                Approval reminders and accepted agent emails go out once a day at this hour, in each client's own time
+                zone (the company's when the client has none). Each contact gets one email with everything for them.
+                Emails a person sends go out at once.
+              </Typography>
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ alignItems: { sm: 'center' } }}>
+                <TextField select size="small" label="Send at" value={draft.client_send_hour ?? 9} disabled={busy}
+                  onChange={(e) => setDraft({ ...draft, client_send_hour: Number(e.target.value) })} sx={{ minWidth: 160 }}>
+                  {HOURS.map((h) => <MenuItem key={h} value={h}>{hourLabel(h)}</MenuItem>)}
+                </TextField>
+                <FormControlLabel label="Weekdays only (Saturday and Sunday wait until Monday)" disabled={busy}
+                  control={<Switch checked={draft.client_weekdays_only ?? false}
+                    onChange={(e) => setDraft({ ...draft, client_weekdays_only: e.target.checked })} />} />
+              </Stack>
+            </CardContent>
+          </Card>
           <Stack direction="row" spacing={1.5}>
             <Button variant="contained" disabled={busy || !changed} onClick={() => void save()}>Save</Button>
             <Button disabled={busy || !changed} onClick={() => setDraft(form(saved))}>Undo changes</Button>

@@ -26,6 +26,9 @@ const MESSAGE_TYPES: Record<MessageType, string> = {
   payment_reminder: 'Payment reminder',
 }
 
+/** A sent email's kind; "combined" is the app's daily email of several waiting items. */
+const typeLabel = (t: ClientEmailOut['message_type']) => (t === 'combined' ? 'Daily email (several messages)' : MESSAGE_TYPES[t])
+
 const message = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback)
 const EMPTY: ContactIn = { name: '', email: '', role: '', phone: '', can_approve: false, is_escalation: false, active: true }
 
@@ -91,7 +94,7 @@ export function ClientContactsPanel({ party }: { party: Party }) {
                 {openEmail
                   ? (
                     <Stack spacing={1.5}>
-                      <Typography variant="subtitle2">{MESSAGE_TYPES[openEmail.message_type]}</Typography>
+                      <Typography variant="subtitle2">{typeLabel(openEmail.message_type)}</Typography>
                       <EmailDraftEditor key={openEmail.id} email={openEmail} contacts={contacts}
                         onChanged={(saved) => {
                           setOpenEmail(saved)
@@ -108,7 +111,7 @@ export function ClientContactsPanel({ party }: { party: Party }) {
                           {emails.map((m) => (
                             <TableRow key={m.id} hover sx={{ cursor: 'pointer' }} onClick={() => setOpenEmail(m)}>
                               <TableCell>{m.subject || <em>No subject</em>}</TableCell>
-                              <TableCell>{MESSAGE_TYPES[m.message_type]}</TableCell>
+                              <TableCell>{typeLabel(m.message_type)}</TableCell>
                               <TableCell sx={{ color: 'text.secondary' }}>{m.to.join(', ') || '—'}</TableCell>
                               <TableCell>
                                 <Chip size="small" color={m.status === 'sent' ? 'success' : 'default'}
@@ -120,7 +123,8 @@ export function ClientContactsPanel({ party }: { party: Party }) {
                       </Table>
                     )}
                 <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
-                  Approval requests and reminders are sent automatically with the defaults; the rest open as drafts.
+                  Approval requests go out with the defaults when an admin sends them; the rest open as drafts.
+                  Reminders and accepted agent emails wait for the client's daily send (Waiting to send, above).
                 </Typography>
               </Box>
             </>

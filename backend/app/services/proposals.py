@@ -14,10 +14,12 @@ Creating (from a propose tool, inside a run): every check runs before a person s
     same path as a person.
 
 Accepting (a person, or "act"): expiry, the data (every fact fetched again as the accepting
-person; any change refuses it), the recipients, the output checks and the limits are checked
-again. Then one guarded update moves it from proposed to accepted, so a double click or two
-admins at once carry it out once. The existing code then carries it out (an email goes through
-client_emails and the outbox; applied_at = queued). A given-up email marks it failed
+person; any change refuses it), the recipients and the output checks are checked again. Then one
+guarded update moves it from proposed to accepted, so a double click or two admins at once carry
+it out once. A client email then WAITS for the client's daily send (services/daily_messages.py,
+P6-18): it is combined with the contact's other waiting items, and held there while a contact is
+at the limit, so accepting never fails on the limit ("combined, not blocked", D-25). sends_at says
+when it goes; applied_at is set when it went out. A given-up email marks it failed
 (services/email_outbox).
 """
 from datetime import date, datetime, timedelta, timezone
@@ -34,10 +36,10 @@ from app.agents.core import autonomy, checks, placeholders
 from app.agents.core.placeholders import Fact, PlaceholderError
 from app.errors import Conflict, InvalidInput, NotFound
 from app.models import (
-    AgentProposal, AuditAction, Company, MessageSource, Party, PartyContact, ProposalAction, ProposalStatus, User,
+    AgentProposal, AuditAction, Company, Party, PartyContact, ProposalAction, ProposalStatus, User,
 )
 from app.schemas import AgentProposalOut, ProposalAcceptIn, ProposalFactOut, ProposalRecipientOut, ProposalRejectIn
-from app.services import audit, client_emails, contact_limits
+from app.services import audit, client_emails, contact_limits, daily_messages
 from app.services.policies import company_today
 from app.timeutil import as_utc
 
@@ -274,9 +276,7 @@ def accept(db: Session, actor: User, proposal_id: int, body: ProposalAcceptIn) -
     try:
         _recipients(db, p.party_id, list(p.recipient_contact_ids))
         _check_text(db, p, p.agent, subject, text, p.facts)
-        if p.action == ProposalAction.CLIENT_EMAIL:
-            contact_limits.check_agent(db, actor.company_id, list(p.recipient_contact_ids), _category(p), now)
-    except (ProposalRefused, contact_limits.LimitReached) as exc:
+    except ProposalRefused as exc:
         raise Conflict(str(exc)) from None
     _carry_out(db, p, actor, actor.id, actor.company_id, subject=subject, body=text, edited=edited)
     return out(db, p)
@@ -309,11 +309,9 @@ def _carry_out(db: Session, p: AgentProposal, decider: User | str, decider_id: i
         p.applied_at = now
         db.commit()
         return
-    contacts = _recipients(db, p.party_id, list(p.recipient_contact_ids))
-    email = client_emails.send_now(  # commits (the guarded update and the audit entries with it)
-        db, label, p.party_id, p.message_type, [c.email for c in contacts], [], [], subject_out, body_out,
-        p.target_kind, p.target_id, source=MessageSource.AGENT, proposal_id=p.id)
-    p.client_email_id, p.outbox_id, p.applied_at = email.id, email.outbox_id, _now()
+    _recipients(db, p.party_id, list(p.recipient_contact_ids))
+    client_emails.require_mail()
+    daily_messages.queue_proposal(db, p, subject_out, body_out, now)  # sent at the client's daily send
     db.commit()
 
 
@@ -379,5 +377,16 @@ def out(db: Session, p: AgentProposal) -> AgentProposalOut:
         evidence=list(p.evidence), status=p.status, proposed_at=as_utc(p.proposed_at),
         expires_at=as_utc(p.expires_at), decided_at=as_utc(p.decided_at) if p.decided_at else None,
         decided_by_email=p.decided_by_email, decision_reason=p.decision_reason, edited=edited,
-        applied_at=as_utc(p.applied_at) if p.applied_at else None, error=p.error, read_untrusted=p.read_untrusted)
+        applied_at=as_utc(p.applied_at) if p.applied_at else None, error=p.error, read_untrusted=p.read_untrusted,
+        sends_at=_sends_at(db, p))
+
+
+def _sends_at(db: Session, p: AgentProposal) -> datetime | None:
+    """When an accepted client email waiting for the daily send goes out (P6-18)."""
+    if p.action != ProposalAction.CLIENT_EMAIL or p.applied_at is not None:
+        return None
+    item = daily_messages.for_proposal(db, p.id)
+    if item is None or item.status != "waiting":
+        return None
+    return daily_messages.out(db, item).sends_at
 

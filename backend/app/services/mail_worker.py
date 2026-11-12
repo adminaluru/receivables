@@ -1,14 +1,15 @@
 """Background thread for email: every minute it retries queued emails that failed
 (services/email_outbox.py), and sends each company's timesheet reminders to employees
 (services/reminders.py) and "waiting for approval" summary to admins (services/admin_digest.py)
-when they are due in that company's time zone. Off when EMAIL_WORKER_ENABLED=false (the tests call the services directly).
+when they are due in that company's time zone. Client approval reminders that come due wait for
+the daily client email (services/daily_messages.py), which goes out at each client's send time. Off when EMAIL_WORKER_ENABLED=false (the tests call the services directly).
 """
 import logging
 import threading
 import time
 
 from app.config import get_settings
-from app.services import admin_digest, approval_reminders, email_outbox, invoices, reminders
+from app.services import admin_digest, approval_reminders, daily_messages, email_outbox, invoices, reminders
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +34,10 @@ def _tick() -> None:
         approval_reminders.send_due()
     except Exception:
         logger.exception("Client approval reminder check failed")
+    try:
+        daily_messages.send_due()  # after the reminders, so one that just came due can go at once
+    except Exception:
+        logger.exception("Daily client email check failed")
     try:
         email_outbox.deliver_due()
     except Exception:

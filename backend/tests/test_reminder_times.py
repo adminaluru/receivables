@@ -125,7 +125,7 @@ def test_owner_and_admins_set_reminder_times_but_only_the_owner_the_time_zone(
 
     got = _set_times(client, ops, timesheet_reminder_days=["fri", "mon", "fri"], timesheet_reminder_hour=8)
     assert got == {**DEFAULT, "timesheet_reminder_days": ["mon", "fri"], "timesheet_reminder_hour": 8,
-                   "time_zone": "America/Chicago"}
+                   "time_zone": "America/Chicago", "client_send_hour": 9, "client_weekdays_only": False}
     assert client.get(TIMES, headers=admin_headers).json() == got
 
     # The time zone drives invoice dates, due dates and deadlines: an admin can't change it.
