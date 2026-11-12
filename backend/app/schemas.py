@@ -976,6 +976,8 @@ class PartyIn(BaseModel):
     legal_name: str = Field(default="", max_length=200)
     address: str = Field(default="", max_length=2000)
     parent_party_id: int | None = None  # the party this one works through (vendor chains)
+    # IANA name for the app's daily client emails (P6-18); "" = the company's time zone.
+    time_zone: str | None = Field(default="", max_length=64)
 
 
 class PartyOut(BaseModel):
@@ -986,6 +988,7 @@ class PartyOut(BaseModel):
     legal_name: str
     address: str
     parent_party_id: int | None
+    time_zone: str | None = None  # None = the company's (P6-18)
     created_at: datetime
 
 
@@ -1117,7 +1120,7 @@ class ClientEmailEdit(BaseModel):
 class ClientEmailOut(BaseModel):
     id: int
     party_id: int
-    message_type: MessageTypeName
+    message_type: MessageTypeName | Literal["combined"]  # combined: the daily email of several items (P6-18)
     to: list[str]
     cc: list[str]
     bcc: list[str]
@@ -1886,6 +1889,10 @@ class ReminderTimesIn(BaseModel):
     timesheet_reminder_hour: int = Field(ge=0, le=23)
     admin_digest_days: list[DayCode] = Field(max_length=7)
     admin_digest_hour: int = Field(ge=0, le=23)
+    # The app's own client emails (approval reminders, accepted agent emails): once a day at this
+    # hour in each client's time zone (P6-18). None = keep the current setting.
+    client_send_hour: int | None = Field(default=None, ge=0, le=23)
+    client_weekdays_only: bool | None = None
 
 
 class ReminderTimesOut(ReminderTimesIn):
@@ -1938,6 +1945,25 @@ class AgentProposalOut(BaseModel):
     applied_at: datetime | None
     error: str
     read_untrusted: bool = False  # the run read text a person typed: check it with extra care
+    # An accepted client email waits for the client's daily send (P6-18): when it goes out.
+    sends_at: datetime | None = None
+
+
+class WaitingMessageOut(BaseModel):
+    """A client email waiting for the daily send (P6-18), on the client's page."""
+    id: int
+    party_id: int
+    source: Literal["automatic", "agent"]
+    message_type: str
+    description: str        # "Approval reminder: Priya Shah, Nov 02 to Nov 08", or the agent's subject
+    recipients: list[str]   # names; "(escalation)" after a contact copied in
+    status: Literal["waiting", "sent", "dropped", "cancelled"]
+    reason: str             # why it waits (a contact at the limit), or why it ended
+    created_at: datetime
+    sends_at: datetime | None  # the next send time it can go out at
+    proposal_id: int | None
+    closed_at: datetime | None
+    closed_by_email: str
 
 
 class ProposalAcceptIn(BaseModel):

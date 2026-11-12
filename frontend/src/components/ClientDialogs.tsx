@@ -3,12 +3,14 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import {
-  Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, LinearProgress, MenuItem, Stack,
+  Alert, Autocomplete, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, LinearProgress, MenuItem, Stack,
   Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography,
 } from '@mui/material'
 import { api } from '../api/client'
 import type { Assignment, AssignmentIn, BillRateOut, EngagementType, Party, PartyIn, PartyType, UserOut } from '../api/types'
 import { PARTY_TYPES } from '../utils/clients'
+
+const TIME_ZONES: string[] = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : []
 import { formatDay, formatPay, inputToCents, toIsoDay } from '../utils/format'
 
 
@@ -30,7 +32,7 @@ interface PartyDialogProps {
 export function PartyDialog({ party, parties, onClose, onSaved }: PartyDialogProps) {
   const [form, setForm] = useState<PartyIn>({
     name: party?.name ?? '', type: party?.type ?? 'client', legal_name: party?.legal_name ?? '',
-    address: party?.address ?? '', parent_party_id: party?.parent_party_id ?? null,
+    address: party?.address ?? '', parent_party_id: party?.parent_party_id ?? null, time_zone: party?.time_zone ?? '',
   })
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -71,6 +73,13 @@ export function PartyDialog({ party, parties, onClose, onSaved }: PartyDialogPro
             onChange={(e) => set({ legal_name: e.target.value })} slotProps={{ htmlInput: { maxLength: 200 } }} />
           <TextField label="Address" value={form.address} multiline minRows={2}
             onChange={(e) => set({ address: e.target.value })} slotProps={{ htmlInput: { maxLength: 2000 } }} />
+          <Autocomplete
+            options={!form.time_zone || TIME_ZONES.includes(form.time_zone) ? TIME_ZONES : [form.time_zone, ...TIME_ZONES]}
+            value={form.time_zone || null} onChange={(_e, value) => set({ time_zone: value ?? '' })}
+            renderInput={(params) => (
+              <TextField {...params} label="Client's time zone"
+                helperText="Reminders and accepted agent emails go out once a day at the send time in this zone. Empty = the company's time zone." />
+            )} />
         </Stack>
       </DialogContent>
       <DialogActions>

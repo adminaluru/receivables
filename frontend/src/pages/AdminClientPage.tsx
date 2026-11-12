@@ -13,6 +13,7 @@ import { ClientContactsPanel } from '../components/ClientContacts'
 import { AssignmentDialog, BillRatesDialog, PartyDialog } from '../components/ClientDialogs'
 import { PageHeader } from '../components/PageHeader'
 import { PurchaseOrdersCard } from '../components/PurchaseOrdersCard'
+import { WaitingEmailsCard } from '../components/WaitingEmailsCard'
 import { PARTY_TYPES } from '../utils/clients'
 import { toIsoDay } from '../utils/format'
 
@@ -60,9 +61,12 @@ export function AdminClientPage() {
         <Card>
           <CardContent>
             <Grid container spacing={2}>
-              <Grid size={{ xs: 12, sm: 4 }}><Fact label="Legal name">{party.legal_name || '—'}</Fact></Grid>
-              <Grid size={{ xs: 12, sm: 4 }}><Fact label="Address">{party.address || '—'}</Fact></Grid>
-              <Grid size={{ xs: 12, sm: 4 }}>
+              <Grid size={{ xs: 12, sm: 3 }}><Fact label="Legal name">{party.legal_name || '—'}</Fact></Grid>
+              <Grid size={{ xs: 12, sm: 3 }}><Fact label="Address">{party.address || '—'}</Fact></Grid>
+              <Grid size={{ xs: 12, sm: 3 }}>
+                <Fact label="Time zone">{party.time_zone || "The company’s"}</Fact>
+              </Grid>
+              <Grid size={{ xs: 12, sm: 3 }}>
                 <Fact label="Works through">{via ?? 'No one (direct)'}</Fact>
                 {reachedThrough.length > 0 && (
                   <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
@@ -91,6 +95,7 @@ export function AdminClientPage() {
       {party && parties && assignments && (
         <PurchaseOrdersCard parties={parties} assignments={assignments} partyId={id} onLoaded={onPos} />
       )}
+      {party && <WaitingEmailsCard partyId={party.id} />}
       {party && <ClientContactsPanel key={party.id} party={party} />}
 
       {editing && party && parties && (

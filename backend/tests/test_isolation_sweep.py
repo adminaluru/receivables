@@ -111,7 +111,7 @@ class World:
 def world(client: TestClient, admin_headers: dict, monkeypatch: pytest.MonkeyPatch) -> World:
     from app import config
     from app.db import session_factory
-    from app.models import (AgentProposal, Advance, Assignment, ClientApproval, ClientApprovalEvidence, ClientEmail, Company, Inquiry,
+    from app.models import (AgentProposal, WaitingMessage, Advance, Assignment, ClientApproval, ClientApprovalEvidence, ClientEmail, Company, Inquiry,
                             Invoice, InvoiceLine, Party, PartyContact, Payment, PaymentAllocation, PurchaseOrder,
                             Receipt, TimeEntry, TimesheetSubmission, User)
     from scripts import seed
@@ -168,6 +168,14 @@ def world(client: TestClient, admin_headers: dict, monkeypatch: pytest.MonkeyPat
         db.add(proposal)
         db.commit()
         ids |= {"proposal_id": proposal.id}
+        # A Bluepeak waiting client email (the daily send, P6-18), for the waiting-emails routes.
+        waiting = WaitingMessage(company_id=bp, party_id=ids["party_id"], source="automatic",
+                                 message_type="approval_request", related_kind="client_approval",
+                                 related_id=0, dedupe_key="", to_contact_ids=[], subject="Bluepeak reminder",
+                                 body="Bluepeak", status="waiting")
+        db.add(waiting)
+        db.commit()
+        ids |= {"item_id": waiting.id}
         markers = ["bluepeak", "Bluepeak", ADMIN_EMAIL, "Kalven", "ada@example.com", "Ada Kalven-Lead",
                    *(u.full_name for u in bp_users), *(u.email for u in bp_users)]
     actors = {role: login(client, email, seed.SEED_PASSWORD) for role, email in (

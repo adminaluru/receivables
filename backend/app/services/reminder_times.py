@@ -1,7 +1,9 @@
 """Admin › Reminders (Phase 3 Step 11): when the company's own reminder emails go out, in its own
 time zone. The employees' timesheet reminder (services/reminders.py) and the admins' "waiting for
 approval" summary (services/admin_digest.py) each have days and an hour. The owner and admins set
-them; changes are audited. The time zone itself is the owner's alone (Company page), because it also
+them; changes are audited. The app's own client emails (approval reminders, accepted agent emails)
+go out once a day at client_send_hour in each CLIENT's time zone, optionally on weekdays only
+(P6-18, services/daily_messages.py). The time zone itself is the owner's alone (Company page), because it also
 drives invoice dates, due dates and deadlines. A new company starts from the .env defaults."""
 from sqlalchemy.orm import Session
 
@@ -27,6 +29,7 @@ def out(company: Company) -> ReminderTimesOut:
         timesheet_reminder_days=_days(company.timesheet_reminder_days),
         timesheet_reminder_hour=company.timesheet_reminder_hour,
         admin_digest_days=_days(company.admin_digest_days), admin_digest_hour=company.admin_digest_hour,
+        client_send_hour=company.client_send_hour, client_weekdays_only=company.client_weekdays_only,
         time_zone=company.time_zone,
     )
 
@@ -40,6 +43,10 @@ def update(db: Session, actor: User, body: ReminderTimesIn) -> ReminderTimesOut:
     new = {"timesheet_reminder_days": _codes(body.timesheet_reminder_days),
            "timesheet_reminder_hour": body.timesheet_reminder_hour,
            "admin_digest_days": _codes(body.admin_digest_days), "admin_digest_hour": body.admin_digest_hour}
+    if body.client_send_hour is not None:
+        new["client_send_hour"] = body.client_send_hour
+    if body.client_weekdays_only is not None:
+        new["client_weekdays_only"] = body.client_weekdays_only
     changes = audit.diff(**{k: (getattr(company, k), v) for k, v in new.items()})
     if changes:
         for k, v in new.items():

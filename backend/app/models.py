@@ -89,6 +89,12 @@ class Company(Base):
         String(30), default=lambda: day_codes(get_settings().admin_digest_days), server_default="fri,sat,sun")
     admin_digest_hour: Mapped[int] = mapped_column(
         Integer, default=lambda: get_settings().admin_digest_hour, server_default="9")
+    # When the app's own client emails go out (P6-18, services/daily_messages.py): once a day at this
+    # hour in each CLIENT's time zone (the company's when the client has none). Weekdays only = items
+    # that come due on a Saturday or Sunday wait until Monday. Off by default: weekends are allowed on
+    # purpose (owner, 2026-11-12), and the admins can switch it on.
+    client_send_hour: Mapped[int] = mapped_column(Integer, default=9, server_default="9")
+    client_weekdays_only: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     # Agents (Phase 6 Step 5). The monthly AI cost limit in US cents: NULL = the platform default for
     # this environment (config.ai_limit_cents_default); set with scripts/platform_admin.py.
     ai_monthly_limit_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -458,6 +464,7 @@ class AuditAction:
     AGENT_FLAG_RAISED = "agent_flag_raised"                  # an accepted internal flag
     AGENTS_STOPPED = "agents_stopped"                        # the emergency stop (target_role "policy": "Agents")
     AGENTS_RESTARTED = "agents_restarted"
+    WAITING_MESSAGE_CANCELLED = "waiting_message_cancelled"  # P6-18: an admin cancelled a waiting client email
 
 
 # audit_log.target_role of policy changes: the target is a policy scope (labelled in target_email), not an account.
@@ -759,6 +766,8 @@ class Party(CompanyOwned, Base):
     type: Mapped[str] = mapped_column(String(30))
     legal_name: Mapped[str] = mapped_column(String(200), default="")
     address: Mapped[str] = mapped_column(Text, default="")
+    # IANA time zone for the app's daily client emails (P6-18). NULL = the company's time zone.
+    time_zone: Mapped[str | None] = mapped_column(String(64), nullable=True)
     # No ON DELETE rule: checked at the end of each statement, so a whole chain can go in one DELETE.
     parent_party_id: Mapped[int | None] = mapped_column(ForeignKey("parties.id"), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
@@ -834,6 +843,9 @@ class MessageType:
     INVOICE_SUBMISSION = "invoice_submission"
     PAYMENT_REMINDER = "payment_reminder"
     ALL = (PO_REQUEST, APPROVAL_REQUEST, INVOICE_SUBMISSION, PAYMENT_REMINDER)
+    # Not a type with default recipients: the app's daily email that gathers two or more waiting
+    # messages for one contact (P6-18, services/daily_messages.py).
+    COMBINED = "combined"
 
 
 class RecipientSlot:
@@ -881,8 +893,8 @@ class ClientEmail(CompanyOwned, Base):
     invoice or PO, from later steps); empty for a free-standing email."""
     __tablename__ = "client_emails"
     __table_args__ = (
-        CheckConstraint("message_type IN ('po_request', 'approval_request', 'invoice_submission', 'payment_reminder')",
-                        name="ck_client_email_message_type"),
+        CheckConstraint("message_type IN ('po_request', 'approval_request', 'invoice_submission', 'payment_reminder', "
+                        "'combined')", name="ck_client_email_message_type"),
         CheckConstraint("status IN ('draft', 'sent')", name="ck_client_email_status"),
     )
 
@@ -1515,7 +1527,7 @@ class AgentProposal(CompanyOwned, Base):
 
 class MessageSource:
     PERSON = "person"        # a person pressed Send: counted, never held back
-    AUTOMATIC = "automatic"  # the app's own rules (Phase 3 reminders): counted, never held back (until P6-18)
+    AUTOMATIC = "automatic"  # the app's own rules (Phase 3 reminders): waits for the daily send, held at the limit
     AGENT = "agent"          # an accepted agent proposal: held back at the limit
     ALL = (PERSON, AUTOMATIC, AGENT)
 
@@ -1539,6 +1551,56 @@ class ContactMessage(CompanyOwned, Base):
     category: Mapped[str] = mapped_column(String(20))
     source: Mapped[str] = mapped_column(String(20))
     sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class WaitingStatus:
+    WAITING = "waiting"      # goes out at the next daily send (or later, if a contact is at the limit)
+    SENT = "sent"
+    DROPPED = "dropped"      # no longer needed (approved meanwhile, paid, contact gone, too old): reason says
+    CANCELLED = "cancelled"  # an admin cancelled it
+    ALL = (WAITING, SENT, DROPPED, CANCELLED)
+
+
+class WaitingMessage(CompanyOwned, Base):
+    """A client email the app sends by itself, waiting for the daily send (P6-18,
+    services/daily_messages.py): an approval reminder (Phase 3) or an accepted agent proposal.
+    At the company's send time, in the client's time zone, every contact gets ONE email with all of
+    their waiting items. An approval reminder's text and its one-click link are made at sending, so
+    the hours are current and one link serves every contact; an agent's text is the accepted one.
+    At most one waiting item per dedupe_key ("approval:12"): a reminder that comes due while one
+    waits is the same item."""
+    __tablename__ = "waiting_messages"
+    __table_args__ = (
+        CheckConstraint("status IN ('waiting', 'sent', 'dropped', 'cancelled')", name="ck_waiting_message_status"),
+        CheckConstraint("source IN ('automatic', 'agent')", name="ck_waiting_message_source"),
+        Index("uq_waiting_message_dedupe", "company_id", "dedupe_key", unique=True,
+              postgresql_where=text("status = 'waiting' AND dedupe_key <> ''"),
+              sqlite_where=text("status = 'waiting' AND dedupe_key <> ''")),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    party_id: Mapped[int] = mapped_column(ForeignKey("parties.id", ondelete="RESTRICT"), index=True)
+    source: Mapped[str] = mapped_column(String(20))  # MessageSource.AUTOMATIC or AGENT
+    message_type: Mapped[str] = mapped_column(String(30))
+    related_kind: Mapped[str] = mapped_column(String(40), default="", server_default="")
+    related_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    proposal_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    dedupe_key: Mapped[str] = mapped_column(String(80), default="", server_default="")
+    # An agent's accepted email: its contacts and text. Empty for an approval reminder (made at sending).
+    to_contact_ids: Mapped[list] = mapped_column(JSON().with_variant(JSONB(), "postgresql"), default=list)
+    subject: Mapped[str] = mapped_column(String(300), default="", server_default="")
+    body: Mapped[str] = mapped_column(Text, default="", server_default="")
+    status: Mapped[str] = mapped_column(String(20), default=WaitingStatus.WAITING, index=True)
+    reason: Mapped[str] = mapped_column(Text, default="", server_default="")  # why it waits, or why it ended
+    # The last client-zone day the daily send looked at it (claimed: never twice a day, never by two
+    # workers), and the earliest day it can go when a contact is at the limit.
+    tried_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    held_until: Mapped[date | None] = mapped_column(Date, nullable=True)
+    alerted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # admins told once
+    client_email_ids: Mapped[list] = mapped_column(JSON().with_variant(JSONB(), "postgresql"), default=list)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # sent/dropped/cancelled
+    closed_by_email: Mapped[str] = mapped_column(String(255), default="", server_default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
 
 # ---------------------------------------------------------------- Phase 6 Step 5: the agent runner

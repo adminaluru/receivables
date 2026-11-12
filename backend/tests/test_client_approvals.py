@@ -3,7 +3,7 @@ link (5b: single use, expiring, that timesheet only); automatic reminders with e
 entry with evidence on every channel; confirmation only when the hours match, the approver can
 approve and no blocked PO goes over its cap; confirmed hours are what POs count."""
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 
 from fastapi.testclient import TestClient
 from sqlalchemy import text
@@ -167,28 +167,48 @@ def test_po_usage_counts_confirmed_hours_and_block_refuses_confirmation(client: 
 # ---------------------------------------------------------------- reminders
 def test_reminder_1_goes_to_only_and_reminder_2_adds_the_escalation_contact(client: TestClient, admin_headers: dict,
                                                                               monkeypatch) -> None:
-    from app.services import approval_reminders
+    """Since P6-18 a due reminder waits for the client's daily send (9:00, company zone here) and
+    every contact gets their own email: the escalation contact is no longer a CC but gets the same
+    reminder, with the same one link, and each email says who else it went to."""
+    from app.services import approval_reminders, daily_messages
     s = _setup(client, admin_headers, monkeypatch)
     approval, [request_mail] = _request(client, admin_headers, s)
-    start = datetime.now(timezone.utc)
+    zone = _zone()
+    today = datetime.now(zone).date()
 
     def run(days: int) -> list[dict]:
+        day = today + timedelta(days=days)
         with capture_mail() as sent:
-            approval_reminders.send_due(start + timedelta(days=days))
+            approval_reminders.send_due(datetime.combine(day, time(8), zone))   # comes due: waits
+            assert daily_messages.send_due(datetime.combine(day, time(8, 30), zone)) == 0  # not 9:00 yet
+            daily_messages.send_due(datetime.combine(day, time(9), zone))
         return sent
 
     assert run(1) == []                                   # not due yet (every 2 days)
     [first] = run(2)
-    assert (first["to"], first["cc"]) == (["pat@contoso.example"], []) and first["subject"].startswith("Reminder")
+    assert (first["to"], first["cc"], first["bcc"]) == (["pat@contoso.example"], [], [ADMIN_EMAIL])
+    assert first["subject"].startswith("Reminder") and "Also sent to" not in first["body"]
     assert client.get(f"{PUBLIC}/{_token(request_mail)}").json()["state"] == "expired"  # the new link replaces it
     assert client.get(f"{PUBLIC}/{_token(first)}").json()["state"] == "open"
     assert run(3) == []                                   # one day since the last
-    [second] = run(4)
-    assert (second["to"], second["cc"]) == (["pat@contoso.example"], ["riley@contoso.example"])
-    assert len(run(6)) == 1                               # the third and last
+    second = sorted(run(4), key=lambda m: m["to"])
+    assert [(m["to"], m["cc"]) for m in second] == [(["pat@contoso.example"], []), (["riley@contoso.example"], [])]
+    assert "Also sent to: Riley Chen (escalation)" in second[0]["body"] and "Also sent to: Pat Lee" in second[1]["body"]
+    assert second[0]["bcc"] == [ADMIN_EMAIL] and second[1]["bcc"] == []  # the company's copy once
+    assert _token(second[0]) == _token(second[1])         # ONE link, shared by both contacts
+    assert client.get(f"{PUBLIC}/{_token(second[1])}").json()["state"] == "open"
+    assert len(run(6)) == 2                               # the third and last
     assert run(8) == []
     got = client.get(f"{CA}/{approval['id']}", headers=admin_headers).json()
     assert (got["status"], got["reminders_sent"]) == ("reminded", 3)
+
+
+def _zone():
+    from zoneinfo import ZoneInfo
+    from app.db import session_factory
+    from app.models import Company
+    with session_factory()() as db:
+        return ZoneInfo(db.query(Company).first().time_zone)
 
 
 # ---------------------------------------------------------------- portal, evidence, policy off

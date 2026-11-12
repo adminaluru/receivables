@@ -728,6 +728,8 @@ export interface PartyIn {
   address: string
   /** The party this one works through (vendor chains). */
   parent_party_id: number | null
+  /** IANA time zone for the app's daily client emails; empty or null = the company's. */
+  time_zone?: string | null
 }
 
 export interface Party extends PartyIn {
@@ -844,7 +846,8 @@ export interface ClientEmailEdit {
 export interface ClientEmailOut extends ClientEmailEdit {
   id: number
   party_id: number
-  message_type: MessageType
+  /** combined: the app's daily email gathering several waiting items for one contact. */
+  message_type: MessageType | 'combined'
   status: 'draft' | 'sent'
   /** A file it carries (an invoice's PDF, as submitted); empty = none. */
   attachment_name: string
@@ -949,6 +952,10 @@ export interface ReminderTimesIn {
   timesheet_reminder_hour: number
   admin_digest_days: DayCode[]
   admin_digest_hour: number
+  /** The app's own client emails: once a day at this hour, in each client's time zone. */
+  client_send_hour?: number
+  /** Saturday and Sunday are skipped (off by default: weekends allowed). */
+  client_weekdays_only?: boolean
 }
 
 export interface ReminderTimesOut {
@@ -956,8 +963,29 @@ export interface ReminderTimesOut {
   timesheet_reminder_hour: number
   admin_digest_days: DayCode[]
   admin_digest_hour: number
+  client_send_hour: number
+  client_weekdays_only: boolean
   /** Read-only here: only the owner changes it (Company page). */
   time_zone: string
+}
+
+/** A client email the app sends by itself, waiting for the client's daily send. */
+export interface WaitingEmailOut {
+  id: number
+  party_id: number
+  source: 'automatic' | 'agent'
+  message_type: string
+  description: string
+  /** Names; "(escalation)" after a contact copied in. */
+  recipients: string[]
+  status: 'waiting' | 'sent' | 'dropped' | 'cancelled'
+  /** Why it waits (a contact at the limit), or why it ended. */
+  reason: string
+  created_at: string
+  sends_at: string | null
+  proposal_id: number | null
+  closed_at: string | null
+  closed_by_email: string
 }
 
 // ---------------------------------------------------------------- purchase orders (Phase 3 Step 4)

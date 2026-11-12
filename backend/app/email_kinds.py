@@ -24,8 +24,11 @@ CLIENT_MESSAGE_CATEGORY: dict[str, str] = {
     MessageType.APPROVAL_REQUEST: CHASING,     # the request to approve hours, and its reminders
     MessageType.PAYMENT_REMINDER: CHASING,
     MessageType.INVOICE_SUBMISSION: TRANSACTIONAL,  # delivers the invoice
+    # The daily email gathering a contact's waiting items (P6-18). Counted as ONE email per contact,
+    # as chasing when any item in it chases (services/daily_messages.py says which).
+    MessageType.COMBINED: CHASING,
 }
-assert set(CLIENT_MESSAGE_CATEGORY) == set(MessageType.ALL), "tag every client message type"
+assert set(CLIENT_MESSAGE_CATEGORY) == {*MessageType.ALL, MessageType.COMBINED}, "tag every client message type"
 
 
 def client_kind(message_type: str) -> str:

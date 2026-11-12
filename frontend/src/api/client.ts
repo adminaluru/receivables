@@ -25,6 +25,7 @@ import type {
   ClientEmailCreate,
   ClientEmailEdit,
   ClientEmailOut,
+  WaitingEmailOut,
   ContactIn,
   ContactOut,
   InternalBccIn,
@@ -435,6 +436,9 @@ export const api = {
   setInternalBcc: (body: InternalBccIn) =>
     request<InternalBccIn>('/api/admin/internal-bcc', { method: 'PUT', body: json(body) }),
   clientEmails: (partyId: number) => request<ClientEmailOut[]>(`/api/admin/parties/${partyId}/emails`),
+  waitingEmails: (partyId: number) => request<WaitingEmailOut[]>(`/api/admin/parties/${partyId}/waiting-emails`),
+  cancelWaitingEmail: (id: number) =>
+    request<WaitingEmailOut>(`/api/admin/waiting-emails/${id}/cancel`, { method: 'POST' }),
   createClientEmail: (partyId: number, body: ClientEmailCreate) =>
     request<ClientEmailOut>(`/api/admin/parties/${partyId}/emails`, { method: 'POST', body: json(body) }),
   editClientEmail: (id: number, body: ClientEmailEdit) =>

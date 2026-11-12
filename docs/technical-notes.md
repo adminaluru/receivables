@@ -391,6 +391,44 @@ python -m scripts.eval_providers --images C:\path\to\receipts --labels C:\path\t
   ```
   The platform page (below) sets the AI limit too.
 
+## The daily client email (Phase 6 Step 5b, P6-18)
+- **What waits.** Every client email the app sends by itself: the Phase 3 approval reminders and
+  accepted agent emails. Each becomes one row in `waiting_messages` (`app/services/daily_messages.py`).
+  There is never more than one waiting row per approval (a unique index on `dedupe_key`), so a reminder
+  that comes due while one waits is the same row. Emails a person sends (approval requests, payment
+  reminders, PO requests, invoices) go out at once, are never combined or held, and still count.
+- **When it goes.** The mail worker checks every minute. Each client's items go out once a day at the
+  company's send time (Admin › Reminders, "Client emails", default 9:00) in the **client's** time zone
+  (Clients › Edit client; blank = the company's). An item that arrives after today's send time waits
+  until tomorrow. "Weekdays only" (off by default: weekends are allowed on purpose) holds Saturday
+  and Sunday items until Monday.
+- **One email per contact.** Every contact gets one email with all of their items, addressed to them
+  alone. One item reads as it always did; two or more become one "N messages from …" email with a
+  section each. Where an approval reminder used to CC the escalation contact, each contact now gets
+  their own copy, and each section says "Also sent to: Riley Chen (escalation)". The reminder's text and
+  its **one** one-click link are made at sending, so the same link works from every contact's email.
+  The company's internal BCC gets the item once, with its first To contact's email.
+- **Re-checked before sending.** An item is dropped, with the reason kept, when the approval was
+  confirmed or withdrawn meanwhile, the invoice was paid, or its contacts were deactivated.
+- **Limits** (`app/services/contact_limits.py`). A combined email counts as one chasing email. A contact
+  already chased today waits until tomorrow; one with 4 chasing emails this week waits until Monday.
+  An item waits while any of its To contacts is held; a held CC contact is left off that day. An approval
+  reminder counts toward its 3 only when it actually goes out. **Days and weeks are in the client's time
+  zone. Limit weeks run Monday to Sunday and billing weeks Sunday to Saturday: that difference is on
+  purpose (owner, 2026-11-12), don't "fix" it.**
+- **Old items, revenue risk.** An agent's item waiting more than 7 days is dropped (its facts may be out
+  of date); approval reminders keep waiting. The company's admins get one email per item that has
+  waited more than 3 days, or that would go out after its deadline (an approval reminder: the end of the
+  invoice period plus `submission_window_days`). The limits protect the client's inbox; they never
+  stop the company's own team from hearing about a revenue risk.
+- **Cancel.** The client page lists what is waiting, when it goes and why it waits. Cancel is audited
+  (`waiting_message_cancelled`). A cancelled approval reminder skips that one only: the next one comes due
+  `approval_reminder_every_days` after the cancel.
+- **Two workers, restarts.** Each item is claimed for the day with one guarded update (`tried_on`), and a
+  reminder is counted with its own guarded update, so nothing goes out twice.
+- **Accepting an agent email** no longer fails when a contact is at the limit: it waits, and the proposal
+  shows when it goes (`sends_at`). An agent is still refused when it *proposes* to a contact at the limit.
+
 ## Platform admin web sign-in (P7-06a, D-26)
 - **Where.** Only on `PLATFORM_HOST` (laptop: `admin.localhost`, production: e.g. `admin.hourwisely.com`).
   `/api/platform/*` answers nowhere else, and the company API never answers there (both 404; only

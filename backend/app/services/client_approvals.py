@@ -6,9 +6,10 @@ over a date range (a Sunday→Saturday week by default).
   Portal clients (e.g. Beeline) get no email: the admin records what the portal shows. The hours
   shown are snapshotted per day.
 * Reminders go out automatically (services/approval_reminders.py): every
-  approval_reminder_every_days, at most MAX_REMINDERS, each with a new link that cancels the old
-  one. The first goes To only; once escalation_after_days have passed since it, the escalation
-  contact is copied in (contacts.reminder_recipients).
+  approval_reminder_every_days, at most MAX_REMINDERS. A due reminder waits for the client's daily
+  send (services/daily_messages.py, P6-18), which makes its text and ONE new link (cancelling the
+  old one) shared by every contact it goes to. The first goes To only; once escalation_after_days
+  have passed since it, the escalation contact gets it too (contacts.reminder_recipients).
 * Received: an admin enters what the client approved (any channel) and who approved it, with
   evidence files; or the approver uses the one-click link.
 * Confirmed only when nothing stands in the way (`problems`): the client's figures equal the hours
@@ -56,6 +57,7 @@ from app.tenancy import scope_to_company, unscoped
 from app.timeutil import as_utc
 
 MAX_REMINDERS = 3
+OPEN_STATUSES = (ApprovalStatus.REQUESTED, ApprovalStatus.REMINDED)  # still waiting for the client
 LINK_DAYS = 14
 OPEN_WEEKS = 13  # weeks to request are looked for this far back
 RELATED = "client_approval"
@@ -281,25 +283,70 @@ def _body(db: Session, c: _Ctx, url: str, reminder: int) -> tuple[str, str]:
     return subject, "\n".join(lines)
 
 
-def send_email(db: Session, c: _Ctx, sender: str, reminder: int = 0, today: date | None = None,
-               now: datetime | None = None) -> None:
-    """The request (reminder = 0) or reminder n. Commits."""
+# ---------------------------------------------------------------- reminders, at the daily send (P6-18)
+def reminder_context(db: Session, approval_id: int) -> _Ctx:
+    return _ctx(db, approval_id)
+
+
+def reminder_still_needed(c: _Ctx) -> str:
+    """Why a waiting reminder is no longer needed; "" when it still is."""
+    a = c.approval
+    if a.status not in (ApprovalStatus.REQUESTED, ApprovalStatus.REMINDED):
+        return f"The approval is {a.status} now"
+    if a.channel == ApprovalChannel.PORTAL:
+        return "The approval moved to the client's portal"
+    if a.reminders_sent >= MAX_REMINDERS:
+        return f"All {MAX_REMINDERS} reminders were already sent"
+    return ""
+
+
+def reminder_recipients(db: Session, c: _Ctx, today: date) -> tuple[list[str], list[str], list[str]]:
+    """(To, CC, BCC) of the next reminder: To only at first, the escalation contacts once
+    escalation_after_days have passed since the first reminder."""
+    to, cc, bcc = _recipients(db, c)
+    policy = resolve_policy(db, party_id=c.party.id, as_of=today)
+    escalation = [x.email for x in ContactRepository(db).for_party(c.party.id)
+                  if x.active and x.is_escalation and x.email]
+    to, cc = contacts.reminder_recipients(to, escalation, c.approval.first_reminder_on, today,
+                                          int(policy.get("escalation_after_days")))
+    return to, cc, bcc
+
+
+def start_reminder(db: Session, c: _Ctx, now: datetime) -> tuple[str, str, str] | None:
+    """Count the next reminder (once, even with two workers: commits) and make its ONE link.
+    Returns (subject, body, link hash), or None when another process already sent it."""
+    a = c.approval
+    n = a.reminders_sent
+    if not ClientApprovalRepository(db).claim_reminder(a.id, n, now):
+        return None
+    db.refresh(a)
+    token = _new_link(db, a, now)
+    subject, body = _body(db, c, _link(f"/approve/{token}"), n + 1)
+    return subject, body, _hash(token)
+
+
+def finish_reminder(db: Session, c: _Ctx, link_hash: str, email_id: int | None, today: date, now: datetime) -> None:
+    """After the daily send: tie the link to the first email that carried it. Commits."""
+    a = c.approval
+    link = ClientApprovalRepository(db).link_by_hash(link_hash)
+    if link is not None:
+        link.client_email_id = email_id
+    a.last_sent_at = now
+    if a.first_reminder_on is None:
+        a.first_reminder_on = today
+    ClientApprovalRepository(db).save()
+
+
+def send_email(db: Session, c: _Ctx, sender: str, now: datetime | None = None) -> None:
+    """The request, sent at once because an admin pressed Send (a person's email: never held back).
+    Reminders go through the client's daily send (start_reminder / finish_reminder). Commits."""
     a = c.approval
     now = now or datetime.now(timezone.utc)
     to, cc, bcc = _recipients(db, c)
-    if reminder:
-        policy = resolve_policy(db, party_id=c.party.id, as_of=today or now.date())
-        escalation = [x.email for x in ContactRepository(db).for_party(c.party.id)
-                      if x.active and x.is_escalation and x.email]
-        to, cc = contacts.reminder_recipients(to, escalation, a.first_reminder_on, today or now.date(),
-                                              int(policy.get("escalation_after_days")))
     token = _new_link(db, a, now)
-    url = _link(f"/approve/{token}")
-    subject, body = _body(db, c, url, reminder)
-    # The request is a person's (an admin pressed Send); reminders are the app's own (Phase 3).
-    source = MessageSource.AUTOMATIC if reminder else MessageSource.PERSON
+    subject, body = _body(db, c, _link(f"/approve/{token}"), 0)
     email = client_emails.send_now(db, sender, c.party.id, MessageType.APPROVAL_REQUEST, to, cc, bcc, subject, body,
-                                   RELATED, a.id, source=source)
+                                   RELATED, a.id, source=MessageSource.PERSON)
     link = ClientApprovalRepository(db).link_by_hash(_hash(token))
     if link is not None:
         link.client_email_id = email.id

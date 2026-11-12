@@ -81,6 +81,15 @@ def _clean(body: PartyIn) -> tuple[str, str, str]:
     return name, body.legal_name.strip(), body.address.strip()
 
 
+def _time_zone(body: PartyIn) -> str | None:
+    """The client's own time zone for the daily client emails (P6-18); None = the company's."""
+    from app.services.company_settings import valid_time_zone
+    zone = (body.time_zone or "").strip()
+    if zone and not valid_time_zone(zone):
+        raise InvalidInput(f"{zone} is not a time zone: use a name like America/New_York")
+    return zone or None
+
+
 def _unique_name(db: Session, name: str, party: Party | None) -> None:
     other = PartyRepository(db).find_by_name(name)
     if other is not None and (party is None or other.id != party.id):
@@ -97,7 +106,7 @@ def stage_party(db: Session, body: PartyIn) -> Party:
     _unique_name(db, name, None)
     _check_parent(db, None, body.parent_party_id)
     return PartyRepository(db).stage(Party(name=name, type=body.type, legal_name=legal_name, address=address,
-                                           parent_party_id=body.parent_party_id))
+                                           parent_party_id=body.parent_party_id, time_zone=_time_zone(body)))
 
 
 def create_party(db: Session, actor: User, body: PartyIn) -> Party:
@@ -113,7 +122,7 @@ def update_party(db: Session, actor: User, party_id: int, body: PartyIn) -> Part
     _unique_name(db, name, party)
     _check_parent(db, party, body.parent_party_id)
     party.name, party.type, party.legal_name, party.address = name, body.type, legal_name, address
-    party.parent_party_id = body.parent_party_id
+    party.parent_party_id, party.time_zone = body.parent_party_id, _time_zone(body)
     PartyRepository(db).save(party)
     activity.record(actor.id, "party_updated", party_id=party.id)
     return party

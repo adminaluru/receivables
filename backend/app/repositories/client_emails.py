@@ -3,7 +3,7 @@ client_email_actions."""
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import ClientEmail, ClientEmailAction, ClientEmailActionKind
+from app.models import ClientEmail, ClientEmailAction, ClientEmailActionKind, WaitingMessage, WaitingStatus
 
 
 class ClientEmailRepository:
@@ -24,17 +24,27 @@ class ClientEmailRepository:
         self.db.refresh(email)
         return email
 
+    def _combined_ids(self, related_kind: str, related_id: int) -> list[int]:
+        """Emails that carried this record inside a combined daily email (P6-18): the waiting item
+        that went out keeps their ids."""
+        ids: list[int] = []
+        for row in self.db.scalars(select(WaitingMessage.client_email_ids).where(
+                WaitingMessage.related_kind == related_kind, WaitingMessage.related_id == related_id,
+                WaitingMessage.status == WaitingStatus.SENT)):
+            ids.extend(int(i) for i in row or [])
+        return ids
+
     def latest_related(self, related_kind: str, related_id: int) -> ClientEmail | None:
-        """The last email sent about this record (e.g. a client approval)."""
-        return self.db.scalar(select(ClientEmail).where(ClientEmail.related_kind == related_kind,
-                                                        ClientEmail.related_id == related_id)
-                              .order_by(ClientEmail.id.desc()).limit(1))
+        """The last email sent about this record (e.g. a client approval), a combined one included."""
+        return next(iter(self.related(related_kind, related_id)), None)
 
     def related(self, related_kind: str, related_id: int) -> list[ClientEmail]:
-        """Every email about this record, newest first."""
-        return list(self.db.scalars(select(ClientEmail).where(ClientEmail.related_kind == related_kind,
-                                                              ClientEmail.related_id == related_id)
-                                    .order_by(ClientEmail.id.desc())))
+        """Every email about this record, newest first, combined daily emails included."""
+        condition = (ClientEmail.related_kind == related_kind) & (ClientEmail.related_id == related_id)
+        combined = self._combined_ids(related_kind, related_id)
+        if combined:
+            condition = condition | ClientEmail.id.in_(combined)
+        return list(self.db.scalars(select(ClientEmail).where(condition).order_by(ClientEmail.id.desc())))
 
     def has_actions(self, email_id: int) -> bool:
         return self.db.scalar(select(ClientEmailAction.id).where(ClientEmailAction.client_email_id == email_id)

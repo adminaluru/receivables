@@ -9,10 +9,10 @@ from app.schemas import (
     AssignmentIn, AssignmentOut, BillRateIn, BillRateOut, ClientEmailCreate, ClientEmailEdit, ClientEmailOut, ContactIn,
     ContactOut, InternalBccIn, InternalBccOut, PartyIn, PartyOut, ProfileClientsConfirm, ProfileClientsPreview,
     ProfileClientsResult, RecipientDefaultsIn, RecipientDefaultsOut, TimeEntryAdminOut, TimeEntryEdit,
-    UnassignedEntryOut,
+    UnassignedEntryOut, WaitingMessageOut,
 )
 from app.security import require_admin
-from app.services import client_emails, clients, contacts, profile_clients, time_entries
+from app.services import client_emails, clients, contacts, daily_messages, profile_clients, time_entries
 
 router = APIRouter(prefix="/api/admin", tags=["clients"], dependencies=[Depends(require_admin)])
 
@@ -92,6 +92,19 @@ def edit_client_email(email_id: int, body: ClientEmailEdit, admin: User = Depend
                       db: Session = Depends(get_db)) -> ClientEmailOut:
     """Edit a draft's To, CC, BCC, subject and body. A client contact is refused in BCC."""
     return client_emails.edit_draft(db, admin, email_id, body)
+
+
+@router.get("/parties/{party_id}/waiting-emails", response_model=list[WaitingMessageOut])
+def list_waiting_emails(party_id: int, db: Session = Depends(get_db)) -> list[WaitingMessageOut]:
+    """The app's own client emails waiting for the client's daily send (P6-18)."""
+    return daily_messages.list_for_party(db, party_id)
+
+
+@router.post("/waiting-emails/{item_id}/cancel", response_model=WaitingMessageOut)
+def cancel_waiting_email(item_id: int, admin: User = Depends(require_admin),
+                         db: Session = Depends(get_db)) -> WaitingMessageOut:
+    """Cancel one waiting email (audited). A cancelled approval reminder skips that one only."""
+    return daily_messages.cancel(db, admin, item_id)
 
 
 @router.post("/client-emails/{email_id}/send", response_model=ClientEmailOut)
