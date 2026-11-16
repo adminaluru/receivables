@@ -21,3 +21,8 @@ build/
 !.env.example# playwright
 e2e/test-results/
 e2e/playwright-report/
+# live test progress and run times (tests/progress_plugin.py): local only
+backend/.test-progress.json
+backend/.test-progress.json.tmp
+backend/.test-durations.json
+backend/.test-durations.json.tmp

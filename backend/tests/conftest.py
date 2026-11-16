@@ -19,6 +19,9 @@ from sqlalchemy.engine import make_url
 
 from app.config import ENV_FILE, Settings
 
+# Live progress (backend/.test-progress.json) and per-test run times (backend/.test-durations.json).
+pytest_plugins = ["tests.progress_plugin"]
+
 
 def _test_database_url() -> str:
     """TEST_DATABASE_URL, else the app's PostgreSQL settings with the database set to TEST_POSTGRES_DB,

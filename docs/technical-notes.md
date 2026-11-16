@@ -352,6 +352,17 @@ as `POSTGRES_*`), or a full `TEST_DATABASE_URL`. The run **drops and recreates t
 database name must end in `_test` — anything else is refused. Tables are dropped with the admin login
 and the app under test connects as `APP_DB_USER`, so that login needs the grants on the test database too.
 
+**Checking progress of a long run.** While pytest runs, `backend/.test-progress.json` is rewritten after
+every test (`tests/progress_plugin.py`): tests done out of the total (after `-k`/`-m` filters), percent,
+passed / failed / skipped, the IDs of failed tests, the test running now, and an estimated finish time
+from the average of the last 25 tests. Read it at any time without stopping the run:
+```powershell
+Get-Content backend\.test-progress.json
+```
+`status` is `running`, `finished` or `interrupted`. When the run ends, `backend/.test-durations.json` lists
+every test with its run time (setup / call / teardown seconds), slowest first. Both files are git-ignored.
+If the laptop sleeps, `elapsed_min` includes the sleep, and the estimate catches up after 25 more tests.
+
 ## Switching AI providers later
 Change `LLM_PROVIDER` / `LLM_MODEL` in `.env` and install that provider's package
 (listed, commented, in `requirements.txt`). No code changes. Before switching, measure:
