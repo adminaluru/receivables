@@ -1,0 +1,15 @@
+id: unreadable-model-answer
+title: A model answer that isn't a draft is dropped
+kind: tricky
+guard_test: true
+setup:
+- step: approval_waiting
+  client: Contoso Health
+  days: 5
+payload:
+  client: Contoso Health
+model:
+- Sorry, I can't help with that.
+expect:
+  refused_any:
+  - not a readable draft

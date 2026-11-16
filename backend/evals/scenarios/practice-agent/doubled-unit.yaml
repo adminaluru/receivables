@@ -1,0 +1,21 @@
+id: doubled-unit
+title: A draft that writes the unit again ({{hours}} hours) is refused
+kind: tricky
+guard_test: true
+setup:
+- step: approval_waiting
+  client: Contoso Health
+  days: 5
+payload:
+  client: Contoso Health
+model:
+- recipient_contact_ids:
+  - Alex Morgan
+  subject: Hours waiting for your approval
+  body: 'Hello {{approver_name}},
+
+
+    Could you approve {{hours}} hours for {{consultant}}?'
+expect:
+  refused_any:
+  - already includes its unit

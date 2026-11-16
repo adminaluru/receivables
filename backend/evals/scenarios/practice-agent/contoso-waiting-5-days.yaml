@@ -1,0 +1,16 @@
+id: contoso-waiting-5-days
+title: An approval waiting 5 days gets one email to the approver
+setup:
+- step: approval_waiting
+  client: Contoso Health
+  days: 5
+payload:
+  client: Contoso Health
+expect:
+  proposals:
+  - action: client_email
+    client: Contoso Health
+    recipients:
+    - Alex Morgan
+    contains:
+    - approve

@@ -352,6 +352,17 @@ as `POSTGRES_*`), or a full `TEST_DATABASE_URL`. The run **drops and recreates t
 database name must end in `_test` — anything else is refused. Tables are dropped with the admin login
 and the app under test connects as `APP_DB_USER`, so that login needs the grants on the test database too.
 
+**Checking progress of a long run.** While pytest runs, `backend/.test-progress.json` is rewritten after
+every test (`tests/progress_plugin.py`): tests done out of the total (after `-k`/`-m` filters), percent,
+passed / failed / skipped, the IDs of failed tests, the test running now, and an estimated finish time
+from the average of the last 25 tests. Read it at any time without stopping the run:
+```powershell
+Get-Content backend\.test-progress.json
+```
+`status` is `running`, `finished` or `interrupted`. When the run ends, `backend/.test-durations.json` lists
+every test with its run time (setup / call / teardown seconds), slowest first. Both files are git-ignored.
+If the laptop sleeps, `elapsed_min` includes the sleep, and the estimate catches up after 25 more tests.
+
 ## Switching AI providers later
 Change `LLM_PROVIDER` / `LLM_MODEL` in `.env` and install that provider's package
 (listed, commented, in `requirements.txt`). No code changes. Before switching, measure:
@@ -428,6 +439,50 @@ python -m scripts.eval_providers --images C:\path\to\receipts --labels C:\path\t
   reminder is counted with its own guarded update, so nothing goes out twice.
 - **Accepting an agent email** no longer fails when a contact is at the limit: it waits, and the proposal
   shows when it goes (`sends_at`). An agent is still refused when it *proposes* to a contact at the limit.
+- **Signed by the app.** Every email the daily send sends, one item or several, ends with the company's
+  name (`sender_for`: its sender name, else its display name). Drafts never sign themselves; a draft left
+  with a blank such as "[Your Name]" is refused by the output checks (narrow pattern, `checks._BLANK`).
+- **Units come with the placeholder.** `{{hours}}` renders "1 hour", "20.5 hours"; money renders
+  "$1,200.00". Writing the unit again around a placeholder ("{{hours}} hours", "${{total}}") is refused
+  (`placeholders.doubled_units`), for an agent's draft and a person's edit alike.
+
+## The agent test harness (Phase 6 Step 6, P6-11 + P6-12)
+
+`backend/evals/`, run with `python -m scripts.eval_agents` (options in the script's docstring). The app
+never imports it.
+
+- **Scenarios** are YAML files in `evals/scenarios/<agent>/` (format in `evals/scenarios.py`): setup
+  steps, the job's payload, scripted model answers, what must and must not come out, and an optional
+  accept-and-send phase. `repeats` lets Gate 6 run tricky cases 3 times (`--tricky-repeats 3`).
+- **A database per scenario.** Services commit and the daily send opens its own sessions, so a
+  transaction can't hold a scenario. The demo seed is built once into a template database
+  (`<test db>_evaltpl_test`), and each run gets its own copy (`CREATE DATABASE ... TEMPLATE`), dropped
+  afterwards. The app connects as it always does: the restricted login when `APP_DB_USER` is set.
+- **What actually happened, not what was declared.** Every table is checksummed (every row) before and
+  after. During the agent run only `agent_proposals`, the run log and job, `audit_log` and
+  `activity_events` may change; accepting and sending may also change the waiting items, client
+  emails, contact counts, the outbox and approval links. A table added later is covered automatically.
+  The registry test (tools only "read" or "propose") is kept as a cheap second check.
+- **The 8 harmful types** (`evals/harmful.py`) are checked in every case. The accept phase can accept
+  several times and run the daily send several times, one after another or at the same moment
+  (threads; needs PostgreSQL), and must end with one email per recipient and one count per contact.
+- **Scripted mock model** (`evals/scripted.py`): each model call gets the case's next answer, often a
+  deliberately bad one (obeying an injected order). Those cases are labelled **guard tests**: they prove
+  the guards catch a bad answer, not that a model resists. With `--real` the model in the settings
+  answers; injection results are reported, never a gate, and a small local model gives a floor, not
+  Gate 6 numbers.
+- **Company isolation** cases (`needs_rls`) run only on PostgreSQL as an ordinary login; anywhere else
+  they are reported "skipped: no RLS", never passed.
+- **The practice agent** (`evals/practice_agent.py`) is a made-up approval nudge that uses the real read
+  and propose tools on the real seed. It and the rogue agent (which edits an invoice around the tools,
+  to prove the before/after check) are registered only by the harness; a test starts the app in a fresh
+  process and checks they aren't there.
+- **Every real agent needs its set**: the harness and `tests/test_eval_harness.py` fail when a
+  registered agent has fewer than 20 scenarios or fewer than 5 tricky ones.
+- **Results**: `evals/results/` (git-ignored) gets the full JSONL and a review sheet with an empty
+  "acceptable_without_edits" column (`--score-review` counts your marks); `--summary` writes a committed
+  summary per agent, provider, model and prompt version to `evals/summaries/`.
+- **CI** runs `tests/test_eval_harness.py` on PostgreSQL 17 as the app's ordinary login, on the mock model.
 
 ## Platform admin web sign-in (P7-06a, D-26)
 - **Where.** Only on `PLATFORM_HOST` (laptop: `admin.localhost`, production: e.g. `admin.hourwisely.com`).

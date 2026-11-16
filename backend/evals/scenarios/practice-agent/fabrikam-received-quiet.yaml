@@ -1,0 +1,5 @@
+id: fabrikam-received-quiet
+title: An approval the client already answered needs nothing
+payload:
+  client: Fabrikam Logistics
+expect: {}

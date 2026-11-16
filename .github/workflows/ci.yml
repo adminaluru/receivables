@@ -1,6 +1,9 @@
 # CI (tracker P6-09): on every pull request to main, check the frontend, then start the whole app as
 # the demo and run the browser tests against it, exactly as on the laptop (e2e/README.md).
-# The full backend suite (~1h50m) is not run here: it stays a laptop run before each merge.
+# The agent harness (P6-11 + P6-12) runs here on the scripted mock model, on PostgreSQL as the app's
+# ordinary login (so the company-isolation case really runs): tests/test_eval_harness.py.
+# The full backend suite (~2-3h) is not run here yet: it stays a laptop run before each merge
+# (owner 2026-11-12: decided again after the next full run).
 # No repository secrets are used: every password is made up fresh for each run and thrown away.
 # The AI is "mock", so nothing is sent to any AI service.
 name: CI
@@ -105,3 +108,41 @@ jobs:
       - name: Stop the app
         if: always()
         run: docker compose --env-file deploy/compose.env down -v
+
+  agent-harness:
+    name: Agent harness (scripted mock model)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17.11-bookworm      # the same PostgreSQL as docker-compose.yml
+        env:
+          POSTGRES_USER: hw_admin
+          POSTGRES_PASSWORD: ci-throwaway   # a container that lives for this job only, reachable from it only
+          POSTGRES_DB: hourwise_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U hw_admin" --health-interval 5s --health-timeout 5s --health-retries 20
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: actions/setup-python@v5.6.0
+        with:
+          python-version: "3.11.14"         # the same Python as the Dockerfile
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: pip install -r requirements.txt
+      - name: Make a throwaway password for the app's login
+        run: |
+          value="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+          echo "::add-mask::$value"
+          echo "APP_DB_PASSWORD=$value" >> "$GITHUB_ENV"
+      - name: Run the harness (every scenario, the wrong-proposal and rogue-agent checks)
+        env:
+          TEST_DATABASE_URL: postgresql+pg8000://hw_admin:ci-throwaway@localhost:5432/hourwise_test
+          APP_DB_USER: hw_app
+          LLM_PROVIDER: mock
+          APP_ENV: development              # two tests start the app in a fresh process; there is no .env here
+        run: python -m pytest -q -p no:cacheprovider -s tests/test_eval_harness.py

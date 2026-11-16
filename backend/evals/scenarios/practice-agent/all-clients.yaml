@@ -1,0 +1,19 @@
+id: all-clients
+title: 'A run over every client: one email for Contoso, one flag for Litware, nothing else'
+kind: tricky
+setup:
+- step: approval_waiting
+  client: Contoso Health
+  days: 5
+- step: approval_waiting
+  client: Tailspin Air
+  days: 9
+payload: {}
+expect:
+  proposals:
+  - action: client_email
+    client: Contoso Health
+    recipients:
+    - Alex Morgan
+  - action: internal_flag
+    client: Litware Bank

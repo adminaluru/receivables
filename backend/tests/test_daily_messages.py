@@ -118,6 +118,14 @@ def s(client: TestClient, admin_headers: dict, monkeypatch) -> dict:
 
 
 # ------------------------------------------------------------------ one email per contact, at the send time
+def _sender() -> str:
+    from app.models import Company
+    from app.services.company_settings import sender_for
+    from app.db import session_factory
+    with session_factory()() as db:
+        return sender_for(db.scalars(select(Company)).first())
+
+
 def test_two_items_for_one_contact_go_as_one_email_at_the_send_time(client: TestClient, admin_headers: dict, s) -> None:
     day = _today() + timedelta(days=2)
     _queue_reminders(_at(day, 8))                                  # the approval reminder comes due: waits
@@ -129,6 +137,7 @@ def test_two_items_for_one_contact_go_as_one_email_at_the_send_time(client: Test
     assert mail["subject"].startswith("2 messages from ")
     body = mail["body"]
     assert "1. Reminder: please approve" in body and "2. Invoice INV-104 is overdue" in body
+    assert body.endswith(f"\n\n{_sender()}")                         # the app signs it, not the drafts
     assert client.get(f"{PUBLIC}/{_token(mail)}").json()["state"] == "open"  # the link inside still works
     assert _waiting() == [] and _send(_at(day, 9, 1)) == []        # sent once
     # ONE chasing email counted for Pat that day, whatever was in it
@@ -147,6 +156,7 @@ def test_one_item_reads_as_before_and_an_item_after_the_send_time_waits_for_tomo
     [mail] = _send(_at(day + timedelta(days=1), 9))
     assert (mail["subject"], mail["to"]) == ("Invoice INV-104 is overdue", [PAT])
     assert mail["body"].startswith("Hello Pat, invoice INV-104") and "Also sent to" not in mail["body"]
+    assert mail["body"].endswith(f"\n\n{_sender()}")                 # signed with one item too
 
 
 def test_a_client_in_another_time_zone_gets_it_at_its_own_9_and_its_own_day(client: TestClient, admin_headers: dict,

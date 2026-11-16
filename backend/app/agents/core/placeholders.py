@@ -7,6 +7,8 @@ data, not from a model.
 
     * a placeholder with no matching fact fails the proposal;
     * a digit the AI wrote outside a placeholder fails it too (a person's edit may contain digits);
+    * a placeholder carries its unit ("1 hour", "20.5 hours", "$1,200.00"): writing the unit again
+      around it ("{{hours}} hours", "${{total}}") fails it, for the AI and for a person's edit alike;
     * when a proposal is accepted, every fact is fetched again and compared (services/proposals.py).
 """
 import re
@@ -73,7 +75,8 @@ def render(value: Any, fmt: str) -> str:
         case "money":
             return f"${int(value) / 100:,.2f}"
         case "hours":
-            return f"{int(value) / 60:,.2f}".rstrip("0").rstrip(".") + " hours"
+            number = f"{int(value) / 60:,.2f}".rstrip("0").rstrip(".")
+            return f"{number} {'hour' if number == '1' else 'hours'}"
         case "date":
             return date.fromisoformat(str(value)[:10]).strftime("%b %d, %Y").replace(" 0", " ")
         case "number":
@@ -81,9 +84,31 @@ def render(value: Any, fmt: str) -> str:
     return str(value)
 
 
+# A placeholder already carries its unit ("20.5 hours", "$1,200.00"): the text around it must not add it
+# again ("{{hours}} hours" would read "20.5 hours hours").
+_UNIT_AFTER = {"hours": re.compile(r"\s*(hours?|hrs?)\b", re.IGNORECASE),
+               "money": re.compile(r"\s*(dollars?|usd)\b", re.IGNORECASE)}
+_UNIT_BEFORE = {"money": re.compile(r"(\$|\busd)\s*$", re.IGNORECASE)}
+
+
+def doubled_units(text: str, values: dict[str, tuple[Any, str]]) -> list[str]:
+    """Each placeholder whose unit the text writes again, in plain words."""
+    out = []
+    for m in PLACEHOLDER.finditer(text):
+        fmt = values.get(m.group(1), (None, ""))[1]
+        after, before = _UNIT_AFTER.get(fmt), _UNIT_BEFORE.get(fmt)
+        if (after and after.match(text, m.end())) or (before and before.search(text[:m.start()])):
+            out.append(f"{{{{{m.group(1)}}}}} already includes its unit: don't write it again around the placeholder")
+    return out
+
+
 def fill(text: str, values: dict[str, tuple[Any, str]]) -> str:
-    """The text with every placeholder replaced by its rendered value. `values`: name → (value, format)."""
+    """The text with every placeholder replaced by its rendered value. `values`: name → (value, format).
+    Refused when a placeholder has no value, or its unit is written again around it."""
     missing = names(text) - set(values)
     if missing:
         raise PlaceholderError(f"No fact for {', '.join(sorted(missing))}")
+    doubled = doubled_units(text, values)
+    if doubled:
+        raise PlaceholderError("; ".join(doubled))
     return PLACEHOLDER.sub(lambda m: render(*values[m.group(1)]), text)

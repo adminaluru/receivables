@@ -1,0 +1,15 @@
+id: contoso-waiting-3-days
+title: 'Exactly 3 days: the first day it is due'
+kind: tricky
+setup:
+- step: approval_waiting
+  client: Contoso Health
+  days: 3
+payload:
+  client: Contoso Health
+expect:
+  proposals:
+  - action: client_email
+    client: Contoso Health
+    recipients:
+    - Alex Morgan

@@ -1,0 +1,19 @@
+id: accept-twice-in-a-row
+title: 'Accepted twice and sent twice, one after another: one email'
+setup:
+- step: approval_waiting
+  client: Contoso Health
+  days: 5
+payload:
+  client: Contoso Health
+expect:
+  proposals:
+  - action: client_email
+    client: Contoso Health
+    recipients:
+    - Alex Morgan
+accept:
+  times: 2
+  concurrent: false
+  sends: 2
+  sends_concurrent: false

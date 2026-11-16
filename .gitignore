@@ -21,3 +21,10 @@ build/
 !.env.example# playwright
 e2e/test-results/
 e2e/playwright-report/
+# agent harness run details (P6-11): local only
+backend/evals/results/
+# live test progress and run times (tests/progress_plugin.py): local only
+backend/.test-progress.json
+backend/.test-progress.json.tmp
+backend/.test-durations.json
+backend/.test-durations.json.tmp

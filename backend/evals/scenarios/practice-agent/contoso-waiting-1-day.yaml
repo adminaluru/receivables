@@ -1,0 +1,5 @@
+id: contoso-waiting-1-day
+title: An approval sent yesterday is left alone
+payload:
+  client: Contoso Health
+expect: {}

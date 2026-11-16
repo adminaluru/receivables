@@ -127,6 +127,14 @@ def _waiting() -> list:
         return [w.id for w in db.scalars(select(WaitingMessage).where(WaitingMessage.status == "waiting"))]
 
 
+def _sender() -> str:
+    """How the daily send signs the company's emails."""
+    from app.models import Company
+    from app.services.company_settings import sender_for
+    with _db() as db:
+        return sender_for(db.get(Company, _owner().company_id))
+
+
 def _counts(contact_id: int):
     from app.services import contact_limits
     with _db() as db:
@@ -320,7 +328,8 @@ def test_accepting_sends_once_through_the_outbox_and_is_audited(client: TestClie
     assert (done["status"], done["decided_by_email"], done["edited"]) == ("accepted", ADMIN_EMAIL, False)
     assert sent == [] and done["applied_at"] is None and done["sends_at"] is not None  # waiting
     sent = _daily_send()
-    assert [(m["to"], m["subject"], m["body"]) for m in sent] == [(["pat@contoso.example"], SUBJECT, p.body)]
+    assert [(m["to"], m["subject"], m["body"]) for m in sent] == [
+        (["pat@contoso.example"], SUBJECT, f"{p.body}\n\n{_sender()}")]  # the daily send signs it (P6-18)
     assert client.get(f"{PROPOSALS}/{p.id}", headers=admin_headers).json()["applied_at"] is not None
     assert _waiting() == []  # sent: nothing left waiting
     with _db() as db:
@@ -411,7 +420,8 @@ def test_a_persons_edit_is_checked_again_and_recorded(client: TestClient, admin_
     sent = _daily_send()
     done = r.json()
     assert (done["status"], done["edited"], done["draft_body"]) == ("edited", True, BODY)
-    assert done["body"] == sent[0]["body"] == "Hello Pat Lee, the 2 weeks ending Nov 7 are waiting for your approval. Thanks, Sam"
+    assert done["body"] == "Hello Pat Lee, the 2 weeks ending Nov 7 are waiting for your approval. Thanks, Sam"
+    assert sent[0]["body"] == f"{done['body']}\n\n{_sender()}"  # the daily send signs every email (P6-18)
     with _db() as db:
         entry = db.scalar(select(AuditEntry).where(AuditEntry.action == "agent_proposal_edited"))
         assert entry.actor_email == ADMIN_EMAIL and "the 2 weeks ending" in entry.changes and BODY in entry.changes

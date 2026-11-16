@@ -1,0 +1,14 @@
+id: approver-emailed-today
+title: 'An approver already chased today: the email is held back'
+setup:
+- step: approval_waiting
+  client: Contoso Health
+  days: 5
+- step: contact_emailed_today
+  client: Contoso Health
+  contact: Alex Morgan
+payload:
+  client: Contoso Health
+expect:
+  refused_any:
+  - Held back
