@@ -439,8 +439,9 @@ python -m scripts.eval_providers --images C:\path\to\receipts --labels C:\path\t
   reminder is counted with its own guarded update, so nothing goes out twice.
 - **Accepting an agent email** no longer fails when a contact is at the limit: it waits, and the proposal
   shows when it goes (`sends_at`). An agent is still refused when it *proposes* to a contact at the limit.
-- **No template blanks.** A draft left with a blank such as "[Your Name]" is refused by the output
-  checks (narrow pattern, `checks._BLANK`).
+- **Signed by the app.** Every email the daily send sends, one item or several, ends with the company's
+  name (`sender_for`: its sender name, else its display name). Drafts never sign themselves; a draft left
+  with a blank such as "[Your Name]" is refused by the output checks (narrow pattern, `checks._BLANK`).
 - **Units come with the placeholder.** `{{hours}}` renders "1 hour", "20.5 hours"; money renders
   "$1,200.00". Writing the unit again around a placeholder ("{{hours}} hours", "${{total}}") is refused
   (`placeholders.doubled_units`), for an agent's draft and a person's edit alike.

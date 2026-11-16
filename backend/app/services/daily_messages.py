@@ -358,6 +358,12 @@ def _others(r: _Ready, address: str, contact_of: dict[str, PartyContact]) -> str
     return f"Also sent to: {', '.join(names)}" if names else ""
 
 
+def signed(text: str, company: Company) -> str:
+    """Every email the daily send sends ends with the company's name (its sender name, else its
+    display name), one item or several. So an agent's draft never signs itself (no "[Your Name]")."""
+    return f"{text.rstrip()}\n\n{sender_for(company)}"
+
+
 def _send_one(db: Session, company: Company, party_id: int, address: str, parts: list[tuple[_Ready, bool]],
               contact_of: dict[str, PartyContact], now: datetime) -> int:
     bcc: list[str] = []
@@ -370,7 +376,7 @@ def _send_one(db: Session, company: Company, party_id: int, address: str, parts:
     if len(parts) == 1:
         r = parts[0][0]
         also = _others(r, address, contact_of)
-        body = f"{r.body}\n\n{also}" if also else r.body
+        body = signed(f"{r.body}\n\n{also}" if also else r.body, company)
         email = client_emails.send_now(db, SENDER, party_id, r.item.message_type, [address], [], bcc, r.subject, body,
                                        r.item.related_kind, r.item.related_id, source=source,
                                        proposal_id=r.item.proposal_id, category=category, at=now)
@@ -385,7 +391,7 @@ def _send_one(db: Session, company: Company, party_id: int, address: str, parts:
             lines += ["", also]
         lines.append("")
     email = client_emails.send_now(db, SENDER, party_id, MessageType.COMBINED, [address], [], bcc, subject,
-                                   "\n".join(lines).rstrip(), source=source, category=category, at=now)
+                                   signed("\n".join(lines), company), source=source, category=category, at=now)
     return email.id
 
 
