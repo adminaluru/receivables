@@ -21,9 +21,9 @@ from app.repositories.policies import PolicyRepository
 from app.repositories.profiles import ProfileRepository
 from app.repositories.users import UserRepository
 from app.schemas import AccountCreate, AccountListItem, AccountUpdate, MeOut, TokenResponse, UserOut
-from app.security import create_access_token, hash_password, verify_password
+from app.security import create_access_token, hash_password, needs_rehash, verify_password
 from app.services import activity, audit, company_settings, demo_rules, login_limits
-from app.tenancy import unscoped
+from app.tenancy import scope_to_company, unscoped
 from app.timeutil import as_utc
 
 logger = logging.getLogger(__name__)
@@ -111,6 +111,9 @@ def authenticate(db: Session, email: str, password: str, ip: str) -> TokenRespon
         raise Unauthorized("This temporary password has expired. Ask an administrator for a new one.")
     if not demo_rules.may_sign_in(user):  # the demo: the owner and the one demo employee
         raise Forbidden("In the demo, sign in with the company owner's or the demo employee's account.")
+    if needs_rehash(user.password_hash):  # made at a lower strength: upgrade it (committed just below)
+        scope_to_company(db, user.company_id)  # the password matched: the write is in the user's company
+        user.password_hash = hash_password(password)
     login_limits.record_success(db, key)
     activity.record(user.id, "login_success")
     return _token(user)

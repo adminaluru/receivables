@@ -3,6 +3,7 @@
 Rule: the acting user's identity ALWAYS comes from the verified token, never from a
 request parameter. That is what stops user A reading user B's data by editing a URL.
 """
+import sys
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 
@@ -21,6 +22,7 @@ from app.tenancy import scope_to_company, unscoped
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/token")
 
 _BCRYPT_MAX_BYTES = 72  # bcrypt ignores bytes beyond 72; reject rather than silently truncate
+_test_rounds: int | None = None  # set only by the test suite (use_test_rounds)
 
 
 def client_ip(request: Request) -> str:
@@ -37,11 +39,42 @@ def client_ip(request: Request) -> str:
     return peer
 
 
-def hash_password(plain: str) -> str:
+def use_test_rounds(rounds: int | None) -> None:
+    """The test suite only (tests/conftest.py): a cheap hash strength, because at full strength
+    about half of the suite's time went to hashing and checking passwords (P6-19). Refused outside
+    pytest. None goes back to PASSWORD_HASH_ROUNDS."""
+    global _test_rounds
+    if rounds is not None and "pytest" not in sys.modules:
+        raise RuntimeError("A lower password hash strength is for the test suite only")
+    _test_rounds = rounds
+
+
+def hash_rounds() -> int:
+    """The strength new password hashes get: PASSWORD_HASH_ROUNDS (12 or more), lower only in tests."""
+    return _test_rounds if _test_rounds is not None else get_settings().password_hash_rounds
+
+
+def hash_password(plain: str, *, full_strength: bool = False) -> str:
+    """full_strength: always PASSWORD_HASH_ROUNDS, even in tests. The seed and account scripts use
+    it, so no weak hash ever reaches development or demo data."""
     raw = plain.encode("utf-8")
     if len(raw) > _BCRYPT_MAX_BYTES:
         raise ValueError("Password too long")
-    return bcrypt.hashpw(raw, bcrypt.gensalt()).decode("utf-8")
+    rounds = get_settings().password_hash_rounds if full_strength else hash_rounds()
+    return bcrypt.hashpw(raw, bcrypt.gensalt(rounds=rounds)).decode("utf-8")
+
+
+def rounds_of(hashed: str) -> int:
+    """The strength a stored hash was made with ("$2b$12$..." -> 12); 0 if it can't be read."""
+    try:
+        return int(hashed.split("$")[2])
+    except (IndexError, ValueError):
+        return 0
+
+
+def needs_rehash(hashed: str) -> bool:
+    """True when a stored hash is weaker than new hashes now get; sign-in then re-hashes it."""
+    return rounds_of(hashed) < hash_rounds()
 
 
 def verify_password(plain: str, hashed: str) -> bool:

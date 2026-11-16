@@ -42,7 +42,7 @@ def prompt_password() -> str:
             print(f"Use at least {MIN_LENGTH} characters.")
             continue
         try:
-            hash_password(first)  # rejects passwords bcrypt would silently truncate
+            hash_password(first, full_strength=True)  # rejects passwords bcrypt would silently truncate
         except ValueError:
             print("That password is too long.")
             continue

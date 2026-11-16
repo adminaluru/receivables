@@ -352,6 +352,20 @@ as `POSTGRES_*`), or a full `TEST_DATABASE_URL`. The run **drops and recreates t
 database name must end in `_test` — anything else is refused. Tables are dropped with the admin login
 and the app under test connects as `APP_DB_USER`, so that login needs the grants on the test database too.
 
+**One run at a time.** On PostgreSQL a run takes an advisory lock on the test server when it starts; a
+second run started meanwhile stops at once with "Another test run is already using…". After each test
+the suite waits (up to 10 s) for any `agent-job-*` thread to finish before the next test drops the tables.
+
+**Password hash strength (P6-19).** `PASSWORD_HASH_ROUNDS` (bcrypt cost) defaults to 12, and the app
+refuses to start with anything lower. Only the test suite hashes at a cheap strength (4), set in code
+(`app.security.use_test_rounds`, refused outside pytest), because at full strength about half of the
+suite's time went to hashing and checking passwords (measured: 48% of the time on five test files). The
+seed, `platform_admin` and `recover_owner` scripts always hash at full strength, so no weak hash reaches
+development or demo data. A sign-in re-hashes a stored hash made at a lower strength than the setting
+(company users and platform admins). Copying a migrated template database per test, instead of dropping
+the tables and migrating, was measured too and saved nothing on the laptop (a copy ≈ 0.9 s, the same as
+drop + migrate), so it was not kept.
+
 **Checking progress of a long run.** While pytest runs, `backend/.test-progress.json` is rewritten after
 every test (`tests/progress_plugin.py`): tests done out of the total (after `-k`/`-m` filters), percent,
 passed / failed / skipped, the IDs of failed tests, the test running now, and an estimated finish time

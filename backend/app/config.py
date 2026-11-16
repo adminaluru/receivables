@@ -103,6 +103,10 @@ class Settings(BaseSettings):
     jwt_secret: str = "change-me-in-env"
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 60 * 8
+    # How hard a password hash is to crack (bcrypt cost: each step up doubles the work). 12 is the
+    # floor everywhere: a lower value refuses to start. Only the test suite can go lower, in code
+    # (app.security.use_test_rounds), never through this setting.
+    password_hash_rounds: int = Field(default=12, ge=12, le=31)
     # Development only: at startup, if the default company has no owner, this account is promoted
     # (or created with ADMIN_PASSWORD). Ignored in production, where owners are created only by
     # scripts/companies.py and scripts/recover_owner.py (main.bootstrap_default_owner).

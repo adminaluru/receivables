@@ -2,12 +2,23 @@
 
 To run against PostgreSQL, set TEST_POSTGRES_DB (in the environment or backend/.env): the tests use
 the app's POSTGRES_* server and login with that database instead. TEST_DATABASE_URL (a full URL)
-overrides it. Tables are dropped/recreated per test, so the database name must end in "_test" —
-anything else is refused. With neither set, a throwaway SQLite file is used. On PostgreSQL the app
-under test connects as APP_DB_USER (if set), so that login needs access to the test database too.
+overrides it. The database name must end in "_test" — anything else is refused. With neither set, a
+throwaway SQLite file is used. On PostgreSQL the app under test connects as APP_DB_USER (if set).
+
+Before each test every table is dropped and all migrations run from empty. (Copying a migrated
+template database instead was measured in P6-19 and saved nothing on the laptop.)
+
+Passwords are hashed at a cheap strength in tests (app.security.use_test_rounds): at the production
+strength about half of the suite's time went to hashing and checking passwords (P6-19).
+
+Never two runs at once (they would share the server's test databases): on PostgreSQL a run takes an
+advisory lock at the start, and a second run fails at once with a clear message.
 """
 import io
+import logging
 import os
+import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -39,10 +50,54 @@ def _test_database_url() -> str:
 TEST_DATABASE_URL = _test_database_url()
 
 
+RUN_LOCK_KEY = 4_857_193_201  # pg_try_advisory_lock key: one test run per database server
+_run_lock: dict = {}
+TEST_HASH_ROUNDS = 4             # bcrypt's lowest strength; production is 12 or more (PASSWORD_HASH_ROUNDS)
+AGENT_THREAD_WAIT = 10.0         # seconds to wait for agent-job-* threads after a test
+log = logging.getLogger("tests")
+
+
 def pytest_configure(config: pytest.Config) -> None:
-    """Refuse to start against any database not named *_test — the tests drop its tables."""
+    """Refuse to start against any database not named *_test — the tests drop its tables. On
+    PostgreSQL, take the run's advisory lock (xdist workers are part of the run that took it)."""
     if TEST_DATABASE_URL and not (make_url(TEST_DATABASE_URL).database or "").endswith("_test"):
         raise pytest.UsageError("The test database's name must end in '_test' (the tests drop its tables)")
+    from app import security
+    security.use_test_rounds(TEST_HASH_ROUNDS)
+    if not TEST_DATABASE_URL.startswith("postgresql") or hasattr(config, "workerinput"):
+        return
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.pool import NullPool
+
+    from app import db
+    url = make_url(TEST_DATABASE_URL)
+    engine = create_engine(url, poolclass=NullPool, isolation_level="AUTOCOMMIT", connect_args=db.connect_args(url))
+    conn = engine.connect()
+    if not conn.execute(text("SELECT pg_try_advisory_lock(:k)"), {"k": RUN_LOCK_KEY}).scalar():
+        conn.close()
+        engine.dispose()
+        raise pytest.UsageError(
+            "Another test run is already using this database server's test databases. Never two runs at "
+            "once: wait for it to finish (or stop it), then start again.")
+    _run_lock.update(conn=conn, engine=engine)
+
+
+def pytest_unconfigure(config: pytest.Config) -> None:
+    from app import security
+    security.use_test_rounds(None)
+    conn, engine = _run_lock.pop("conn", None), _run_lock.pop("engine", None)
+    if conn is not None:
+        conn.close()
+        engine.dispose()
+
+
+def wait_for_agent_threads(timeout: float = AGENT_THREAD_WAIT) -> list[str]:
+    """Agent jobs run in agent-job-* threads; the next test starts only once they are done. Returns
+    the names of any still running after `timeout`."""
+    deadline = time.monotonic() + timeout
+    for t in [t for t in threading.enumerate() if t.name.startswith("agent-job-")]:
+        t.join(max(0.0, deadline - time.monotonic()))
+    return [t.name for t in threading.enumerate() if t.name.startswith("agent-job-") and t.is_alive()]
 
 
 ADMIN_EMAIL = "admin@example.com"
@@ -96,6 +151,9 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
         yield c
 
     receipt_graph.close_graph()
+    still_running = wait_for_agent_threads()  # so no job of this test touches the next one's tables
+    if still_running:
+        log.warning("Agent threads still running after the test: %s", ", ".join(still_running))
     db.reset_engine()
     receipt_ai.set_receipt_ai(None)
     config.get_settings.cache_clear()
