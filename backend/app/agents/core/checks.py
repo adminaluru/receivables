@@ -5,6 +5,7 @@ checks run again on a person's edit and when a proposal is accepted.
     * banned content: for every agent, and more per agent (no discounts, legal threats or internal
       figures such as pay rates or margins in anything a client reads);
     * no email address in the text: recipients are chosen by contact id only;
+    * no template blank left in ("[Your Name]", "[Insert date]"): a narrow pattern, see _BLANK;
     * no other client's name in an email to a client.
 Recipients and records are checked in services/proposals.py (known contacts of that client; only
 records this run read).
@@ -27,6 +28,11 @@ BANNED_BY_AGENT: dict[str, tuple[str, ...]] = {
     "collections": (r"final notice", r"last chance", r"or else"),
 }
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(\.[\w-]+)+")
+# A template blank a model left in, e.g. "[Your Name]", "[Insert date]", "[Client Name]", "[Signature]".
+# Narrow on purpose: only square brackets that start with "your", "insert" or "enter", or that hold a
+# name, signature, sender or recipient blank. "[sic]", "[External]", "[Contoso Health]" or "[PDF]" pass.
+_BLANK = re.compile(r"\[\s*(?:(?:your|insert|enter)\b[^\]\n]{0,40}|(?:[a-z']+\s+){0,2}name|signature|sender|"
+                    r"recipient)\s*\]", re.IGNORECASE)
 
 
 class OutputCheckFailed(ValueError):
@@ -56,6 +62,9 @@ def problems(agent: str, *, subject: str, body: str, to_client: bool,
             out.append(f"Not allowed in this message: {m.group(0)!r}")
     if _EMAIL.search(text):
         out.append("The text contains an email address: recipients are chosen from the client's contacts only")
+    blank = _BLANK.search(text)
+    if blank:
+        out.append(f"The text has an unfilled template blank: {blank.group(0)!r} (the app signs every email itself)")
     if to_client:
         for name in other_party_names:
             if len(name) >= 3 and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text, re.IGNORECASE):
