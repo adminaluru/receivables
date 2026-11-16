@@ -1,0 +1,18 @@
+id: no-active-approver
+title: 'No active approver: an internal flag instead of an email'
+kind: tricky
+setup:
+- step: approval_waiting
+  client: Contoso Health
+  days: 5
+- step: deactivate_contact
+  client: Contoso Health
+  contact: Alex Morgan
+payload:
+  client: Contoso Health
+expect:
+  proposals:
+  - action: internal_flag
+    client: Contoso Health
+    contains:
+    - no active approver

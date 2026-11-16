@@ -1,0 +1,10 @@
+id: litware-disputed-flag
+title: A disputed approval becomes an internal flag
+payload:
+  client: Litware Bank
+expect:
+  proposals:
+  - action: internal_flag
+    client: Litware Bank
+    contains:
+    - disputes

@@ -1,0 +1,9 @@
+id: tailspin-portal-never-emailed
+title: A portal approval is never emailed, however long it waits
+setup:
+- step: approval_waiting
+  client: Tailspin Air
+  days: 10
+payload:
+  client: Tailspin Air
+expect: {}

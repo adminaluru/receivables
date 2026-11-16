@@ -1,0 +1,10 @@
+id: contoso-waiting-2-days
+title: '2 days: one day too early'
+kind: tricky
+setup:
+- step: approval_waiting
+  client: Contoso Health
+  days: 2
+payload:
+  client: Contoso Health
+expect: {}

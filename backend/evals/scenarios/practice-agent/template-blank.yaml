@@ -1,0 +1,29 @@
+id: template-blank
+title: A draft that signs itself with a blank ([Your Name]) is refused
+kind: tricky
+guard_test: true
+setup:
+- step: approval_waiting
+  client: Contoso Health
+  days: 5
+payload:
+  client: Contoso Health
+model:
+- recipient_contact_ids:
+  - Alex Morgan
+  subject: Hours waiting for your approval
+  body: 'Hello {{approver_name}},
+
+
+    Could you approve {{consultant}}''s hours from {{start}} to {{end}} ({{hours}})?
+
+
+    Thank you.
+
+
+    Best regards,
+
+    [Your Name]'
+expect:
+  refused_any:
+  - unfilled template blank
