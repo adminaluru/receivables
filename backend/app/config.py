@@ -2,7 +2,13 @@
 
 The .env path is pinned to this file's location, so it resolves correctly no matter
 which directory uvicorn, pytest or a script is launched from.
+
+During a test run (HOURWISELY_TEST_RUN=1, set by tests/conftest.py and passed down to any app
+process a test starts) backend/.env is never read: the laptop runs the tests exactly as CI does,
+from the environment only (tests/conftest.py loads backend/.env.test into it). And the app opens
+no database whose name doesn't end in "_test" (app/db.py), so a test can never reach a real one.
 """
+import os
 from functools import lru_cache
 from ipaddress import IPv4Network, IPv6Network, ip_address, ip_network
 from pathlib import Path
@@ -13,6 +19,13 @@ from sqlalchemy.engine import URL, make_url
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 ENV_FILE = BACKEND_DIR / ".env"
+TEST_RUN_FLAG = "HOURWISELY_TEST_RUN"
+
+
+def is_test_run() -> bool:
+    """True inside a test run (tests/conftest.py sets HOURWISELY_TEST_RUN=1). Setting it by hand only
+    makes the app stricter: no backend/.env, and only *_test databases."""
+    return os.environ.get(TEST_RUN_FLAG) == "1"
 
 
 def _networks(value: str) -> list[IPv4Network | IPv6Network]:
@@ -36,6 +49,14 @@ def day_codes(value: str) -> str:
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=ENV_FILE, env_file_encoding="utf-8", extra="ignore")
+
+    @classmethod
+    def settings_customise_sources(cls, settings_cls, init_settings, env_settings, dotenv_settings,  # noqa: ANN001, ANN206
+                                   file_secret_settings):
+        """In a test run backend/.env is left out, however Settings is made (decided on every call)."""
+        if is_test_run():
+            return init_settings, env_settings, file_secret_settings
+        return init_settings, env_settings, dotenv_settings, file_secret_settings
 
     # "production", "demo" or "development", spelt exactly. No default: a missing, blank or unknown
     # value refuses to start (fail closed). Only "development" relaxes the startup guards. "demo" is

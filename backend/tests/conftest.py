@@ -1,9 +1,18 @@
 """Each test gets a clean database, upload folder and checkpoint store, with the mock LLM.
 
-To run against PostgreSQL, set TEST_POSTGRES_DB (in the environment or backend/.env): the tests use
-the app's POSTGRES_* server and login with that database instead. TEST_DATABASE_URL (a full URL)
-overrides it. The database name must end in "_test" — anything else is refused. With neither set, a
-throwaway SQLite file is used. On PostgreSQL the app under test connects as APP_DB_USER (if set).
+backend/.env is never read in a test run (HOURWISELY_TEST_RUN=1, see app/config.py): the tests take
+their settings from the environment only, exactly as in CI. On the laptop, put them in
+backend/.env.test (never committed); it is loaded into the environment here, and a value already in
+the environment wins. To run against PostgreSQL, set TEST_DATABASE_URL (a full URL), or
+TEST_POSTGRES_DB plus POSTGRES_HOST/PORT/USER/PASSWORD. The database name must end in "_test" —
+anything else is refused. With neither set, a throwaway SQLite file is used. On PostgreSQL the app
+under test connects as APP_DB_USER (if set).
+
+Two guards keep every test off any real database, whatever a test forgets to set up: the app opens
+no database not named *_test in a test run (app/db.py, also in any app process a test starts), and
+in this process every SQLAlchemy connection is checked again as it opens (_only_test_databases).
+A test that skips the client fixture has no database at all (backend/.env is off), so it fails
+loudly instead of quietly using another one.
 
 Before each test every table is dropped and all migrations run from empty. (Copying a migrated
 template database instead was measured in P6-19 and saved nothing on the laptop.)
@@ -30,28 +39,47 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
-from dotenv import dotenv_values
+from dotenv import load_dotenv
 from fastapi.testclient import TestClient
+from sqlalchemy import Engine, event
 from sqlalchemy.engine import make_url
 
-from app.config import ENV_FILE, Settings
-from tests.worker_databases import WorkerDatabase, bootstrap_app_login, remove_leftovers, worker_name
+from app.config import BACKEND_DIR, TEST_RUN_FLAG, Settings
+
+# Before any settings are read: this is a test run (no backend/.env, *_test databases only), and the
+# flag reaches every process a test starts. Then the laptop's test settings, if any (CI has none).
+os.environ[TEST_RUN_FLAG] = "1"
+TEST_ENV_FILE = BACKEND_DIR / ".env.test"
+load_dotenv(TEST_ENV_FILE, override=False)
+
+from tests.worker_databases import WorkerDatabase, bootstrap_app_login, remove_leftovers, worker_name  # noqa: E402
 
 # Live progress (backend/.test-progress.json) and per-test run times (backend/.test-durations.json).
 pytest_plugins = ["tests.progress_plugin"]
 
 
 def _test_database_url() -> str:
-    """TEST_DATABASE_URL, else the app's PostgreSQL settings with the database set to TEST_POSTGRES_DB,
-    else "" (SQLite). The environment wins over backend/.env, like the app's own settings."""
-    file_values = dotenv_values(ENV_FILE)
-    url = os.environ.get("TEST_DATABASE_URL") or file_values.get("TEST_DATABASE_URL")
+    """TEST_DATABASE_URL, else the POSTGRES_* settings with the database set to TEST_POSTGRES_DB, else
+    "" (SQLite). From the environment only (backend/.env.test is already in it)."""
+    url = os.environ.get("TEST_DATABASE_URL")
     if url:
         return url
-    name = os.environ.get("TEST_POSTGRES_DB") or file_values.get("TEST_POSTGRES_DB")
+    name = os.environ.get("TEST_POSTGRES_DB")
     if not name:
         return ""
-    return Settings().sqlalchemy_url().set(database=name).render_as_string(hide_password=False)
+    return Settings(postgres_db=name).sqlalchemy_url().render_as_string(hide_password=False)
+
+
+@event.listens_for(Engine, "do_connect")
+def _only_test_databases(dialect, _record, _cargs, cparams) -> None:  # noqa: ANN001
+    """Every SQLAlchemy connection this process opens, from any engine (the app's, a test's own, the
+    harness's): refused unless its database is a *_test one. The driver's own parsed database name."""
+    if dialect.name == "sqlite":
+        return
+    name = str(cparams.get("database") or "")
+    if not name.endswith("_test"):
+        from app.db import NotATestDatabase
+        raise NotATestDatabase(f"Test run: refusing to connect to the database {name!r} (not a *_test database)")
 
 
 WORKER = os.environ.get("PYTEST_XDIST_WORKER", "")  # "gw0", "gw1", ... in a pytest-xdist worker; "" otherwise
