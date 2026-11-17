@@ -85,7 +85,7 @@ def create(email: str, name: str, password: str | None = None) -> int:
             print(f"{normalised} is already a platform admin.")
             return 1
         admin = PlatformAdmin(email=normalised, full_name=name.strip(), is_active=True, token_version=0,
-                              password_hash=hash_password(password or prompt_password()))
+                              password_hash=hash_password(password or prompt_password(), full_strength=True))
         db.add(admin)
         db.flush()
         platform_audit.record(db, "admin_created", admin, ip=BY)
@@ -101,7 +101,7 @@ def reset_password(email: str, password: str | None = None) -> int:
         admin = _find(db, email)
         if admin is None:
             return 1
-        admin.password_hash = hash_password(password or prompt_password())
+        admin.password_hash = hash_password(password or prompt_password(), full_strength=True)
         admin.token_version += 1
         ended = sessions.end_all(db, admin.id)
         platform_audit.record(db, "password_reset", admin, ip=BY, sessions_ended=ended)

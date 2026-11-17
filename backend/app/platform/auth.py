@@ -19,7 +19,7 @@ from app.db import session_factory
 from app.errors import TooManyRequests, Unauthorized
 from app.models import PlatformAdmin
 from app.platform import audit, sessions, totp
-from app.security import client_ip, hash_password, verify_password
+from app.security import client_ip, hash_password, hash_rounds, upgrade_hash, verify_password
 from app.services import login_limits
 from app.services.users import normalise_email
 from app.tenancy import mark_platform
@@ -28,7 +28,14 @@ logger = logging.getLogger("platform")
 
 WRONG = "Incorrect email, password or code"
 _UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
-_DUMMY_HASH = hash_password("not-a-real-password")  # same work for unknown emails: no timing hint
+_dummy_hashes: dict[int, str] = {}  # one per strength: same work for unknown emails, no timing hint
+
+
+def _dummy_hash() -> str:
+    rounds = hash_rounds()
+    if rounds not in _dummy_hashes:
+        _dummy_hashes[rounds] = hash_password("not-a-real-password")
+    return _dummy_hashes[rounds]
 
 
 def failure_key(email: str) -> str:
@@ -68,7 +75,7 @@ def sign_in(db: Session, email: str, password: str, code: str, ip: str) -> str:
         db.commit()
         raise
     admin = db.scalar(select(PlatformAdmin).where(PlatformAdmin.email == normalised))
-    password_ok = verify_password(password, admin.password_hash if admin else _DUMMY_HASH)
+    password_ok = verify_password(password, admin.password_hash if admin else _dummy_hash())
     reason, step = None, None
     if admin is None:
         reason = "unknown_email"
@@ -101,6 +108,7 @@ def sign_in(db: Session, email: str, password: str, code: str, ip: str) -> str:
     token = sessions.create(db, admin, ip)
     audit.record(db, "signin", admin, ip=ip)
     db.commit()
+    upgrade_hash(db, admin, password)  # a hash made at a lower strength is upgraded, best effort
     login_limits.record_success(db, key)
     return token
 

@@ -1151,7 +1151,7 @@ def seed(reset: bool = False) -> int:
         if db.scalar(select(Company.id).where(Company.slug.in_(SEED_SLUGS))) is not None:
             print("The seed companies already exist. Run with --reset to delete and recreate them.")
             return 1
-    password_hash = hash_password(password)
+    password_hash = hash_password(password, full_strength=True)
     logins: list[tuple[str, str, str]] = []
     for spec in COMPANIES:
         with session_factory()() as db:

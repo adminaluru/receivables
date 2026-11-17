@@ -8,11 +8,12 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select, text
 from sqlalchemy.engine import make_url
 
-from tests.conftest import TEST_DATABASE_URL
+from tests.conftest import TEST_DATABASE_URL, per_worker
 
 pytestmark = pytest.mark.skipif(not TEST_DATABASE_URL.startswith("postgresql"), reason="PostgreSQL only")
 
-OWNER_ROLE, OWNER_PASSWORD, OWNER_DB = "hw_owner_test", "Owner-Test-Pass-7", "hourwise_owner_test"
+# Server-wide names, one set per parallel worker (per_worker: hw_owner_test -> hw_owner_gw0_test).
+OWNER_ROLE, OWNER_PASSWORD, OWNER_DB = per_worker("hw_owner_test"), "Owner-Test-Pass-7", per_worker("hourwise_owner_test")
 SYSTEM = "SELECT current_setting('app.system', true)"
 
 

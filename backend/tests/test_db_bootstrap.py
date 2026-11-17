@@ -9,14 +9,15 @@ from sqlalchemy import create_engine
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
 
-from tests.conftest import TEST_DATABASE_URL
+from tests.conftest import TEST_DATABASE_URL, per_worker
 from tests.test_admin_login_rls import _server
 
 pytestmark = pytest.mark.skipif(not TEST_DATABASE_URL.startswith("postgresql"), reason="PostgreSQL only")
 
-OWNER, OWNER_PASSWORD = "hw_boot_owner_test", "Boot-Owner-Pass-7"
-APP, APP_PASSWORD, NEW_APP_PASSWORD = "hw_boot_app_test", "Boot-App-Pass-8", "Boot-App-New-9"
-DB = "hourwise_boot_test"
+# Server-wide names, one set per parallel worker (per_worker: hw_boot_app_test -> hw_boot_app_gw0_test).
+OWNER, OWNER_PASSWORD = per_worker("hw_boot_owner_test"), "Boot-Owner-Pass-7"
+APP, APP_PASSWORD, NEW_APP_PASSWORD = per_worker("hw_boot_app_test"), "Boot-App-Pass-8", "Boot-App-New-9"
+DB = per_worker("hourwise_boot_test")
 
 
 def _drop_all(server) -> None:  # noqa: ANN001

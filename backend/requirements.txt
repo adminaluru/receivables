@@ -45,5 +45,6 @@ langchain-google-genai==4.4.0
 
 # --- Tests ---
 pytest==9.1.1
+pytest-xdist==3.8.0      # the test suite in parallel workers, each on its own *_test database (P6-19)
 PyYAML==6.0.3            # the agent harness's scenario files (evals/, P6-11)
 httpx==0.28.1

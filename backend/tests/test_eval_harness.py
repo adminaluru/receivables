@@ -17,6 +17,10 @@ from evals.scenarios import MIN_CASES, MIN_TRICKY, Scenario, coverage_problems, 
 
 BACKEND = Path(__file__).resolve().parents[1]
 
+# In parallel, every test of this file runs on one worker (pytest.ini: --dist loadgroup), so the
+# harness run behind the module fixture `results` (minutes) happens once, not once per worker.
+pytestmark = pytest.mark.xdist_group("agent-harness")
+
 
 # ------------------------------------------------------------------ the format and the 20/5 rule (no database)
 def test_the_scenarios_load_and_the_practice_set_is_complete() -> None:

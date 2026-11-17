@@ -352,6 +352,43 @@ as `POSTGRES_*`), or a full `TEST_DATABASE_URL`. The run **drops and recreates t
 database name must end in `_test` — anything else is refused. Tables are dropped with the admin login
 and the app under test connects as `APP_DB_USER`, so that login needs the grants on the test database too.
 
+**In parallel (P6-19).** `pytest` runs 8 workers by default (`backend/pytest.ini`: `-n 8 --dist
+loadgroup`), the fastest measured on the 12-core laptop (`-n 4` 16.5 min, `-n 6` 11.5, `-n 8` 10.5,
+`-n 12` 11.1; serial 43.8). For one quick file, `pytest -n 0 tests/test_health.py` skips the workers.
+Each worker runs on its own database, `<db>_gw<N>_test` (`hourwise_gw0_test`, ...), made when the
+worker starts and dropped when it ends (`tests/worker_databases.py`). Before each test it still drops
+every table and migrates, on its own database. The new database gets the test database's grants and
+settings and the app login's default rights, so the app under test still connects as `APP_DB_USER`.
+Server-wide names made by tests (roles, extra databases) get the worker's id too (`per_worker` in
+`conftest.py`). The agent harness's tests are marked `xdist_group`, so its long module fixture runs
+once, on one worker. Database pools are smaller in tests (`DB_POOL_SIZE` 2 + `DB_MAX_OVERFLOW` 2 per
+engine), so 8 workers stay well under PostgreSQL's 100 connections (measured peak: 29).
+
+**One run at a time.** On PostgreSQL a run takes an advisory lock on the test server when it starts
+(the main process, once per run, however many workers); a second run started meanwhile stops at once
+with "Another test run is already using…". Holding the lock, a run first removes any `*_gw<N>*_test`
+databases and roles a crashed run left behind, and at the end it checks it still holds the lock. The
+summary prints "run lock: held to the end - OK" and "xdist workers: 8 of 8 started (...) - OK"; a run
+that lost its lock or where a worker didn't start fails. After each test the suite waits (up to 10 s)
+for any `agent-job-*` thread to finish before the next test drops the tables.
+
+**In CI.** `.github/workflows/backend-tests.yml` runs the full suite on PostgreSQL 17 with `-n auto`
+on pull requests to main that are ready for review, on pushes to them, and by hand (Run workflow). A
+pull request that changes nothing under `backend/` skips the tests. The job summary shows its runner
+minutes.
+
+**Password hash strength (P6-19).** `PASSWORD_HASH_ROUNDS` (bcrypt cost) defaults to 12, and the app
+refuses to start with anything lower. Only the test suite hashes at a cheap strength (4), set in code
+(`app.security.use_test_rounds`, refused outside pytest), because at full strength about half of the
+suite's time went to hashing and checking passwords (measured: 48% of the time on five test files). The
+seed, `platform_admin` and `recover_owner` scripts always hash at full strength, so no weak hash reaches
+development or demo data. A sign-in re-hashes a stored hash made at a lower strength than the setting
+(company users and platform admins), best effort, in its own commit after the sign-in is saved: if that
+save fails it is rolled back and logged, the sign-in still succeeds, and the next sign-in tries again. A
+test fails if any code under `app/`, `scripts/` or `evals/` names `use_test_rounds`. Copying a migrated template database per test, instead of dropping
+the tables and migrating, was measured too and saved nothing on the laptop (a copy ≈ 0.9 s, the same as
+drop + migrate), so it was not kept.
+
 **Checking progress of a long run.** While pytest runs, `backend/.test-progress.json` is rewritten after
 every test (`tests/progress_plugin.py`): tests done out of the total (after `-k`/`-m` filters), percent,
 passed / failed / skipped, the IDs of failed tests, the test running now, and an estimated finish time

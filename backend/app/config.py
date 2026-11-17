@@ -69,6 +69,11 @@ class Settings(BaseSettings):
     # same server and database. POSTGRES_* / DATABASE_URL stay the admin login: migrations and scripts.
     app_db_user: str = ""
     app_db_password: str = ""
+    # Connections each database engine may hold (PostgreSQL): DB_POOL_SIZE kept open, plus up to
+    # DB_MAX_OVERFLOW more at busy moments. The defaults are SQLAlchemy's own. The test suite sets
+    # smaller ones, so its parallel workers fit under the server's max_connections (P6-19).
+    db_pool_size: int = Field(default=5, ge=1, le=100)
+    db_max_overflow: int = Field(default=10, ge=0, le=100)
     # LangGraph pause/resume state only (not app data).
     # Pilot/production: FastAPI also serves the built UI (frontend/dist) on the same port.
     serve_frontend: bool = False
@@ -103,6 +108,10 @@ class Settings(BaseSettings):
     jwt_secret: str = "change-me-in-env"
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 60 * 8
+    # How hard a password hash is to crack (bcrypt cost: each step up doubles the work). 12 is the
+    # floor everywhere: a lower value refuses to start. Only the test suite can go lower, in code
+    # (app.security.use_test_rounds), never through this setting.
+    password_hash_rounds: int = Field(default=12, ge=12, le=31)
     # Development only: at startup, if the default company has no owner, this account is promoted
     # (or created with ADMIN_PASSWORD). Ignored in production, where owners are created only by
     # scripts/companies.py and scripts/recover_owner.py (main.bootstrap_default_owner).

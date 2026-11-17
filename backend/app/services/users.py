@@ -21,9 +21,9 @@ from app.repositories.policies import PolicyRepository
 from app.repositories.profiles import ProfileRepository
 from app.repositories.users import UserRepository
 from app.schemas import AccountCreate, AccountListItem, AccountUpdate, MeOut, TokenResponse, UserOut
-from app.security import create_access_token, hash_password, verify_password
+from app.security import create_access_token, hash_password, upgrade_hash, verify_password
 from app.services import activity, audit, company_settings, demo_rules, login_limits
-from app.tenancy import unscoped
+from app.tenancy import scope_to_company, unscoped
 from app.timeutil import as_utc
 
 logger = logging.getLogger(__name__)
@@ -112,6 +112,8 @@ def authenticate(db: Session, email: str, password: str, ip: str) -> TokenRespon
     if not demo_rules.may_sign_in(user):  # the demo: the owner and the one demo employee
         raise Forbidden("In the demo, sign in with the company owner's or the demo employee's account.")
     login_limits.record_success(db, key)
+    # A hash made at a lower strength is upgraded, best effort; the write is in the user's own company.
+    upgrade_hash(db, user, password, before_write=lambda: scope_to_company(db, user.company_id))
     activity.record(user.id, "login_success")
     return _token(user)
 

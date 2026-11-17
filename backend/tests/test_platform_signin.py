@@ -417,3 +417,24 @@ def test_every_platform_route_uses_the_platform_session() -> None:
         used = calls(route.dependant)
         assert get_db not in used, route.path
         assert platform_db in used, route.path
+
+
+def test_sign_in_upgrades_a_weaker_password_hash(platform: Platform) -> None:
+    """The script hashed the password at full strength (12); when the setting is higher, a sign-in
+    upgrades it, and the password keeps working."""
+    from app import security
+    from app.models import PlatformAdmin
+
+    def stored_rounds() -> int:
+        with _db() as db:
+            return security.rounds_of(db.scalar(select(PlatformAdmin.password_hash).where(PlatformAdmin.email == EMAIL)))
+
+    assert stored_rounds() == 12
+    security.use_test_rounds(13)
+    try:
+        assert platform.sign_in().status_code == 200
+        assert stored_rounds() == 13
+        platform.tick()
+        assert platform.sign_in().status_code == 200
+    finally:
+        security.use_test_rounds(4)
