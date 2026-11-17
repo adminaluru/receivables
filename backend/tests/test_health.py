@@ -25,7 +25,7 @@ def test_readyz_names_pending_migrations(client: TestClient, monkeypatch: pytest
 
 def test_readyz_names_an_unreachable_database(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     from app import db
-    nowhere = create_engine("postgresql+pg8000://nobody:secret@127.0.0.1:1/none", connect_args={"timeout": 2})
+    nowhere = create_engine("postgresql+pg8000://nobody:secret@127.0.0.1:1/none_test", connect_args={"timeout": 2})
     monkeypatch.setattr(db, "get_engine", lambda: nowhere)
     r = client.get("/readyz")
     assert r.status_code == 503 and r.json() == {"status": "not ready", "problem": "database"}

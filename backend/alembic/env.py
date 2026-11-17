@@ -44,6 +44,8 @@ def run_migrations_online() -> None:
         with context.begin_transaction():
             context.run_migrations()
         return
+    from app.db import refuse_unless_test_database
+    refuse_unless_test_database(get_settings().sqlalchemy_url())  # in a test run: *_test databases only
     engine = create_engine(get_settings().sqlalchemy_url())
     with engine.connect() as conn:
         _configure(conn)

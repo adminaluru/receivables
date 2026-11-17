@@ -345,12 +345,23 @@ CA certificate on Azure) are passed to `pg_dump` as `PGSSLMODE` / `PGSSLROOTCERT
 ## Tests
 ```powershell
 cd backend
-pytest                       # throwaway SQLite, mock AI — unless backend/.env sets TEST_POSTGRES_DB
+pytest                       # throwaway SQLite, mock AI — unless backend/.env.test names a test database
 ```
-To run on PostgreSQL, put `TEST_POSTGRES_DB=hourwise_test` in `backend/.env` (same server and logins
-as `POSTGRES_*`), or a full `TEST_DATABASE_URL`. The run **drops and recreates tables**, so the
-database name must end in `_test` — anything else is refused. Tables are dropped with the admin login
-and the app under test connects as `APP_DB_USER`, so that login needs the grants on the test database too.
+**Tests never read `backend/.env`.** A test run sets `HOURWISELY_TEST_RUN=1` (passed down to any app
+process a test starts), and the settings then come from the environment only, exactly as in CI. On the
+laptop, put the test settings in `backend/.env.test` (never committed; a value already in the
+environment wins): `TEST_DATABASE_URL` (the admin login on the test database), `APP_DB_USER`,
+`APP_DB_PASSWORD`, `APP_ENV=development`, `LLM_PROVIDER=mock`, and `PG_BIN_DIR` if `pg_dump` isn't on
+PATH. Instead of `TEST_DATABASE_URL`, `TEST_POSTGRES_DB` plus `POSTGRES_HOST/PORT/USER/PASSWORD` also work.
+The run **drops and recreates tables**, so the database name must end in `_test`. Tables are dropped with
+the admin login and the app under test connects as `APP_DB_USER`, so that login needs the grants on the
+test database too.
+
+**No real database, ever.** In a test run the app refuses to open any database whose name (read from the
+parsed address, so `?sslmode=…` can't trip or bypass it) doesn't end in `_test`: `app/db.py` checks every
+engine it makes, `alembic/env.py` too, and `tests/conftest.py` checks every SQLAlchemy connection in the
+test process as it opens. A test that forgets its fixture now has no database and fails loudly; before,
+it quietly used the development database from `backend/.env` (found when CI, with no `.env`, failed).
 
 **In parallel (P6-19).** `pytest` runs 8 workers by default (`backend/pytest.ini`: `-n 8 --dist
 loadgroup`), the fastest measured on the 12-core laptop (`-n 4` 16.5 min, `-n 6` 11.5, `-n 8` 10.5,

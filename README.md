@@ -133,9 +133,10 @@ cd backend
 .venv\Scripts\python -m pytest
 ```
 
-Runs against the PostgreSQL database named by `TEST_POSTGRES_DB` (it must end in `_test`; the
-tests wipe it), or a throwaway SQLite file if that is unset, always with a mock AI, so it never
-touches real data. The full PostgreSQL suite takes about 2 hours. Frontend: `npm run lint` and
+Runs against the PostgreSQL database named in `backend/.env.test` by `TEST_DATABASE_URL` (it must
+end in `_test`; the tests wipe it), or a throwaway SQLite file if that is unset, always with a mock
+AI. Tests never read `backend/.env`, and refuse to open any database not named `*_test`, so they
+never touch real data. The full PostgreSQL suite takes about 10 minutes (8 workers). Frontend: `npm run lint` and
 `npm run build` in `frontend`.
 
 ## More information

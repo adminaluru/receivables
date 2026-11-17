@@ -31,14 +31,14 @@ TEST_BANK_KEY = "dGVzdC1vbmx5LWludm9pY2UtYmFuay1rZXktMzJieXQ="  # as tests/conft
 
 def server_url() -> str:
     """The test server's URL (with the test database), or "" for SQLite."""
-    file_values = dotenv_values(ENV_FILE)
+    file_values = {} if config.is_test_run() else dotenv_values(ENV_FILE)  # tests: environment only
     url = os.environ.get("TEST_DATABASE_URL") or file_values.get("TEST_DATABASE_URL")
     if url:
         return url
     name = os.environ.get("TEST_POSTGRES_DB") or file_values.get("TEST_POSTGRES_DB")
     if not name:
         return ""
-    return Settings().sqlalchemy_url().set(database=name).render_as_string(hide_password=False)
+    return Settings(postgres_db=name).sqlalchemy_url().render_as_string(hide_password=False)
 
 
 def settings_for_harness(folder: Path, provider: str | None) -> dict[str, str]:

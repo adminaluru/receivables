@@ -13,10 +13,10 @@ import ssl
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-from sqlalchemy import URL, Engine, create_engine, event
+from sqlalchemy import URL, Engine, create_engine, event, make_url
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
-from app.config import get_settings
+from app.config import TEST_RUN_FLAG, get_settings, is_test_run
 
 
 class Base(DeclarativeBase):
@@ -59,7 +59,28 @@ def connect_args(url: URL, admin: bool = False) -> dict:
     return args
 
 
+class NotATestDatabase(RuntimeError):
+    """A test run tried to open a database whose name doesn't end in "_test"."""
+
+
+def refuse_unless_test_database(url: URL | str) -> None:
+    """In a test run (HOURWISELY_TEST_RUN=1) only *_test databases may be opened: the tests drop
+    tables. The name is read from the parsed address, so a query string (?sslmode=...) can neither
+    trip nor bypass the check. SQLite test databases are throwaway files in a temporary folder."""
+    if not is_test_run():
+        return
+    parsed = make_url(url) if isinstance(url, str) else url
+    if parsed.get_backend_name() == "sqlite":
+        return
+    name = parsed.database or ""
+    if not name.endswith("_test"):
+        raise NotATestDatabase(
+            f"Test run ({TEST_RUN_FLAG}=1): refusing to open the database {name!r}. Only databases whose "
+            "name ends in '_test' may be used by tests.")
+
+
 def _create_engine(url: URL, admin: bool = False) -> Engine:
+    refuse_unless_test_database(url)
     is_sqlite = url.get_backend_name() == "sqlite"
     pool = {}
     if not is_sqlite:

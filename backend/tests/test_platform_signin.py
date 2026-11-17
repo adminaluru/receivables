@@ -369,7 +369,8 @@ def test_platform_requests_never_turn_on_the_every_company_mode(platform: Platfo
     assert company_id in {cid for cid, _ in seen}                            # scoped to the one new company
 
 
-def test_a_platform_session_cannot_look_across_companies() -> None:
+def test_a_platform_session_cannot_look_across_companies(platform: Platform) -> None:
+    # The fixture points the app at this run's test database (without it, the app's own settings were used).
     from app.db import session_factory
     from app.tenancy import PlatformSystemMode, mark_platform, unscoped
     with session_factory()() as db:
