@@ -61,7 +61,11 @@ def connect_args(url: URL, admin: bool = False) -> dict:
 
 def _create_engine(url: URL, admin: bool = False) -> Engine:
     is_sqlite = url.get_backend_name() == "sqlite"
-    engine = create_engine(url, connect_args=connect_args(url, admin), pool_pre_ping=True)
+    pool = {}
+    if not is_sqlite:
+        s = get_settings()
+        pool = {"pool_size": s.db_pool_size, "max_overflow": s.db_max_overflow}
+    engine = create_engine(url, connect_args=connect_args(url, admin), pool_pre_ping=True, **pool)
     if is_sqlite:
         # SQLite ignores foreign keys unless asked; WAL lets background tasks write while API reads.
         @event.listens_for(engine, "connect")

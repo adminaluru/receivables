@@ -5,9 +5,10 @@ from pathlib import Path
 
 import pytest
 
+from tests.conftest import per_worker
 from tests.test_admin_login_rls import OWNER_ROLE, _server, owner_database  # noqa: F401  (fixture)
 
-RESTORE_DB = "hourwise_restore_test"
+RESTORE_DB = per_worker("hourwise_restore_test")  # one per parallel worker
 WINDOWS_PG = Path(r"C:\Program Files\PostgreSQL")
 
 

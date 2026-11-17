@@ -13,6 +13,12 @@ strength about half of the suite's time went to hashing and checking passwords (
 
 Never two runs at once (they would share the server's test databases): on PostgreSQL a run takes an
 advisory lock at the start, and a second run fails at once with a clear message.
+
+In parallel (pytest -n N, pytest-xdist): each worker runs on its own database, <db>_gw<N>_test, made
+when the worker starts and dropped when it ends (tests/worker_databases.py); everything else is per
+worker already (tmp_path for uploads and checkpoints, the in-memory mail outbox). The lock is taken
+once, by the main process, for the whole run. A run where not every worker started fails at the end.
+Database pools are small in tests (TEST_DB_POOL_SIZE), so every worker fits under max_connections.
 """
 import io
 import logging
@@ -29,6 +35,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.engine import make_url
 
 from app.config import ENV_FILE, Settings
+from tests.worker_databases import WorkerDatabase, bootstrap_app_login, worker_name
 
 # Live progress (backend/.test-progress.json) and per-test run times (backend/.test-durations.json).
 pytest_plugins = ["tests.progress_plugin"]
@@ -47,11 +54,28 @@ def _test_database_url() -> str:
     return Settings().sqlalchemy_url().set(database=name).render_as_string(hide_password=False)
 
 
-TEST_DATABASE_URL = _test_database_url()
+WORKER = os.environ.get("PYTEST_XDIST_WORKER", "")  # "gw0", "gw1", ... in a pytest-xdist worker; "" otherwise
+
+
+def per_worker(name: str) -> str:
+    """A server-wide name (a database or a role, ending in _test) made unique to this xdist worker:
+    hourwise_owner_test -> hourwise_owner_gw0_test. Unchanged when not running in parallel."""
+    return worker_name(name, WORKER)
+
+
+BASE_DATABASE_URL = _test_database_url()  # the database the settings name; the run's lock lives there
+TEST_DATABASE_URL = BASE_DATABASE_URL     # the one this process's tests use: in a worker, its own
+if WORKER and BASE_DATABASE_URL.startswith("postgresql"):
+    TEST_DATABASE_URL = make_url(BASE_DATABASE_URL).set(
+        database=per_worker(make_url(BASE_DATABASE_URL).database or "")).render_as_string(hide_password=False)
+    os.environ["TEST_DATABASE_URL"] = TEST_DATABASE_URL  # the agent harness (evals/) names its copies from it
 
 
 RUN_LOCK_KEY = 4_857_193_201  # pg_try_advisory_lock key: one test run per database server
 _run_lock: dict = {}
+TEST_DB_POOL_SIZE, TEST_DB_MAX_OVERFLOW = 2, 3  # per engine: at most 5 connections (production: 5 + 10)
+_worker_database: dict = {}
+_workers_ready: set[str] = set()
 TEST_HASH_ROUNDS = 4             # bcrypt's lowest strength; production is 12 or more (PASSWORD_HASH_ROUNDS)
 AGENT_THREAD_WAIT = 10.0         # seconds to wait for agent-job-* threads after a test
 log = logging.getLogger("tests")
@@ -59,18 +83,25 @@ log = logging.getLogger("tests")
 
 def pytest_configure(config: pytest.Config) -> None:
     """Refuse to start against any database not named *_test — the tests drop its tables. On
-    PostgreSQL, take the run's advisory lock (xdist workers are part of the run that took it)."""
-    if TEST_DATABASE_URL and not (make_url(TEST_DATABASE_URL).database or "").endswith("_test"):
+    PostgreSQL, the main process takes the run's advisory lock (once per run, however many workers)
+    and an xdist worker makes its own database."""
+    if BASE_DATABASE_URL and not (make_url(BASE_DATABASE_URL).database or "").endswith("_test"):
         raise pytest.UsageError("The test database's name must end in '_test' (the tests drop its tables)")
     from app import security
     security.use_test_rounds(TEST_HASH_ROUNDS)
-    if not TEST_DATABASE_URL.startswith("postgresql") or hasattr(config, "workerinput"):
+    os.environ["DB_POOL_SIZE"], os.environ["DB_MAX_OVERFLOW"] = str(TEST_DB_POOL_SIZE), str(TEST_DB_MAX_OVERFLOW)
+    if not BASE_DATABASE_URL.startswith("postgresql"):
+        return
+    if hasattr(config, "workerinput"):  # an xdist worker: the main process holds the lock
+        database = WorkerDatabase(BASE_DATABASE_URL, WORKER)
+        database.create()
+        _worker_database["db"] = database
         return
     from sqlalchemy import create_engine, text
     from sqlalchemy.pool import NullPool
 
     from app import db
-    url = make_url(TEST_DATABASE_URL)
+    url = make_url(BASE_DATABASE_URL)
     engine = create_engine(url, poolclass=NullPool, isolation_level="AUTOCOMMIT", connect_args=db.connect_args(url))
     conn = engine.connect()
     if not conn.execute(text("SELECT pg_try_advisory_lock(:k)"), {"k": RUN_LOCK_KEY}).scalar():
@@ -80,15 +111,48 @@ def pytest_configure(config: pytest.Config) -> None:
             "Another test run is already using this database server's test databases. Never two runs at "
             "once: wait for it to finish (or stop it), then start again.")
     _run_lock.update(conn=conn, engine=engine)
+    # The app's login exists before any worker starts (workers then only give it rights on their own
+    # database, so they never race to create it). Already there: nothing changes.
+    bootstrap_app_login(BASE_DATABASE_URL)
 
 
 def pytest_unconfigure(config: pytest.Config) -> None:
     from app import security
     security.use_test_rounds(None)
+    database = _worker_database.pop("db", None)
+    if database is not None:
+        database.close()
     conn, engine = _run_lock.pop("conn", None), _run_lock.pop("engine", None)
     if conn is not None:
         conn.close()
         engine.dispose()
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_testnodeready(node) -> None:  # noqa: ANN001  (xdist, main process: a worker is up)
+    _workers_ready.add(node.gateway.id)
+
+
+def _workers_wanted(config: pytest.Config) -> int:
+    if hasattr(config, "workerinput") or not config.pluginmanager.hasplugin("xdist"):
+        return 0
+    return int(config.getoption("numprocesses", None) or 0)
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    """In parallel: the run fails unless every worker asked for (-n N) started."""
+    wanted = _workers_wanted(session.config)
+    if wanted and len(_workers_ready) < wanted:
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
+
+
+def pytest_terminal_summary(terminalreporter, exitstatus: int, config: pytest.Config) -> None:  # noqa: ANN001
+    wanted = _workers_wanted(config)
+    if wanted:
+        started = ", ".join(sorted(_workers_ready, key=lambda w: int(w.removeprefix("gw"))))
+        verdict = "OK" if len(_workers_ready) >= wanted else "FAILED: not every worker started"
+        terminalreporter.write_line(f"xdist workers: {len(_workers_ready)} of {wanted} started ({started}) - {verdict}")
 
 
 def wait_for_agent_threads(timeout: float = AGENT_THREAD_WAIT) -> list[str]:

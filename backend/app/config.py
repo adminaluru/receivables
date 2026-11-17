@@ -69,6 +69,11 @@ class Settings(BaseSettings):
     # same server and database. POSTGRES_* / DATABASE_URL stay the admin login: migrations and scripts.
     app_db_user: str = ""
     app_db_password: str = ""
+    # Connections each database engine may hold (PostgreSQL): DB_POOL_SIZE kept open, plus up to
+    # DB_MAX_OVERFLOW more at busy moments. The defaults are SQLAlchemy's own. The test suite sets
+    # smaller ones, so its parallel workers fit under the server's max_connections (P6-19).
+    db_pool_size: int = Field(default=5, ge=1, le=100)
+    db_max_overflow: int = Field(default=10, ge=0, le=100)
     # LangGraph pause/resume state only (not app data).
     # Pilot/production: FastAPI also serves the built UI (frontend/dist) on the same port.
     serve_frontend: bool = False
