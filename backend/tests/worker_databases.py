@@ -17,6 +17,7 @@ The test database itself is never dropped: the run's advisory lock lives there (
 """
 import logging
 import os
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 
@@ -74,6 +75,40 @@ def bootstrap_app_login(url: str) -> None:
             return
         with db.admin_engine() as engine, engine.begin() as conn:
             db_bootstrap.bootstrap(conn)
+
+
+LEFTOVER = re.compile(r"^[a-z0-9_]+_gw[0-9]+(_[a-z0-9]+)*_test$")  # hourwise_gw0_test, hw_owner_gw3_test, ...
+
+
+def remove_leftovers(base_url: str) -> list[str]:
+    """Drop every worker database and role (named *_gw<N>*_test) a crashed or interrupted parallel run
+    left behind. Called at the start of a run, while it holds the lock, so no other run is using them.
+    Databases first (a role can't be dropped while it owns one). Returns what was removed."""
+    from app import db
+    base = make_url(base_url)
+    server = create_engine(base, isolation_level="AUTOCOMMIT", connect_args=db.connect_args(base))
+    removed: list[str] = []
+    try:
+        with server.connect() as conn:
+            names = [r[0] for r in conn.execute(text("SELECT datname FROM pg_database ORDER BY 1"))]
+            roles = [r[0] for r in conn.execute(text("SELECT rolname FROM pg_roles ORDER BY 1"))]
+        for name in names:
+            if LEFTOVER.match(name) and name != base.database:
+                require_test_name(name)
+                with server.connect() as conn:
+                    conn.exec_driver_sql(f'ALTER DATABASE "{name}" WITH IS_TEMPLATE false')
+                    conn.exec_driver_sql(f'DROP DATABASE "{name}" WITH (FORCE)')
+                removed.append(f"database {name}")
+        for role in roles:
+            if LEFTOVER.match(role):
+                with server.connect() as conn:
+                    conn.exec_driver_sql(f'DROP ROLE "{role}"')
+                removed.append(f"role {role}")
+    finally:
+        server.dispose()
+    if removed:
+        log.warning("Removed what an earlier parallel run left behind: %s", ", ".join(removed))
+    return removed
 
 
 class WorkerDatabase:

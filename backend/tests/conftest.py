@@ -35,7 +35,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.engine import make_url
 
 from app.config import ENV_FILE, Settings
-from tests.worker_databases import WorkerDatabase, bootstrap_app_login, worker_name
+from tests.worker_databases import WorkerDatabase, bootstrap_app_login, remove_leftovers, worker_name
 
 # Live progress (backend/.test-progress.json) and per-test run times (backend/.test-durations.json).
 pytest_plugins = ["tests.progress_plugin"]
@@ -111,6 +111,8 @@ def pytest_configure(config: pytest.Config) -> None:
             "Another test run is already using this database server's test databases. Never two runs at "
             "once: wait for it to finish (or stop it), then start again.")
     _run_lock.update(conn=conn, engine=engine)
+    # Holding the lock, nothing else uses the worker databases: clear what a crashed run left behind.
+    _run_lock["leftovers"] = remove_leftovers(BASE_DATABASE_URL)
     # The app's login exists before any worker starts (workers then only give it rights on their own
     # database, so they never race to create it). Already there: nothing changes.
     bootstrap_app_login(BASE_DATABASE_URL)
@@ -139,15 +141,37 @@ def _workers_wanted(config: pytest.Config) -> int:
     return int(config.getoption("numprocesses", None) or 0)
 
 
+def _lock_still_held() -> bool | None:
+    """Re-check, on the lock's own connection, that this run still holds the lock (None: no lock here)."""
+    conn = _run_lock.get("conn")
+    if conn is None:
+        return None
+    from sqlalchemy import text
+    try:
+        return bool(conn.execute(text(
+            "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted "
+            "AND ((classid::bigint << 32) | objid::bigint) = :k AND objsubid = 1"), {"k": RUN_LOCK_KEY}).scalar())
+    except Exception:  # noqa: BLE001  (the connection died: the lock went with it)
+        return False
+
+
 @pytest.hookimpl(trylast=True)
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
-    """In parallel: the run fails unless every worker asked for (-n N) started."""
+    """The run fails if it lost its lock along the way (another run could have started), or, in
+    parallel, unless every worker asked for (-n N) started."""
     wanted = _workers_wanted(session.config)
-    if wanted and len(_workers_ready) < wanted:
+    _run_lock["held_at_end"] = _lock_still_held()
+    if (wanted and len(_workers_ready) < wanted) or _run_lock["held_at_end"] is False:
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 
 def pytest_terminal_summary(terminalreporter, exitstatus: int, config: pytest.Config) -> None:  # noqa: ANN001
+    if _run_lock.get("leftovers"):
+        terminalreporter.write_line("Removed at the start (left by an earlier run): " + ", ".join(_run_lock["leftovers"]))
+    held = _run_lock.get("held_at_end")
+    if held is not None:
+        terminalreporter.write_line("run lock: held to the end - OK" if held else
+                                    "run lock: LOST during the run (its connection closed) - FAILED")
     wanted = _workers_wanted(config)
     if wanted:
         started = ", ".join(sorted(_workers_ready, key=lambda w: int(w.removeprefix("gw"))))
