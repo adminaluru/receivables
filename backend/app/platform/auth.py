@@ -19,7 +19,7 @@ from app.db import session_factory
 from app.errors import TooManyRequests, Unauthorized
 from app.models import PlatformAdmin
 from app.platform import audit, sessions, totp
-from app.security import client_ip, hash_password, hash_rounds, needs_rehash, verify_password
+from app.security import client_ip, hash_password, hash_rounds, upgrade_hash, verify_password
 from app.services import login_limits
 from app.services.users import normalise_email
 from app.tenancy import mark_platform
@@ -105,11 +105,10 @@ def sign_in(db: Session, email: str, password: str, code: str, ip: str) -> str:
             audit.record(db, "signin_locked", admin, ip=ip)
             db.commit()
         raise Unauthorized(WRONG)
-    if needs_rehash(admin.password_hash):  # made at a lower strength: upgrade it with this commit
-        admin.password_hash = hash_password(password)
     token = sessions.create(db, admin, ip)
     audit.record(db, "signin", admin, ip=ip)
     db.commit()
+    upgrade_hash(db, admin, password)  # a hash made at a lower strength is upgraded, best effort
     login_limits.record_success(db, key)
     return token
 

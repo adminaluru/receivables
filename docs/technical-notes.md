@@ -362,7 +362,9 @@ refuses to start with anything lower. Only the test suite hashes at a cheap stre
 suite's time went to hashing and checking passwords (measured: 48% of the time on five test files). The
 seed, `platform_admin` and `recover_owner` scripts always hash at full strength, so no weak hash reaches
 development or demo data. A sign-in re-hashes a stored hash made at a lower strength than the setting
-(company users and platform admins). Copying a migrated template database per test, instead of dropping
+(company users and platform admins), best effort, in its own commit after the sign-in is saved: if that
+save fails it is rolled back and logged, the sign-in still succeeds, and the next sign-in tries again. A
+test fails if any code under `app/`, `scripts/` or `evals/` names `use_test_rounds`. Copying a migrated template database per test, instead of dropping
 the tables and migrating, was measured too and saved nothing on the laptop (a copy ≈ 0.9 s, the same as
 drop + migrate), so it was not kept.
 

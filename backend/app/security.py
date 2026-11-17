@@ -3,6 +3,7 @@
 Rule: the acting user's identity ALWAYS comes from the verified token, never from a
 request parameter. That is what stops user A reading user B's data by editing a URL.
 """
+import logging
 import sys
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
@@ -23,6 +24,7 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/token")
 
 _BCRYPT_MAX_BYTES = 72  # bcrypt ignores bytes beyond 72; reject rather than silently truncate
 _test_rounds: int | None = None  # set only by the test suite (use_test_rounds)
+logger = logging.getLogger("security")
 
 
 def client_ip(request: Request) -> str:
@@ -75,6 +77,27 @@ def rounds_of(hashed: str) -> int:
 def needs_rehash(hashed: str) -> bool:
     """True when a stored hash is weaker than new hashes now get; sign-in then re-hashes it."""
     return rounds_of(hashed) < hash_rounds()
+
+
+def upgrade_hash(db: Session, account: object, password: str, before_write: Callable[[], None] | None = None) -> bool:
+    """After a successful sign-in: re-hash a password stored at a lower strength than the setting, in
+    its own commit. Best effort: if saving fails, the change is rolled back and logged, the sign-in
+    goes on, and the next sign-in tries again. Call it once the sign-in's own changes are committed.
+    Returns True when the stronger hash was saved."""
+    if not needs_rehash(account.password_hash):
+        return False
+    label = f"{type(account).__name__} {account.id}"
+    try:
+        if before_write is not None:
+            before_write()
+        account.password_hash = hash_password(password)
+        db.commit()
+        return True
+    except Exception:  # noqa: BLE001  (never let the upgrade stop a correct sign-in)
+        db.rollback()
+        logger.exception("Sign-in: the stronger password hash for %s was not saved; the sign-in goes on "
+                         "and the next sign-in tries again", label)
+        return False
 
 
 def verify_password(plain: str, hashed: str) -> bool:
