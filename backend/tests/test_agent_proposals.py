@@ -202,26 +202,48 @@ def test_people_and_phase3_reminders_count_but_are_never_held_back(client: TestC
     _refused(s, "Held back: Pat Lee was already sent a chasing email today")
 
 
+def _pin_clock(monkeypatch: pytest.MonkeyPatch, local_noon: str) -> datetime:
+    """Fix "now" for the per-contact counts (services/contact_limits.py) at noon on a given day in the
+    company's time zone, so a test about weeks gives the same answer on any day it runs (P6-23)."""
+    from app.services import contact_limits
+    with _db() as db:
+        zone = contact_limits._zone(db, _owner().company_id)
+    pinned = datetime.fromisoformat(f"{local_noon}T12:00").replace(tzinfo=zone).astimezone(timezone.utc)
+
+    class _Pinned(datetime):
+        @classmethod
+        def now(cls, tz=None):  # noqa: ANN001, ANN206
+            return pinned if tz is None else pinned.astimezone(tz)
+
+    monkeypatch.setattr(contact_limits, "datetime", _Pinned)
+    return pinned
+
+
+@pytest.mark.parametrize(("today", "weekday", "this_week", "note"), [
+    ("2026-11-18", 2, 3, True),   # a Wednesday: yesterday's 3 emails are this week, so the 4th is over
+    ("2026-11-16", 0, 0, False),  # a Monday: yesterday was last week, so the week starts empty
+])
 def test_the_4th_email_this_week_shows_the_note_and_holds_agents_until_next_week(
-        client: TestClient, admin_headers: dict) -> None:
+        client: TestClient, admin_headers: dict, monkeypatch: pytest.MonkeyPatch,
+        today: str, weekday: int, this_week: int, note: bool) -> None:
     from app.models import ContactMessage
     s = _setup(client, admin_headers)
+    now = _pin_clock(monkeypatch, today)
+    with _db() as db:
+        from app.services import contact_limits
+        assert now.astimezone(contact_limits._zone(db, _owner().company_id)).weekday() == weekday
     with capture_mail():
         for _ in range(3):
             _send_by_hand(client, admin_headers, s["party"], "po_request", ["ap@contoso.example"])
-    from app.services import contact_limits
-    with _db() as db:  # move them to yesterday, still this week, so today is clear
-        now = datetime.now(timezone.utc)
-        if now.astimezone(contact_limits._zone(db, _owner().company_id)).weekday() == 0:
-            pytest.skip("On a Monday, yesterday is last week")
+    with _db() as db:  # move them to yesterday, so today is clear
         for r in db.scalars(select(ContactMessage)).all():
             r.sent_at = now - timedelta(days=1)
         db.commit()
     c = _counts(s["ap"])
-    assert (c.today, c.this_week) == (0, 3)
+    assert (c.today, c.this_week) == (0, this_week)
     with capture_mail():
         fourth = _send_by_hand(client, admin_headers, s["party"], "po_request", ["ap@contoso.example"])
-    assert "4 or more chasing emails this week" in fourth["limit_note"]
+    assert ("4 or more chasing emails this week" in fourth["limit_note"]) is note
 
 
 def test_an_agent_is_held_back_after_a_phase3_reminder_the_same_day(client: TestClient, admin_headers: dict) -> None:
