@@ -1,0 +1,111 @@
+# The full backend test suite (tracker P6-19), on PostgreSQL 17 as the app's restricted login, in
+# parallel (pytest-xdist, one *_test database per worker). It runs on pull requests to main that are
+# ready for review (not drafts), on every push to them, and when started by hand (Actions > Backend
+# tests > Run workflow). It is not a required check yet: that comes at the 4B / demo milestone.
+# When a pull request changes nothing under backend/ (or this file), the job still runs but skips the
+# tests, so it costs about a minute.
+# No repository secrets are used: every password is made up fresh for each run and thrown away. The AI
+# is "mock", so nothing is sent to any AI service.
+name: Backend tests
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+# A new push to the same pull request cancels the older run.
+concurrency:
+  group: backend-tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-full-suite:
+    name: Backend full suite (PostgreSQL 17, parallel)
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:17.11-bookworm      # the same PostgreSQL as docker-compose.yml
+        env:
+          POSTGRES_USER: hw_admin
+          POSTGRES_PASSWORD: ci-throwaway   # a container that lives for this job only, reachable from it only
+          POSTGRES_DB: hourwise_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U hw_admin" --health-interval 5s --health-timeout 5s --health-retries 20
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Note the start time (for the minutes in the summary)
+        working-directory: .
+        run: echo "JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4.2.2
+        with:
+          fetch-depth: 0                    # the base commit too, to see what the pull request changed
+
+      - name: Did the backend change?
+        id: changes
+        working-directory: .
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "backend=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          git diff --name-only "${{ github.event.pull_request.base.sha }}" "${{ github.sha }}" > changed.txt
+          if grep -qE '^(backend/|\.github/workflows/backend-tests\.yml$)' changed.txt; then
+            echo "backend=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "backend=false" >> "$GITHUB_OUTPUT"
+            echo "Nothing under backend/ changed: the tests are skipped." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/setup-python@v5.6.0
+        if: steps.changes.outputs.backend == 'true'
+        with:
+          python-version: "3.11.14"         # the same Python as the Dockerfile
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - if: steps.changes.outputs.backend == 'true'
+        run: pip install -r requirements.txt
+
+      - name: PostgreSQL 17 client (the backup test's pg_dump must match the server)
+        if: steps.changes.outputs.backend == 'true'
+        run: |
+          sudo apt-get install -y -q postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -q postgresql-client-17
+          echo "PG_BIN_DIR=/usr/lib/postgresql/17/bin" >> "$GITHUB_ENV"
+
+      - name: Make a throwaway password for the app's login
+        if: steps.changes.outputs.backend == 'true'
+        run: |
+          value="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+          echo "::add-mask::$value"
+          echo "APP_DB_PASSWORD=$value" >> "$GITHUB_ENV"
+
+      - name: Run the full suite (one worker per CPU)
+        if: steps.changes.outputs.backend == 'true'
+        env:
+          TEST_DATABASE_URL: postgresql+pg8000://hw_admin:ci-throwaway@localhost:5432/hourwise_test
+          APP_DB_USER: hw_app
+          LLM_PROVIDER: mock
+          APP_ENV: development              # some tests start the app in a fresh process; there is no .env here
+        run: python -m pytest -q -p no:cacheprovider -n auto --dist loadgroup
+
+      - name: Runner minutes
+        if: always()
+        working-directory: .
+        run: |
+          seconds=$(( $(date +%s) - JOB_STARTED ))
+          echo "### Runner time" >> "$GITHUB_STEP_SUMMARY"
+          echo "This job ran for $((seconds / 60)) min $((seconds % 60)) s on $(nproc) CPUs (billed as $(( (seconds + 59) / 60 )) runner minutes)." >> "$GITHUB_STEP_SUMMARY"
+          if [ -f backend/.test-durations.json ]; then
+            python3 -c "import json; d=json.load(open('backend/.test-durations.json')); print(f'Tests: {len(d)}; slowest: {d[0][\"id\"]} ({d[0][\"seconds\"]:.0f} s)')" >> "$GITHUB_STEP_SUMMARY"
+          fi

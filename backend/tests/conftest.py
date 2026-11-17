@@ -73,7 +73,9 @@ if WORKER and BASE_DATABASE_URL.startswith("postgresql"):
 
 RUN_LOCK_KEY = 4_857_193_201  # pg_try_advisory_lock key: one test run per database server
 _run_lock: dict = {}
-TEST_DB_POOL_SIZE, TEST_DB_MAX_OVERFLOW = 2, 3  # per engine: at most 5 connections (production: 5 + 10)
+# Per engine at most 4 connections (production: 5 + 10). Measured peak with -n 8: 29 connections in all,
+# never more than 2 per database; worst case at -n 8: 8 workers x 2 engines x 4 + ~10 = ~74 of 97.
+TEST_DB_POOL_SIZE, TEST_DB_MAX_OVERFLOW = 2, 2
 _worker_database: dict = {}
 _workers_ready: set[str] = set()
 TEST_HASH_ROUNDS = 4             # bcrypt's lowest strength; production is 12 or more (PASSWORD_HASH_ROUNDS)

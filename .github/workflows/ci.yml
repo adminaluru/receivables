@@ -2,8 +2,7 @@
 # the demo and run the browser tests against it, exactly as on the laptop (e2e/README.md).
 # The agent harness (P6-11 + P6-12) runs here on the scripted mock model, on PostgreSQL as the app's
 # ordinary login (so the company-isolation case really runs): tests/test_eval_harness.py.
-# The full backend suite (~2-3h) is not run here yet: it stays a laptop run before each merge
-# (owner 2026-11-12: decided again after the next full run).
+# The full backend suite runs in its own workflow, backend-tests.yml (P6-19).
 # No repository secrets are used: every password is made up fresh for each run and thrown away.
 # The AI is "mock", so nothing is sent to any AI service.
 name: CI
@@ -145,4 +144,4 @@ jobs:
           APP_DB_USER: hw_app
           LLM_PROVIDER: mock
           APP_ENV: development              # two tests start the app in a fresh process; there is no .env here
-        run: python -m pytest -q -p no:cacheprovider -s tests/test_eval_harness.py
+        run: python -m pytest -q -p no:cacheprovider -n 0 -s tests/test_eval_harness.py  # one process: one file
