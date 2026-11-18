@@ -397,3 +397,27 @@ def test_the_demo_refuses_a_missing_short_or_published_password(
     assert seed.main(["--reset"]) == 1
     assert "DEMO_PASSWORD" in capsys.readouterr().out
     assert _seed_company_count() == 2
+
+
+def test_the_reset_turns_the_deadline_guard_on_for_the_seed_companies_only(
+        client: TestClient, development, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Production default: the Deadline guard is off until a company's owner turns it on. The nightly
+    reset sets it to propose for the two fictional seed companies; any other company stays off."""
+    from app.agents.core import autonomy
+    from app.db import session_factory
+    from app.models import Company
+    from app.services.policies import company_today
+    from app.tenancy import scope_to_company
+    from scripts import seed
+    monkeypatch.setattr(autonomy, "_in_production", lambda: True)
+    assert seed.main([]) == 0 and seed.main(["--reset"]) == 0
+    with session_factory()() as db:
+        companies = {c.slug: c.id for c in db.scalars(select(Company))}
+    levels = {}
+    for slug, cid in companies.items():
+        with session_factory()() as db:
+            scope_to_company(db, cid)
+            levels[slug] = autonomy.agent_level(db, "deadline-guard", company_today(db, cid))
+    assert {slug: levels[slug] for slug in seed.SEED_SLUGS} == {slug: autonomy.PROPOSE for slug in seed.SEED_SLUGS}
+    others = {slug: level for slug, level in levels.items() if slug not in seed.SEED_SLUGS}
+    assert others and set(others.values()) == {autonomy.OFF}  # Kalven, a real company: still off

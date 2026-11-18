@@ -144,9 +144,14 @@ _PRIME_VENDOR = "Summit Talent Partners"
 _SUB_VENDOR = "Ridge Staffing"  # paid for the C2C assignment
 # Each company's own rules (set by the owner), then each client's (set by the admin), by client name.
 # The prime vendor has none: vendor chains are not followed until Phase 3.
+# The Deadline guard proposes in the two fictional companies, wherever they are loaded (production
+# included: every nightly reset sets it again). A real company keeps it off in production until its
+# owner turns it on (agents/core/autonomy.py; owner 2026-11-18).
+_AGENTS_ON = {"agent_autonomy": {"deadline_guard": "propose"}}
 _COMPANY_POLICIES = {
-    "northwind": {"payment_terms_days": 30, "terms_counted_from": "invoice_date", "receipt_required_above": 2500},
-    "bluepeak": {"payment_terms_days": 45, "invoice_number_format": "BP-{YYYY}-{seq:4}"},
+    "northwind": {"payment_terms_days": 30, "terms_counted_from": "invoice_date", "receipt_required_above": 2500,
+                  **_AGENTS_ON},
+    "bluepeak": {"payment_terms_days": 45, "invoice_number_format": "BP-{YYYY}-{seq:4}", **_AGENTS_ON},
 }
 _CLIENT_POLICIES = {
     "Contoso Health": {"invoice_frequency": "weekly", "submission_window_days": 30, "missed_window_effect": "void",

@@ -277,6 +277,9 @@ history's first month.
   Tailspin overtime at 2×).
 - **Fabrikam's change to Net 60 is scheduled** for the 1st of next month: rules change on a date,
   never by surprise.
+- **The Deadline guard agent is on** in both firms: under Alerts and agents, "Agent autonomy" reads
+  `deadline_guard: propose`, so its flags wait in Agent suggestions for a person to decide. Every
+  nightly reset sets it again. A real company starts with it off until its owner turns it on.
 
 ---
 

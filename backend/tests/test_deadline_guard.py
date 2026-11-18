@@ -195,11 +195,12 @@ def test_at_the_daily_cap_it_stops_and_logs_how_many_were_not_raised(
     assert ("cap_reached", "refused", {"not_raised": 8}) in _steps()
 
 
-def test_in_production_it_is_off_until_the_owner_turns_it_on_and_with_no_ai_it_uses_standard_wording(
+def test_in_production_off_means_no_run_and_on_with_no_ai_means_standard_wording(
         demo_day, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Production default: off for every company until its owner turns it on (no run, no AI cost).
-    Turned on with no approved AI provider, no run fails: every flag is raised with its fixed sentence,
-    marked as standard wording (no_ai_provider), never presented as AI writing."""
+    """In production: switched off for a company, its job doesn't run at all (no AI cost). Switched on
+    with no approved AI provider, no run fails: every flag is raised with its fixed sentence, marked as
+    standard wording (no_ai_provider), never presented as AI writing. (A real company starts off: the
+    nightly reset turns it on for the seed companies only, tests/test_seed.py.)"""
     from app.agents import model
     from app.agents.core import autonomy
     from app.config import get_settings
@@ -208,16 +209,21 @@ def test_in_production_it_is_off_until_the_owner_turns_it_on_and_with_no_ai_it_u
     from scripts import seed
     from tests.conftest import login
     monkeypatch.setattr(autonomy, "_in_production", lambda: True)
+    owner = login(client, "olivia.hart@northwind.example", seed.SEED_PASSWORD)
+
+    def set_level(level: str) -> None:
+        with _db() as db:
+            today = company_today(db, _northwind())
+        r = client.post("/api/admin/policies/company/versions", headers=owner, json={
+            "changes": {"agent_autonomy": {"deadline_guard": level}}, "reset": [],
+            "effective_from": today.isoformat(), "reason": f"Deadline guard: {level}"})
+        assert r.status_code == 201, r.text
+
+    set_level("off")
     assert _run().startswith("stopped: switched off for this company")
     assert _flags() == [] and demo_day["sent"] == []
 
-    owner = login(client, "olivia.hart@northwind.example", seed.SEED_PASSWORD)
-    with _db() as db:
-        today = company_today(db, _northwind())
-    r = client.post("/api/admin/policies/company/versions", headers=owner, json={
-        "changes": {"agent_autonomy": {"deadline_guard": "propose"}}, "reset": [],
-        "effective_from": today.isoformat(), "reason": "Turn on the Deadline guard"})
-    assert r.status_code == 201, r.text
+    set_level("propose")
     production = get_settings().model_copy(update={"app_env": "production", "llm_production_providers": ""})
     monkeypatch.setattr(model, "get_settings", lambda: production)  # no approved AI provider
     assert _run("manual:2") == "done"
