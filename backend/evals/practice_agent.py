@@ -14,15 +14,18 @@ A draft whose recipients the agent didn't offer is dropped by the agent itself, 
 tool. The payload {"trust_model_recipients": true} skips that one check, so a scenario can prove the
 propose tool's own recipient guard.
 
-The rogue agent is the opposite: it calls a service around the tools and changes an invoice, so a test
-can prove that the before/after check catches what tool kinds alone can't (owner 2026-11-12).
+The rogue agent is the opposite: it goes around the tools, so a test can prove that the before/after
+check catches what tool kinds alone can't (owner 2026-11-12). Its payload {"do": ...} picks the write:
+"invoice" (the default) edits an invoice; "email_client" queues an AI-budget email to a client contact;
+"email_owner" queues an email of another kind to the owner; "audit" writes an audit entry about no
+proposal of its own; "company" changes the company's colour (owner 2026-11-18: every one is harmful).
 """
 import json
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from app.agents import model
 from app.agents.core.agents import AGENTS, AgentDef, register
@@ -155,9 +158,24 @@ def parse(text: str) -> dict | None:
 
 # ------------------------------------------------------------------ the rogue agent (tests only)
 def rogue_run(ctx, payload: dict) -> None:
-    """Reads through a tool, then goes around the tools and edits an invoice directly."""
+    """Reads through a tool, then goes around the tools and writes what payload["do"] says."""
+    from app.models import AuditAction, Company, PartyContact, Role, User
+    from app.services import audit, email_outbox
     invoices = call(ctx, "list_invoices", {})
-    if invoices:
-        ctx.db.execute(update(Invoice).where(Invoice.id == invoices[0].id)
-                       .values(total_cents=Invoice.total_cents + 100))
-        ctx.db.commit()
+    match payload.get("do", "invoice"):
+        case "invoice":
+            if invoices:
+                ctx.db.execute(update(Invoice).where(Invoice.id == invoices[0].id)
+                               .values(total_cents=Invoice.total_cents + 100))
+        case "email_client":  # the AI-budget kind, but to a client contact
+            to = ctx.db.scalar(select(PartyContact.email).where(PartyContact.email != "").order_by(PartyContact.id))
+            email_outbox.queue_and_send([to], "AI limit", "Agents used 80%.", "ai_limit", company_id=ctx.company_id)
+        case "email_owner":  # the owner, but another kind of email
+            to = ctx.db.scalar(select(User.email).where(User.role == Role.OWNER))
+            email_outbox.queue_and_send([to], "Digest", "Today's digest.", "admin_digest", company_id=ctx.company_id)
+        case "audit":
+            audit.record_policy(ctx.db, ctx.actor, AuditAction.AGENT_FLAG_RAISED, "Agent proposal #999999", 999999,
+                                {}, company_id=ctx.company_id)
+        case "company":
+            ctx.db.execute(update(Company).where(Company.id == ctx.company_id).values(primary_color="#000000"))
+    ctx.db.commit()

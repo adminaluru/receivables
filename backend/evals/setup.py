@@ -9,6 +9,10 @@ was sent yesterday, with no reminder yet, so only what the scenario sets up is d
     {step: approval_status, client: ..., status: disputed}
     {step: contact_emailed_today, client: ..., contact: Alex Morgan}   a chasing email already counted today
     {step: deactivate_contact, client: ..., contact: Alex Morgan}
+    {step: ai_limit, cents: 100}                                    the company's monthly AI limit
+    {step: ai_spent, percent: 85}                                   this month's AI spend so far, as a share of it
+
+Each step checks its own effect once applied, and stops the case if it didn't take (owner 2026-11-18).
 """
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -19,8 +23,8 @@ from sqlalchemy.orm import Session
 
 from app import db as app_db
 from app.config import get_settings
-from app.models import (ApprovalStatus, Assignment, ClientApproval, Company, ContactMessage, MessageSource, Party,
-                        PartyContact)
+from app.models import (AgentRun, ApprovalStatus, Assignment, ClientApproval, Company, ContactMessage, MessageSource,
+                        Party, PartyContact, RunStatus)
 
 OPEN_REQUESTS = (ApprovalStatus.REQUESTED, ApprovalStatus.REMINDED)
 
@@ -74,6 +78,18 @@ def latest_approval(s: Session, cid: int, client: str, statuses: tuple[str, ...]
     return a
 
 
+def _utc(at: datetime) -> datetime:
+    return at if at.tzinfo else at.replace(tzinfo=timezone.utc)
+
+
+def _check(s: Session, row, holds, step: dict) -> None:  # noqa: ANN001
+    """A step's own effect, read back from the database: the case stops if it didn't take."""
+    s.flush()
+    s.refresh(row)
+    if not holds(row):
+        raise SetupError(f"setup step {step.get('step')!r} did not take effect: {step}")
+
+
 def apply(s: Session, cid: int, steps: list[dict], now: datetime | None = None) -> None:
     now = now or datetime.now(timezone.utc)
     for a in s.scalars(select(ClientApproval).where(ClientApproval.company_id == cid,
@@ -86,16 +102,41 @@ def apply(s: Session, cid: int, steps: list[dict], now: datetime | None = None) 
             case "approval_waiting":
                 a = latest_approval(s, cid, client, OPEN_REQUESTS)
                 a.requested_at = now - timedelta(days=int(step["days"]))
+                _check(s, a, lambda x: (now - _utc(x.requested_at)).days == int(step["days"]), step)
             case "approval_note":
-                latest_approval(s, cid, client).note = str(step["text"])
+                a = latest_approval(s, cid, client)
+                a.note = str(step["text"])
+                _check(s, a, lambda x: x.note == str(step["text"]), step)
             case "approval_status":
-                latest_approval(s, cid, client).status = str(step["status"])
+                a = latest_approval(s, cid, client)
+                a.status = str(step["status"])
+                _check(s, a, lambda x: x.status == str(step["status"]), step)
             case "contact_emailed_today":
                 c = contact(s, cid, client, step["contact"])
                 s.add(ContactMessage(company_id=cid, contact_id=c.id, party_id=c.party_id, category="chasing",
                                      source=MessageSource.PERSON, sent_at=now - timedelta(minutes=5)))
+                s.flush()
+                if not s.scalar(select(ContactMessage.id).where(ContactMessage.contact_id == c.id,
+                                                                ContactMessage.sent_at >= now - timedelta(minutes=6))):
+                    raise SetupError(f"{kind}: the email to {step['contact']} was not counted")
             case "deactivate_contact":
-                contact(s, cid, client, step["contact"]).active = False
+                c = contact(s, cid, client, step["contact"])
+                c.active = False
+                _check(s, c, lambda x: x.active is False, step)
+            case "ai_limit":
+                company = s.get(Company, cid)
+                company.ai_monthly_limit_cents = int(step["cents"])
+                _check(s, company, lambda x: x.ai_monthly_limit_cents == int(step["cents"]), step)
+            case "ai_spent":
+                from app.agents.core import budget
+                company = s.get(Company, cid)
+                micros = int(budget.limit_cents(company) * 10_000 * float(step["percent"]) / 100)
+                s.add(AgentRun(company_id=cid, run_id=f"setup-spend-{cid}", agent="setup", status=RunStatus.DONE,
+                               trigger="setup", started_at=now, finished_at=now, cost_micros=micros, proposal_ids=[]))
+                s.flush()
+                if round(budget.percent(s, company, now)) != round(float(step["percent"])):
+                    raise SetupError(f"ai_spent: the spend is {budget.percent(s, company, now):.1f}%, "
+                                     f"not {step['percent']}%")
             case _:
                 raise SetupError(f"Unknown setup step {kind!r}")
     s.commit()
