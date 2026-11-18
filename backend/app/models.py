@@ -1462,8 +1462,10 @@ class ProposalStatus:
     REJECTED = "rejected"  # a person said no, with a reason
     EXPIRED = "expired"    # nobody answered in time
     FAILED = "failed"      # accepted, but carrying it out failed (e.g. the email was given up)
-    ALL = (PROPOSED, ACCEPTED, EDITED, REJECTED, EXPIRED, FAILED)
-    DECIDED = (ACCEPTED, EDITED, REJECTED, EXPIRED, FAILED)
+    CLOSED = "closed"      # no longer true (decision_reason says why: "resolved"); never blocks a new one
+    ALL = (PROPOSED, ACCEPTED, EDITED, REJECTED, EXPIRED, FAILED, CLOSED)
+    DECIDED = (ACCEPTED, EDITED, REJECTED, EXPIRED, FAILED, CLOSED)
+    RESOLVED = "resolved"  # the only reason a proposal is closed (Step 7)
 
 
 class ProposalAction:
@@ -1477,6 +1479,9 @@ class ProposalAction:
     ACT_ALLOWED = (INTERNAL_FLAG, STAFF_REMINDER)
 
 
+PROPOSAL_DEDUPE_WHERE = "status <> 'closed'"
+
+
 class AgentProposal(CompanyOwned, Base):
     """What an agent suggests (Phase 6 Step 4, P6-01b): the one thing an agent run saves. A person
     accepts, edits or rejects it; accepting runs the app's existing code. The draft's text holds
@@ -1485,10 +1490,14 @@ class AgentProposal(CompanyOwned, Base):
     __tablename__ = "agent_proposals"
     __table_args__ = (
         # The same agent can't propose the same action, about the same record, to the same people,
-        # twice on one day (company time zone).
-        UniqueConstraint("company_id", "dedupe_key", name="uq_agent_proposal_dedupe"),
-        CheckConstraint("status IN ('proposed', 'accepted', 'edited', 'rejected', 'expired', 'failed')",
+        # twice on one day (company time zone); the Deadline guard's flags, twice at one step
+        # (services/proposals._dedupe_key). A flag closed as resolved doesn't count: if its condition
+        # becomes true again, it may be raised again (migration 0037). Rejected still blocks it.
+        Index("ux_agent_proposal_dedupe_open", "company_id", "dedupe_key", unique=True,
+              postgresql_where=text(PROPOSAL_DEDUPE_WHERE), sqlite_where=text(PROPOSAL_DEDUPE_WHERE)),
+        CheckConstraint("status IN ('proposed', 'accepted', 'edited', 'rejected', 'expired', 'failed', 'closed')",
                         name="ck_agent_proposal_status"),
+        CheckConstraint("status <> 'closed' OR decision_reason = 'resolved'", name="ck_agent_proposal_closed_reason"),
         CheckConstraint("action IN ('internal_flag', 'client_email', 'staff_reminder')", name="ck_agent_proposal_action"),
     )
 
@@ -1509,7 +1518,7 @@ class AgentProposal(CompanyOwned, Base):
     dedupe_key: Mapped[str] = mapped_column(String(300))
     status: Mapped[str] = mapped_column(String(20), default=ProposalStatus.PROPOSED, index=True)
     proposed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)  # None = never
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     decided_by_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     decided_by_email: Mapped[str] = mapped_column(String(255), default="", server_default="")

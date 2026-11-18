@@ -24,6 +24,10 @@ class AgentDef:
     prompt_version: str = ""
     daily: bool = False
     events: tuple[str, ...] = field(default_factory=tuple)
+    # (db, proposal) -> why its condition no longer holds, or None while it still does. Used when a
+    # person accepts one of this agent's proposals (services/proposals.accept) and by its own daily
+    # re-check: a proposal no longer true is closed as resolved, never carried out.
+    no_longer_true: Callable[[Any, Any], str | None] | None = None
 
 
 AGENTS: dict[str, AgentDef] = {}

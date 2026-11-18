@@ -9,11 +9,17 @@ Creating (from a propose tool, inside a run): every check runs before a person s
       through a tool this run may use;
     * output checks (agents/core/checks.py) on the text as it will be sent;
     * the contact limits (services/contact_limits.py) for a chasing email;
-    * at most one per agent + action + record + recipients + day (a database rule).
+    * at most one per agent + action + record + recipients + day (a database rule). The Deadline
+      guard's flags are keyed by their STEP instead of the day (N days left, 1 day, overdue, an
+      ageing bucket): one per record per step, so a rejected flag comes back only at the next step.
+      A flag closed as resolved never blocks a new one (the unique index leaves closed rows out).
     With "act" (only internal flags, never in the demo), code accepts it at once through the
     same path as a person.
 
-Accepting (a person, or "act"): expiry, the data (every fact fetched again as the accepting
+Closing (Step 7): a flag that stops being true is closed with the reason "resolved", by the agent's
+daily re-check or when a person tries to accept it (the agent's `no_longer_true` check).
+
+Accepting (a person, or "act"): expiry, whether it is still true, the data (every fact fetched again as the accepting
 person; any change refuses it), the recipients and the output checks are checked again. Then one
 guarded update moves it from proposed to accepted, so a double click or two admins at once carry
 it out once. A client email then WAITS for the client's daily send (services/daily_messages.py,
@@ -45,10 +51,16 @@ from app.timeutil import as_utc
 
 EXPIRES_AFTER = timedelta(days=7)
 PER_AGENT_PER_DAY = 50
+# Only these agents' internal flags are keyed by step instead of by day (owner, Step 7 review).
+STEP_KEYED_AGENTS = frozenset({"deadline-guard"})
 
 
 class ProposalRefused(Exception):
     """The proposal was not saved: the reason says which check stopped it."""
+
+
+class CapReached(ProposalRefused):
+    """The agent already made PER_AGENT_PER_DAY proposals today: the run can stop proposing."""
 
 
 class EvidenceRef(BaseModel):
@@ -69,14 +81,26 @@ class ProposalDraft(BaseModel):
     facts: dict[str, Fact] = Field(default_factory=dict, max_length=30)
     evidence: list[EvidenceRef] = Field(default_factory=list, max_length=30)
     deadline: datetime | None = None
+    # When it expires: "default" = after EXPIRES_AFTER, or at the deadline if sooner; "at_deadline" =
+    # exactly at the deadline, however far; "never" = no expiry. The last two: internal flags only.
+    expires: Literal["default", "at_deadline", "never"] = "default"
+    # The Deadline guard's step ("7", "1", "overdue", "aging-30", "po-end"): its dedupe key uses this
+    # instead of the day. Internal flags of STEP_KEYED_AGENTS only.
+    step: str | None = Field(default=None, max_length=40, pattern=r"^[a-z0-9][a-z0-9_-]*$")
 
     @model_validator(mode="after")
     def _shape(self) -> "ProposalDraft":
         if self.action == ProposalAction.CLIENT_EMAIL:
             if self.party_id is None or self.message_type is None or not self.recipient_contact_ids:
                 raise ValueError("A client email needs the client, its message type and at least one recipient")
+            if self.expires != "default" or self.step is not None:
+                raise ValueError("A client email always expires after 7 days (or at its deadline) and is keyed by day")
         elif self.recipient_contact_ids or self.message_type:
             raise ValueError("An internal flag has no recipients or message type")
+        if self.expires == "at_deadline" and self.deadline is None:
+            raise ValueError("Expiring at the deadline needs a deadline")
+        if self.expires == "never" and self.deadline is not None:
+            raise ValueError("A proposal that never expires has no deadline")
         return self
 
 
@@ -143,8 +167,24 @@ def _check_text(db: Session, p: AgentProposal | ProposalDraft, agent: str, subje
 
 
 def _dedupe_key(agent: str, d: ProposalDraft, today: date) -> str:
+    """agent|action|record|people|day; a step-keyed flag ends in step:<step> instead of the day."""
     people = "-".join(str(i) for i in sorted(set(d.recipient_contact_ids)))
-    return f"{agent}|{d.action}|{d.target_kind}:{d.target_id}|{people}|{today.isoformat()}"
+    when = f"step:{d.step}" if d.step is not None else today.isoformat()
+    return f"{agent}|{d.action}|{d.target_kind}:{d.target_id}|{people}|{when}"
+
+
+def _expires_at(d: ProposalDraft, now: datetime) -> datetime | None:
+    if d.expires == "never":
+        return None
+    if d.expires == "at_deadline":
+        deadline = as_utc(d.deadline)
+        if deadline <= now:
+            raise ProposalRefused("Its deadline has already passed")
+        return deadline
+    expires = now + EXPIRES_AFTER
+    if d.deadline is not None and now < as_utc(d.deadline) < expires:
+        expires = as_utc(d.deadline)
+    return expires
 
 
 # ------------------------------------------------------------------ creating (inside an agent run)
@@ -153,6 +193,8 @@ def create(ctx, draft: ProposalDraft) -> AgentProposalOut:  # ctx: app.tools.Age
     from app.tools.registry import ToolInputError, ToolRefused, call
 
     ctx.ensure_open()
+    if draft.step is not None and ctx.agent not in STEP_KEYED_AGENTS:
+        raise ProposalRefused(f"{ctx.label} keys its proposals by day, not by step")
     db, now = ctx.db, _now()
     today = company_today(db, ctx.company_id)
     level = autonomy.level(db, draft.action, today)
@@ -161,7 +203,7 @@ def create(ctx, draft: ProposalDraft) -> AgentProposalOut:  # ctx: app.tools.Age
     made_today = db.scalar(select(func.count(AgentProposal.id)).where(
         AgentProposal.agent == ctx.agent, AgentProposal.proposed_at >= _day_start(db, ctx.company_id, today)))
     if made_today >= PER_AGENT_PER_DAY:
-        raise ProposalRefused(f"{ctx.label} already made {PER_AGENT_PER_DAY} proposals today")
+        raise CapReached(f"{ctx.label} already made {PER_AGENT_PER_DAY} proposals today")
 
     # Records only from this run.
     needed = [(draft.target_kind, draft.target_id), *((e.kind, e.id) for e in draft.evidence)]
@@ -195,9 +237,7 @@ def create(ctx, draft: ProposalDraft) -> AgentProposalOut:  # ctx: app.tools.Age
         except contact_limits.LimitReached as exc:
             raise ProposalRefused(f"Held back: {exc}") from None
 
-    expires = now + EXPIRES_AFTER
-    if draft.deadline is not None and now < as_utc(draft.deadline) < expires:
-        expires = as_utc(draft.deadline)
+    expires = _expires_at(draft, now)
     p = AgentProposal(
         company_id=ctx.company_id, run_id=ctx.run_id, agent=ctx.agent, action=draft.action,
         message_type=draft.message_type or "", target_kind=draft.target_kind, target_id=draft.target_id,
@@ -211,6 +251,8 @@ def create(ctx, draft: ProposalDraft) -> AgentProposalOut:  # ctx: app.tools.Age
             db.add(p)
             db.flush()
     except IntegrityError:
+        if draft.step is not None:
+            raise ProposalRefused(f"The same flag was already raised at this step ({draft.step})") from None
         raise ProposalRefused("The same proposal was already made today") from None
 
     reaches_client = draft.action == ProposalAction.CLIENT_EMAIL
@@ -231,11 +273,40 @@ def _get(db: Session, proposal_id: int) -> AgentProposal:
 
 
 def _expire_due(db: Session, now: datetime) -> int:
-    """Proposals nobody answered in time become expired (the guarded update can't touch a decided one)."""
+    """Proposals nobody answered in time become expired (the guarded update can't touch a decided one).
+    One with no expiry (NULL) never matches. The database compares the times ("fetch"): the ORM's
+    own Python check would compare SQLite's naive times with an aware `now` and fail."""
     result = db.execute(update(AgentProposal)
-                        .where(AgentProposal.status == ProposalStatus.PROPOSED, AgentProposal.expires_at <= now)
-                        .values(status=ProposalStatus.EXPIRED, decided_at=now))
+                        .where(AgentProposal.status == ProposalStatus.PROPOSED, AgentProposal.expires_at.is_not(None),
+                               AgentProposal.expires_at <= now)
+                        .values(status=ProposalStatus.EXPIRED, decided_at=now)
+                        .execution_options(synchronize_session="fetch"))
     return result.rowcount or 0
+
+
+def _expired(p: AgentProposal, now: datetime) -> bool:
+    return p.expires_at is not None and as_utc(p.expires_at) <= now
+
+
+def close_resolved(db: Session, p: AgentProposal, why: str = "") -> bool:
+    """Close an open proposal that is no longer true: status closed, reason resolved, and `why` in
+    plain words (e.g. "the invoice was submitted") in the error column. One guarded update: False
+    when it was already decided. Doesn't commit."""
+    won = db.execute(update(AgentProposal)
+                     .where(AgentProposal.id == p.id, AgentProposal.status == ProposalStatus.PROPOSED)
+                     .values(status=ProposalStatus.CLOSED, decision_reason=ProposalStatus.RESOLVED,
+                             decided_at=_now(), decided_by_email=f"agent:{p.agent}", error=why)
+                     .execution_options(synchronize_session=False))
+    return won.rowcount == 1
+
+
+def no_longer_true(db: Session, p: AgentProposal) -> str | None:
+    """Why this proposal's condition no longer holds, from its agent's own check; None = still true,
+    or its agent has no such check."""
+    from app.agents.core.agents import AGENTS
+    agent = AGENTS.get(p.agent)
+    check = agent.no_longer_true if agent else None
+    return check(db, p) if check else None
 
 
 def _refetch(actor: User, p: AgentProposal) -> None:
@@ -263,10 +334,15 @@ def accept(db: Session, actor: User, proposal_id: int, body: ProposalAcceptIn) -
     if p.status != ProposalStatus.PROPOSED:
         raise Conflict(f"This proposal was already decided ({p.status})")
     now = _now()
-    if as_utc(p.expires_at) <= now:
+    if _expired(p, now):
         _expire_due(db, now)
         db.commit()
         raise Conflict("This proposal expired before it was accepted")
+    why = no_longer_true(db, p)
+    if why:
+        close_resolved(db, p, why)
+        db.commit()
+        raise Conflict(f"This is no longer true ({why}), so it was closed")
     subject = p.subject if body.subject is None else body.subject
     text = p.body if body.body is None else body.body
     edited = (subject, text) != (p.subject, p.body)
@@ -337,8 +413,9 @@ def reject(db: Session, actor: User, proposal_id: int, body: ProposalRejectIn) -
 
 
 # ------------------------------------------------------------------ reading
-def list_proposals(db: Session, status: str | None = None) -> list[AgentProposalOut]:
-    """Newest first. Proposals past their expiry are recorded as expired first (as invoices are)."""
+def list_proposals(db: Session, status: str | None = None, agent: str | None = None) -> list[AgentProposalOut]:
+    """Newest first, optionally one status and/or one agent. Proposals past their expiry are recorded
+    as expired first (as invoices are)."""
     if _expire_due(db, _now()):
         db.commit()
     q = select(AgentProposal).order_by(AgentProposal.proposed_at.desc(), AgentProposal.id.desc())
@@ -346,6 +423,8 @@ def list_proposals(db: Session, status: str | None = None) -> list[AgentProposal
         if status not in ProposalStatus.ALL:
             raise InvalidInput(f"Unknown status: {status}")
         q = q.where(AgentProposal.status == status)
+    if agent:
+        q = q.where(AgentProposal.agent == agent)
     return [out(db, p) for p in db.scalars(q).all()]
 
 
@@ -375,7 +454,7 @@ def out(db: Session, p: AgentProposal) -> AgentProposalOut:
         facts=[ProposalFactOut(name=n, tool=f["tool"], path=f["path"], format=f["format"], value=f["value"],
                                shown_as=placeholders.render(f["value"], f["format"])) for n, f in sorted(p.facts.items())],
         evidence=list(p.evidence), status=p.status, proposed_at=as_utc(p.proposed_at),
-        expires_at=as_utc(p.expires_at), decided_at=as_utc(p.decided_at) if p.decided_at else None,
+        expires_at=as_utc(p.expires_at) if p.expires_at else None, decided_at=as_utc(p.decided_at) if p.decided_at else None,
         decided_by_email=p.decided_by_email, decision_reason=p.decision_reason, edited=edited,
         applied_at=as_utc(p.applied_at) if p.applied_at else None, error=p.error, read_untrusted=p.read_untrusted,
         sends_at=_sends_at(db, p))

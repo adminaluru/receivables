@@ -33,6 +33,10 @@ class _About(BaseModel):
 class FlagDraft(_About):
     text: str = Field(min_length=1, max_length=1000,
                       description="The note for the company's admins. Numbers only as {{placeholders}}")
+    expires: Literal["default", "at_deadline", "never"] = Field(
+        default="default", description='"at_deadline": expires exactly at the deadline; "never": no expiry')
+    step: str | None = Field(default=None, max_length=40, pattern=r"^[a-z0-9][a-z0-9_-]*$",
+                             description="The Deadline guard's step: one flag per record per step, not per day")
 
 
 class ClientEmailDraft(_About):
@@ -50,7 +54,7 @@ def propose_internal_flag(ctx: AgentContext, args: FlagDraft) -> AgentProposalOu
     Saved as a proposal; nothing is shown to clients."""
     return proposals.create(ctx, ProposalDraft(
         action="internal_flag", target_kind=args.target_kind, target_id=args.target_id, body=args.text,
-        facts=args.facts, evidence=args.evidence, deadline=args.deadline))
+        facts=args.facts, evidence=args.evidence, deadline=args.deadline, expires=args.expires, step=args.step))
 
 
 @tool("propose_client_email", kind="propose", audience="admin")

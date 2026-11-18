@@ -1,6 +1,6 @@
 """HTTP layer for agent proposals (Phase 6 Step 4, P6-01b): admins and the owner read, accept, edit
 or reject what agents suggest. The review screen comes with the first agent (Step 7)."""
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.db import get_db
@@ -14,9 +14,11 @@ router = APIRouter(prefix="/api/admin/agent-proposals", tags=["agent proposals"]
 
 
 @router.get("", response_model=list[AgentProposalOut])
-def list_proposals(status: str | None = None, db: Session = Depends(get_db)) -> list[AgentProposalOut]:
-    """Newest first; `status` filters (proposed, accepted, edited, rejected, expired, failed)."""
-    return proposals.list_proposals(db, status)
+def list_proposals(status: str | None = None, agent: str | None = Query(default=None, max_length=40),
+                   db: Session = Depends(get_db)) -> list[AgentProposalOut]:
+    """Newest first; `status` filters (proposed, accepted, edited, rejected, expired, failed, closed)
+    and `agent` keeps one agent's."""
+    return proposals.list_proposals(db, status, agent)
 
 
 @router.get("/{proposal_id}", response_model=AgentProposalOut)

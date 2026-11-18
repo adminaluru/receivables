@@ -1900,7 +1900,7 @@ class ReminderTimesOut(ReminderTimesIn):
 
 
 # ---------------------------------------------------------------- Phase 6: agent proposals (P6-01b)
-ProposalStatusName = Literal["proposed", "accepted", "edited", "rejected", "expired", "failed"]
+ProposalStatusName = Literal["proposed", "accepted", "edited", "rejected", "expired", "failed", "closed"]
 
 
 class ProposalRecipientOut(BaseModel):
@@ -1937,7 +1937,7 @@ class AgentProposalOut(BaseModel):
     evidence: list[dict]
     status: ProposalStatusName
     proposed_at: datetime
-    expires_at: datetime
+    expires_at: datetime | None  # None = never expires (Step 7: overdue and ageing flags)
     decided_at: datetime | None
     decided_by_email: str
     decision_reason: str
