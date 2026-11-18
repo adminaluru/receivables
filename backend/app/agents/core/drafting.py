@@ -12,8 +12,8 @@ with placeholders, check it, retry once with the reason, and fall back to a fixe
            and a doubled-unit check ("3 days days").
     3. A draft that fails is retried ONCE. The reason sent is a fixed sentence per check, never the
        draft itself (it may echo untrusted text). Every check runs again on the second draft.
-    4. If the second draft fails too, or the AI limit is reached, the kind's fixed fallback sentence
-       is used: a correct proposal is never dropped because of wording.
+    4. If the second draft fails too, the AI limit is reached, or no AI provider is approved (production),
+       the kind's fixed fallback sentence is used: a correct proposal is never dropped because of wording.
 
 Both tries go through the model doorway, so both are charged to the AI limit, and each try is a step
 in the run log ("draft", outcome ok or refused, with the reasons). A fallback is logged as a
@@ -84,7 +84,9 @@ class Draft:
     text: str
     outcome: Literal["first_try", "after_retry", "template_fallback"]
     tries: int  # model drafts asked for (0, 1 or 2)
-    why_fallback: str = ""  # "checks_failed_twice" or "ai_limit_reached" (time_limit_reached: the agent's own, commit 6)
+    # checks_failed_twice, ai_limit_reached or no_ai_provider (time_limit_reached is the agent's own).
+    # Only checks_failed_twice counts in the model's fallback rate.
+    why_fallback: str = ""
 
 
 def sentences(text: str) -> int:
@@ -135,7 +137,11 @@ def draft(ctx, spec: DraftSpec, *, system: str, user: str) -> Draft:
     message, tries = user, 0
     for attempt in (1, 2):
         started = time.perf_counter()
-        answer = model.ask(ctx, system=system, user=message)
+        try:
+            answer = model.ask(ctx, system=system, user=message)
+        except model.ProviderNotAllowed:  # production with no approved AI provider: never fails the run
+            ctx.trace("draft", {"kind": spec.kind, "attempt": attempt}, "refused", "no approved AI provider", started)
+            return _fallback(ctx, spec, tries, "no_ai_provider")
         if answer.status != "ok":
             ctx.trace("draft", {"kind": spec.kind, "attempt": attempt}, "refused", "AI limit reached", started)
             return _fallback(ctx, spec, tries, "ai_limit_reached")

@@ -179,6 +179,10 @@ def test_short_of_time_the_rest_get_their_fixed_sentences_and_it_is_logged(demo_
         bodies = [p.body for p in db.scalars(select(AgentProposal).where(AgentProposal.agent == NAME)
                                               .order_by(AgentProposal.id))]
     assert bodies[5:] == [SPECS["unbilled_aging"].fallback] * 6 and SPECS["unbilled_aging"].fallback not in bodies[:5]
+    with _db() as db:
+        wording = [p.standard_wording for p in db.scalars(select(AgentProposal).where(AgentProposal.agent == NAME)
+                                                          .order_by(AgentProposal.id))]
+    assert wording == [""] * 5 + ["time_limit_reached"] * 6  # fixed sentences are marked as standard wording
     assert ("time_limit_reached", "ok", {"fixed_sentences": 6}) in _steps()
 
 
@@ -189,3 +193,54 @@ def test_at_the_daily_cap_it_stops_and_logs_how_many_were_not_raised(
     assert _run() == "done"
     assert [f[:4] for f in _flags()] == CASE_48[:3]  # the most urgent first
     assert ("cap_reached", "refused", {"not_raised": 8}) in _steps()
+
+
+def test_in_production_it_is_off_until_the_owner_turns_it_on_and_with_no_ai_it_uses_standard_wording(
+        demo_day, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Production default: off for every company until its owner turns it on (no run, no AI cost).
+    Turned on with no approved AI provider, no run fails: every flag is raised with its fixed sentence,
+    marked as standard wording (no_ai_provider), never presented as AI writing."""
+    from app.agents import model
+    from app.agents.core import autonomy
+    from app.config import get_settings
+    from app.models import AgentProposal, AgentRun
+    from app.services.policies import company_today
+    from scripts import seed
+    from tests.conftest import login
+    monkeypatch.setattr(autonomy, "_in_production", lambda: True)
+    assert _run().startswith("stopped: switched off for this company")
+    assert _flags() == [] and demo_day["sent"] == []
+
+    owner = login(client, "olivia.hart@northwind.example", seed.SEED_PASSWORD)
+    with _db() as db:
+        today = company_today(db, _northwind())
+    r = client.post("/api/admin/policies/company/versions", headers=owner, json={
+        "changes": {"agent_autonomy": {"deadline_guard": "propose"}}, "reset": [],
+        "effective_from": today.isoformat(), "reason": "Turn on the Deadline guard"})
+    assert r.status_code == 201, r.text
+    production = get_settings().model_copy(update={"app_env": "production", "llm_production_providers": ""})
+    monkeypatch.setattr(model, "get_settings", lambda: production)  # no approved AI provider
+    assert _run("manual:2") == "done"
+    assert [f[:4] for f in _flags()] == CASE_48 and demo_day["sent"] == []
+    with _db() as db:
+        wording = {p.standard_wording for p in db.scalars(select(AgentProposal).where(AgentProposal.agent == NAME))}
+        run = db.scalars(select(AgentRun).where(AgentRun.agent == NAME).order_by(AgentRun.id)).all()[-1]
+    assert wording == {"no_ai_provider"} and run.model_calls == 0
+    assert ("template_fallback", "ok", {"kind": "submission_overdue", "why": "no_ai_provider"}) in _steps()
+    r = client.get("/api/admin/agent-proposals", headers=owner, params={"agent": NAME})
+    assert {p["standard_wording"] for p in r.json()} == {"no_ai_provider"}
+
+
+def test_outside_production_it_proposes_by_default(client: TestClient) -> None:
+    from app.agents.core import autonomy
+    from app.db import session_factory
+    from app.models import User
+    from app.services.policies import company_today
+    from app.tenancy import scope_to_company
+    from tests.conftest import ADMIN_EMAIL
+    with session_factory()() as db:
+        cid = db.scalar(select(User.company_id).where(User.email == ADMIN_EMAIL))
+        scope_to_company(db, cid)
+        today = company_today(db, cid)
+        assert autonomy.agent_level(db, NAME, today) != autonomy.OFF  # no limit of its own
+        assert autonomy.level(db, "internal_flag", today, agent=NAME) == autonomy.PROPOSE  # the action's default

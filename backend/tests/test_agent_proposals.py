@@ -628,6 +628,7 @@ def _close(proposal_id: int, why: str = "the invoice was submitted") -> None:
 def guard_check():
     """A stand-in Deadline guard for every test here (the flags below use made-up steps), whose 'no
     longer true' check a test switches on. The real agent is put back afterwards."""
+    import app.agents.deadline_guard.agent  # noqa: F401  (the real one first, so it is set aside, not doubled)
     from app.agents.core.agents import AgentDef, replaced
     state: dict = {"why": None}
     with replaced(AgentDef(name=GUARD, version="test", tools=(), run=lambda ctx, payload: None,

@@ -190,3 +190,15 @@ def test_at_the_ai_limit_the_fallback_is_used_and_no_call_is_made(
         SUBMISSION_DUE.fallback, "template_fallback", 1, "ai_limit_reached")
     assert len(state["prompts"]) == 1 and _rows(AgentRun)[0].model_calls == 1
     assert _steps() == [("draft", "refused"), ("draft", "refused"), ("template_fallback", "ok")]
+
+
+def test_with_no_approved_ai_provider_the_fixed_sentence_is_used_and_the_run_does_not_fail(
+        drafting_agent: dict, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.agents import model
+    from app.config import get_settings
+    production = get_settings().model_copy(update={"app_env": "production", "llm_production_providers": ""})
+    monkeypatch.setattr(model, "get_settings", lambda: production)
+    assert _run(drafting_agent, GOOD_DUE) == "done"
+    r = drafting_agent["result"]
+    assert (r.text, r.outcome, r.tries, r.why_fallback) == (SUBMISSION_DUE.fallback, "template_fallback", 0, "no_ai_provider")
+    assert drafting_agent["prompts"] == [] and _steps() == [("draft", "refused"), ("template_fallback", "ok")]

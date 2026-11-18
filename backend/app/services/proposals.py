@@ -89,6 +89,9 @@ class ProposalDraft(BaseModel):
     # The Deadline guard's step ("7", "1", "overdue", "aging-30", "po-end"): its dedupe key uses this
     # instead of the day. Internal flags of STEP_KEYED_AGENTS only.
     step: str | None = Field(default=None, max_length=40, pattern=r"^[a-z0-9][a-z0-9_-]*$")
+    # Why the text is the app's fixed sentence, not an AI draft ("" = the AI wrote it). Shown as
+    # "standard wording" in the inbox, so rules-engine text is never presented as AI writing.
+    standard_wording: Literal["", "checks_failed_twice", "ai_limit_reached", "time_limit_reached", "no_ai_provider"] = ""
 
     @model_validator(mode="after")
     def _shape(self) -> "ProposalDraft":
@@ -215,7 +218,7 @@ def create(ctx, draft: ProposalDraft) -> AgentProposalOut:  # ctx: app.tools.Age
         raise ProposalRefused(f"{ctx.label} keys its proposals by day, not by step")
     db, now = ctx.db, _now()
     today = company_today(db, ctx.company_id)
-    level = autonomy.level(db, draft.action, today)
+    level = autonomy.level(db, draft.action, today, agent=ctx.agent)
     if level == autonomy.OFF:
         raise ProposalRefused(f"{draft.action} is switched off for agents in this company")
     made_today = db.scalar(select(func.count(AgentProposal.id)).where(
@@ -272,7 +275,7 @@ def create(ctx, draft: ProposalDraft) -> AgentProposalOut:  # ctx: app.tools.Age
         party_id=draft.party_id, recipient_contact_ids=list(draft.recipient_contact_ids), subject=draft.subject,
         body=draft.body, facts=facts, evidence=[e.model_dump() for e in draft.evidence],
         on_behalf_of_id=ctx.person.id if ctx.person else None, dedupe_key=_dedupe_key(ctx.agent, draft, today),
-        read_untrusted=ctx.read_untrusted,
+        read_untrusted=ctx.read_untrusted, standard_wording=draft.standard_wording,
         status=ProposalStatus.PROPOSED, proposed_at=now, expires_at=expires)
     try:
         with db.begin_nested():
@@ -504,6 +507,7 @@ def out(db: Session, p: AgentProposal) -> AgentProposalOut:
         expires_at=as_utc(p.expires_at) if p.expires_at else None, decided_at=as_utc(p.decided_at) if p.decided_at else None,
         decided_by_email=p.decided_by_email, decision_reason=p.decision_reason, edited=edited,
         applied_at=as_utc(p.applied_at) if p.applied_at else None, error=p.error, read_untrusted=p.read_untrusted,
+        standard_wording=p.standard_wording,
         sends_at=_sends_at(db, p))
 
 

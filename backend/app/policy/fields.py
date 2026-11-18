@@ -154,7 +154,9 @@ FIELDS: tuple[PolicyField, ...] = (
        minimum=1, maximum=180,
        help="Days before a purchase order ends that the Deadline guard flags it, if someone is assigned past the end."),
     _f("agent_autonomy", "alerts_agents", "Agent autonomy", "autonomy", {}, (COMPANY,), max_items=50,
-       help="Action → off, propose or act. Actions not listed: propose. Act only for internal flags and staff reminders."),
+       help="Action or agent → off, propose or act, e.g. internal_flag: act or deadline_guard: propose. Actions "
+            "not listed: propose. Act only for internal flags and staff reminders. The Deadline guard is off in "
+            "production until turned on here."),
 )
 BY_NAME: dict[str, PolicyField] = {f.name: f for f in FIELDS}
 
@@ -284,10 +286,17 @@ def _clean_one(f: PolicyField, v: object) -> object:
             for action, level in v.items():
                 if not isinstance(action, str) or not _ACTION.fullmatch(action) or level not in AUTONOMY:
                     raise _bad(f, "each action (lower_case_name) maps to off, propose or act")
-                if level == "act" and action not in ProposalAction.ACT_ALLOWED:
+                if level == "act" and action not in ProposalAction.ACT_ALLOWED and action not in _agent_keys():
                     raise _bad(f, f"{action} can't be set to act: only {' and '.join(ProposalAction.ACT_ALLOWED)} can")
             return dict(sorted(v.items()))
     raise AssertionError(f"unknown field kind {f.kind}")
+
+
+def _agent_keys() -> set[str]:
+    """Registered agents as agent_autonomy keys ("deadline_guard"): an agent may be set to act too, since
+    a proposal gets the lower of its agent's and its action's levels (agents/core/autonomy.py)."""
+    from app.agents.core.agents import AGENTS
+    return {name.replace("-", "_") for name in AGENTS}
 
 
 def clean(values: dict[str, object], level: str) -> dict[str, object]:

@@ -187,12 +187,14 @@ def run(ctx, payload: dict) -> None:
         spec = SPECS[item.kind]
         if short_of_time or (ctx.deadline is not None and ctx.deadline - clock.monotonic() < limit):
             short_of_time += 1  # 5. no time for the model: the fixed sentence, counted below
-            text = spec.fallback
+            text, wording = spec.fallback, "time_limit_reached"
         else:
-            text = drafting.draft(ctx, spec, system=system, user=request(item, facts)).text
+            draft = drafting.draft(ctx, spec, system=system, user=request(item, facts))
+            text, wording = draft.text, draft.why_fallback
         try:
             call(ctx, "propose_internal_flag", {
                 "target_kind": kind, "target_id": target_id, "text": text, "step": item.step,
+                "standard_wording": wording,
                 "facts": _flag_facts(item), **_expiry(item, facts)})
         except CapReached:
             left = [t for t in todo[i:] if not (t.kind == "unbilled_aging" and (t.party_id, t.step[:8]) in overdue)]
@@ -209,4 +211,5 @@ def run(ctx, payload: dict) -> None:
 
 
 AGENT = register(AgentDef(name=NAME, version=VERSION, tools=TOOLS, run=run, prompt_version=PROMPT_VERSION,
-                          daily=True, no_longer_true=no_longer_true, outside_app_facts=OUTSIDE_APP_FACTS))
+                          daily=True, no_longer_true=no_longer_true, outside_app_facts=OUTSIDE_APP_FACTS,
+                          off_in_production=True))

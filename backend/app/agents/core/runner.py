@@ -145,6 +145,16 @@ def _finish_job(job_id: int, outcome: _Outcome, proposals: list[int]) -> None:
         db.commit()
 
 
+def _switched_off(company_id: int, agent: str) -> bool:
+    """The agent's level for this company is off (agents/core/autonomy.py): the job doesn't run."""
+    from app.agents.core import autonomy
+    from app.services.policies import company_today
+    from app.tenancy import scope_to_company
+    with session_factory()() as db:
+        scope_to_company(db, company_id)
+        return autonomy.agent_level(db, agent, company_today(db, company_id)) == autonomy.OFF
+
+
 def run_job(job_id: int) -> str:
     """Run one claimed job to its end. Returns the run's status."""
     from app.agents.model import ModelTimedOut, ProviderNotAllowed, QuotaReached, provider
@@ -161,6 +171,9 @@ def run_job(job_id: int) -> str:
         if agent is None:
             outcome = _Outcome(RunStatus.FAILED, f"No agent called {job.agent}")
         elif why := stop_reason(db, job.company_id, job.agent):
+            outcome, skip = _Outcome(RunStatus.STOPPED, why), why
+        elif _switched_off(job.company_id, job.agent):
+            why = "switched off for this company (Policies > Alerts and agents)"
             outcome, skip = _Outcome(RunStatus.STOPPED, why), why
         elif budget.over_limit(db, company):
             outcome, skip = _Outcome(RunStatus.OVER_BUDGET, "AI limit reached for this month"), "over budget"

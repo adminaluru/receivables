@@ -1480,6 +1480,8 @@ class ProposalAction:
 
 
 PROPOSAL_DEDUPE_WHERE = "status <> 'closed'"
+# Why a proposal's text is the app's fixed sentence, not an AI draft ("" = the AI wrote it; migration 0038).
+STANDARD_WORDING = ("checks_failed_twice", "ai_limit_reached", "time_limit_reached", "no_ai_provider")
 
 
 class AgentProposal(CompanyOwned, Base):
@@ -1498,6 +1500,8 @@ class AgentProposal(CompanyOwned, Base):
         CheckConstraint("status IN ('proposed', 'accepted', 'edited', 'rejected', 'expired', 'failed', 'closed')",
                         name="ck_agent_proposal_status"),
         CheckConstraint("status <> 'closed' OR decision_reason = 'resolved'", name="ck_agent_proposal_closed_reason"),
+        CheckConstraint("standard_wording IN ('', " + ", ".join(f"'{r}'" for r in STANDARD_WORDING) + ")",
+                        name="ck_agent_proposal_standard_wording"),
         CheckConstraint("action IN ('internal_flag', 'client_email', 'staff_reminder')", name="ck_agent_proposal_action"),
     )
 
@@ -1532,6 +1536,7 @@ class AgentProposal(CompanyOwned, Base):
     error: Mapped[str] = mapped_column(Text, default="", server_default="")
     # The run had read text a person typed (P6-12): shown to the reviewer; such a run never "acts".
     read_untrusted: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    standard_wording: Mapped[str] = mapped_column(String(30), default="", server_default="")
 
 
 class MessageSource:

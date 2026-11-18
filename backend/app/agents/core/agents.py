@@ -32,6 +32,8 @@ class AgentDef:
     # Facts of its proposals that the app itself can never change once a proposal exists: an accept
     # refused because one changed is logged as fact_changed_outside_app (services/proposals.py).
     outside_app_facts: frozenset[str] = frozenset()
+    # Off in production until the company's owner turns it on (agent_autonomy, agents/core/autonomy.py).
+    off_in_production: bool = False
 
 
 AGENTS: dict[str, AgentDef] = {}

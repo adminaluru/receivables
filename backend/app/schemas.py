@@ -1945,6 +1945,7 @@ class AgentProposalOut(BaseModel):
     applied_at: datetime | None
     error: str
     read_untrusted: bool = False  # the run read text a person typed: check it with extra care
+    standard_wording: str = ""  # why the text is the app's fixed sentence ("" = the AI wrote it)
     # An accepted client email waits for the client's daily send (P6-18): when it goes out.
     sends_at: datetime | None = None
 
