@@ -84,6 +84,17 @@ def render(value: Any, fmt: str) -> str:
     return str(value)
 
 
+def count(n: float, one: str, many: str) -> str:
+    """A number with its unit: "1 day", "3 days", "8.5 hours", "2 people"."""
+    number = f"{n:,.2f}".rstrip("0").rstrip(".")
+    return f"{number} {one if number == '1' else many}"
+
+
+def days_left(n: int) -> str:
+    """Days left before a deadline, as a noun phrase: "less than 1 day" (the last day), "1 day", "3 days"."""
+    return "less than 1 day" if n <= 0 else count(n, "day", "days")
+
+
 # A placeholder already carries its unit ("20.5 hours", "$1,200.00"): the text around it must not add it
 # again ("{{hours}} hours" would read "20.5 hours hours").
 _UNIT_AFTER = {"hours": re.compile(r"\s*(hours?|hrs?)\b", re.IGNORECASE),
