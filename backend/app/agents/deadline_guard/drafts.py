@@ -6,15 +6,23 @@ sentences included, writes a unit word after one.
 """
 from app.agents.core.drafting import CODE, DATE, DAYS, DAYS_LEFT, HOURS, NAME, PEOPLE, PERIOD, DraftSpec
 
+# {{late_effect}}: what the client's rules say happens to a late invoice (missed_window_effect), with no
+# names. Due and overdue flags only, never required (RUBRIC.md, v1 clarification).
+LATE_EFFECTS = {"void": "the client will not pay an invoice submitted late",
+                "none": "the contract sets no penalty for a late invoice"}
+LATE_EFFECT = tuple(LATE_EFFECTS.values())
+
 SUBMISSION_DUE = DraftSpec(
     kind="submission_due",
-    samples={"client_name": NAME, "period": PERIOD, "deadline": DATE, "days_left": DAYS_LEFT},
+    samples={"client_name": NAME, "period": PERIOD, "deadline": DATE, "days_left": DAYS_LEFT,
+             "late_effect": LATE_EFFECT},
     required=(frozenset({"client_name"}), frozenset({"deadline", "days_left"})),
     fallback="The invoice for {{client_name}} for {{period}} is due by {{deadline}}. Time left: {{days_left}}.",
 )
 SUBMISSION_OVERDUE = DraftSpec(
     kind="submission_overdue",
-    samples={"client_name": NAME, "period": PERIOD, "deadline": DATE, "days_overdue": DAYS},
+    samples={"client_name": NAME, "period": PERIOD, "deadline": DATE, "days_overdue": DAYS,
+             "late_effect": LATE_EFFECT},
     required=(frozenset({"client_name"}), frozenset({"days_overdue"})),
     fallback="The invoice for {{client_name}} for {{period}} was due by {{deadline}} and is {{days_overdue}} overdue.",
 )

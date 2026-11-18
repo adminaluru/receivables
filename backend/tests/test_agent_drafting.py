@@ -47,6 +47,10 @@ def test_the_specs_match_the_rubric() -> None:
         assert problems(text, SPECS[kind], AGENT) == [], kind
         assert drafting.MISSING.split(":")[0] in " ".join(problems("Nothing to see.", SPECS[kind], AGENT)), kind
     assert problems("{{client_name}}: due {{deadline}}.", SUBMISSION_DUE, AGENT) == []  # deadline OR days_left
+    # {{late_effect}}: due and overdue only, never required, and every value passes the text checks
+    late = "{{client_name}} is {{days_overdue}} overdue; {{late_effect}}."
+    assert problems(late, SUBMISSION_OVERDUE, AGENT) == []
+    assert "not on the list" in " ".join(problems("PO {{po_number}} ends {{po_end}}; {{late_effect}}.", PO_ENDING, AGENT))
 
 
 # ------------------------------------------------------------------ each check, with a fixed reason
