@@ -154,6 +154,12 @@ def test_counts_are_current_when_viewed_and_only_stable_facts_refuse_an_accept(
     with pytest.raises(Conflict, match=r"\(deadline changed\)"):
         accept(second)
     assert view(second).status == "proposed"  # refused, not decided: a person rejects it
+    from app.models import AgentRun, AgentRunStep
+    with session_factory()() as db:  # logged: the app itself never moves an existing flag's deadline
+        [run] = db.scalars(select(AgentRun).where(AgentRun.trigger == "accept_check")).all()
+        [step] = db.scalars(select(AgentRunStep).where(AgentRunStep.run_id == run.run_id)).all()
+        assert (run.agent, run.status, step.tool, step.input) == (
+            GUARD, "done", "fact_changed_outside_app", {"proposal_id": second, "changed": ["deadline"]})
 
 
 # ------------------------------------------------------------------ counted facts and units (no database)

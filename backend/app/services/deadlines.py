@@ -38,6 +38,7 @@ from app.repositories.parties import AssignmentRepository
 from app.services import invoices
 from app.services.billing_hours import approved_pieces
 from app.services.invoice_build import billing_period, people, plan
+from app.tenancy import company_of
 
 Kind = Literal["submission_due", "submission_overdue", "unbilled_aging", "po_ending"]
 # What a late invoice means for the client, with no names ({{late_effect}}; RUBRIC.md v1 clarification).
@@ -87,7 +88,7 @@ def _now() -> datetime:  # replaced in tests
 
 
 def _company(db: Session) -> Company:
-    company = db.scalar(select(Company))  # the session is scoped to one company
+    company = db.get(Company, company_of(db)) if company_of(db) is not None else None  # the session's own
     if company is None:
         raise NotFound("Company not found")
     return company
@@ -154,7 +155,7 @@ def _periods(db: Session, party: Party, today: date, company_today: date, only: 
             continue
         approved[period] += p.minutes
         unbilled[period] += max(0, p.minutes - billed.get((p.assignment_id, p.work_date, p.kind), 0))
-    found = list(db.scalars(select(Invoice).where(Invoice.party_id == party.id)))
+    found = list(db.scalars(select(Invoice).where(Invoice.company_id == party.company_id, Invoice.party_id == party.id)))
     out = []
     for period in sorted(approved, key=lambda x: x.start):
         held = sum(m for group in plan(db, party.id, period).values() for _, m in group.held)
@@ -222,15 +223,26 @@ def _past_end(db: Session, po: PurchaseOrder, end: date) -> int:
 
 def _po_items(db: Session, company: Company) -> list[DeadlineItemOut]:
     items = []
-    for po in db.scalars(select(PurchaseOrder).where(PurchaseOrder.status == PoStatus.OPEN)):
+    for po in db.scalars(select(PurchaseOrder).where(PurchaseOrder.company_id == company.id,
+                                                     PurchaseOrder.status == PoStatus.OPEN)):
         party = db.get(Party, po.party_id)
         today = _today(_zone(party, company))
         end = _latest(db, po).end_date
         left = (end - today).days
-        lead = int(resolve_policy(db, party_id=party.id, as_of=today).get("po_end_warning_days") or 14)
+        lead = po_lead_days(db, party.id)
         if 0 <= left <= lead and _past_end(db, po, end):
             items.append(DeadlineItemOut(kind=PO_ENDING, step="ending", party_id=party.id, po_id=po.id, days=left))
     return items
+
+
+def today_for(db: Session, party_id: int) -> date:
+    """Today in the party's time zone (else the company's)."""
+    return _today(_zone(db.get(Party, party_id), _company(db)))
+
+
+def po_lead_days(db: Session, party_id: int) -> int:
+    """How many days before a PO's end it is flagged (po_end_warning_days, the client's or the company's)."""
+    return int(resolve_policy(db, party_id=party_id, as_of=today_for(db, party_id)).get("po_end_warning_days") or 14)
 
 
 # ------------------------------------------------------------------ the two reads
@@ -246,7 +258,8 @@ def upcoming(db: Session) -> list[DeadlineItemOut]:
     company = _company(db)
     company_today = _today(company.time_zone)
     items = []
-    for party_id in sorted({a.party_id for a, _, _ in AssignmentRepository(db).list_with_names()}):
+    for party_id in sorted({a.party_id for a, _, p in AssignmentRepository(db).list_with_names()
+                            if p.company_id == company.id}):
         items += _period_items(db, company, db.get(Party, party_id), company_today)
     items += _po_items(db, company)
     return sorted(items, key=_urgency)
@@ -258,7 +271,7 @@ def facts(db: Session, *, party_id: int | None = None, period_start: date | None
     company = _company(db)
     if po_id is not None:
         po = db.get(PurchaseOrder, po_id)
-        if po is None:
+        if po is None or po.company_id != company.id:
             raise NotFound("PO not found")
         party = db.get(Party, po.party_id)
         issuer = db.get(Party, party.parent_party_id) if party.parent_party_id else party
@@ -267,7 +280,7 @@ def facts(db: Session, *, party_id: int | None = None, period_start: date | None
                                 po_number=po.number, po_issuer=issuer.name, po_end=end,
                                 people_past_end=_past_end(db, po, end))
     party = db.get(Party, party_id) if party_id is not None else None
-    if party is None or period_start is None:
+    if party is None or party.company_id != company.id or period_start is None:
         raise NotFound("Billing period not found")
     zone = _zone(party, company)
     today = _today(zone)

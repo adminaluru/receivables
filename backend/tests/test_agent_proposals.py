@@ -624,15 +624,15 @@ def _close(proposal_id: int, why: str = "the invoice was submitted") -> None:
         db.commit()
 
 
-@pytest.fixture()
+@pytest.fixture(autouse=True)
 def guard_check():
-    """Registers a stand-in Deadline guard whose 'no longer true' check a test switches on."""
-    from app.agents.core.agents import AgentDef, register, unregister
+    """A stand-in Deadline guard for every test here (the flags below use made-up steps), whose 'no
+    longer true' check a test switches on. The real agent is put back afterwards."""
+    from app.agents.core.agents import AgentDef, replaced
     state: dict = {"why": None}
-    register(AgentDef(name=GUARD, version="test", tools=(), run=lambda ctx, payload: None,
-                      no_longer_true=lambda db, p: state["why"]))
-    yield state
-    unregister(GUARD)
+    with replaced(AgentDef(name=GUARD, version="test", tools=(), run=lambda ctx, payload: None,
+                           no_longer_true=lambda db, p: state["why"])):
+        yield state
 
 
 def test_a_deadline_guard_flag_is_one_per_step_and_rejected_still_blocks(client: TestClient, admin_headers: dict) -> None:

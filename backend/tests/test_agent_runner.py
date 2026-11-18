@@ -36,9 +36,12 @@ def _company_id() -> int:
 
 @pytest.fixture()
 def agents():
-    """Register made-up agents for one test; they are removed afterwards."""
-    from app.agents.core.agents import AgentDef, register, unregister
+    """Register made-up agents for one test; they are removed afterwards. The app's own agents (the
+    Deadline guard) are set aside meanwhile, so each test sees only its own."""
+    from app.agents.core.agents import AGENTS, AgentDef, register, unregister
     made: list[str] = []
+    own = dict(AGENTS)
+    AGENTS.clear()
 
     def make(name: str, run, *, tools=("list_clients", "propose_internal_flag"), daily=False, events=(),
              prompt_version="v1"):
@@ -50,6 +53,7 @@ def agents():
     yield make
     for name in made:
         unregister(name)
+    AGENTS.update(own)
 
 
 def _queue(agent: str, key: str = "manual:1", trigger: str = "manual", payload: dict | None = None) -> bool:

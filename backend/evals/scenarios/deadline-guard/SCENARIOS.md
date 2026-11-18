@@ -43,6 +43,8 @@ folder in commit 7; the expected flags below are what the harness checks. Gradin
 - **Accept compares only stable facts:** the deadline, the PO end, the period, the PO number and the
   client or issuer. A change to any of them refuses the flag. Counted-from-today values (days left,
   days overdue, age) are not compared: they are filled with today's value when the flag is viewed.
+  A refusal over a fact the app itself can never change for an existing flag (the deadline, the period)
+  is logged in the run log as `fact_changed_outside_app` (owner, 2026-11-18).
 - **Submitted** = an invoice for the period in Submitted, Accepted or Paid. **Billed** = Ready, Submitted,
   Accepted or Paid. Submission flags use *submitted*; ageing uses *billed*. Held hours (for example over a
   PO cap) are not billable, so they count for neither: they are the PO watcher's job.

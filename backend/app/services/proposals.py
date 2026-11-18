@@ -28,6 +28,7 @@ at the limit, so accepting never fails on the limit ("combined, not blocked", D-
 when it goes; applied_at is set when it went out. A given-up email marks it failed
 (services/email_outbox).
 """
+import uuid
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
@@ -42,7 +43,7 @@ from app.agents.core import autonomy, checks, placeholders
 from app.agents.core.placeholders import Fact, PlaceholderError
 from app.errors import Conflict, InvalidInput, NotFound
 from app.models import (
-    AgentProposal, AuditAction, Company, Party, PartyContact, ProposalAction, ProposalStatus, User,
+    AgentProposal, AuditAction, Company, Party, PartyContact, ProposalAction, ProposalStatus, RunStatus, User,
 )
 from app.schemas import AgentProposalOut, ProposalAcceptIn, ProposalFactOut, ProposalRecipientOut, ProposalRejectIn
 from app.services import audit, client_emails, contact_limits, daily_messages
@@ -171,9 +172,22 @@ def _check_text(db: Session, p: AgentProposal | ProposalDraft, agent: str, subje
 
 def _dedupe_key(agent: str, d: ProposalDraft, today: date) -> str:
     """agent|action|record|people|day; a step-keyed flag ends in step:<step> instead of the day."""
+    if d.step is not None:
+        return step_key(agent, d.action, d.target_kind, d.target_id, d.step)
     people = "-".join(str(i) for i in sorted(set(d.recipient_contact_ids)))
-    when = f"step:{d.step}" if d.step is not None else today.isoformat()
-    return f"{agent}|{d.action}|{d.target_kind}:{d.target_id}|{people}|{when}"
+    return f"{agent}|{d.action}|{d.target_kind}:{d.target_id}|{people}|{today.isoformat()}"
+
+
+def step_key(agent: str, action: str, target_kind: str, target_id: int, step: str) -> str:
+    """The dedupe key of a step-keyed proposal (no recipients: internal flags only), so an agent can
+    see before drafting that a step was already raised."""
+    return f"{agent}|{action}|{target_kind}:{target_id}||step:{step}"
+
+
+def step_of(p: AgentProposal) -> str | None:
+    """A step-keyed proposal's step, from its key."""
+    _, sep, step = p.dedupe_key.rpartition("|step:")
+    return step.split("|closed:")[0] if sep else None
 
 
 def _expires_at(d: ProposalDraft, now: datetime) -> datetime | None:
@@ -336,10 +350,28 @@ def _refetch(actor: User, p: AgentProposal) -> None:
             changed = [name for name, f in sorted(p.facts.items()) if not f.get("counted")
                        and placeholders.extract(call(ctx, f["tool"], f["args"]), f["path"]) != f["value"]]
             if changed:
+                _log_outside_app(actor, p, changed)
                 raise Conflict(f"The data changed since this was proposed ({', '.join(changed)} changed): reject "
                                "it, and the agent will propose again with the new figures")
     except (ToolRefused, ToolInputError, PlaceholderError, NotFound, RunNotAllowed) as exc:
         raise Conflict(f"The data behind this proposal can't be checked again: {exc}") from None
+
+
+def _log_outside_app(actor: User, p: AgentProposal, changed: list[str]) -> None:
+    """A refused accept whose changed facts the app itself can't change (its agent's
+    outside_app_facts, e.g. a deadline that moved): one run-log entry, fact_changed_outside_app."""
+    from app.agents.core import runs
+    from app.agents.core.agents import AGENTS
+    agent = AGENTS.get(p.agent)
+    outside = sorted(set(changed) & (agent.outside_app_facts if agent else frozenset()))
+    if not outside:
+        return
+    run_id = f"accept-check-{uuid.uuid4().hex}"
+    runs.start(p.company_id, run_id, p.agent, version=agent.version, trigger="accept_check", on_behalf_of_id=actor.id)
+    runs.finish(p.company_id, run_id, RunStatus.DONE, steps=[{
+        "step": 1, "tool": "fact_changed_outside_app", "input": {"proposal_id": p.id, "changed": outside},
+        "outcome": "refused", "error": f"{', '.join(outside)} changed with no change in the app behind it",
+        "duration_ms": 0, "created_at": _now()}])
 
 
 def accept(db: Session, actor: User, proposal_id: int, body: ProposalAcceptIn) -> AgentProposalOut:

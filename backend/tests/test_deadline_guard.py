@@ -1,0 +1,194 @@
+"""The Deadline guard agent (P6-02, Step 7 commit 6), run through the real runner on the full demo seed
+loaded at case 48's moment (SCENARIOS.md): 18 Nov 2026, 09:00 America/Chicago. The model is scripted:
+these tests prove the agent and its guards, not a model (the Ollama run does that).
+"""
+import re
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select, update
+
+AS_OF = "2026-11-18 15:00:00"
+NAME = "deadline-guard"
+DRAFTS = {
+    "submission due": "The invoice for {{client_name}} is due by {{deadline}}. Time left: {{days_left}}.",
+    "submission overdue": "The invoice for {{client_name}} for {{period}} is {{days_overdue}} overdue: {{late_effect}}.",
+    "unbilled aging": "Approved work for {{client_name}} for {{period}} is still not billed after {{age_days}}.",
+    "po ending": "PO {{po_number}} ends on {{po_end}} with {{people_past_end}} still assigned past it.",
+}
+# Case 48: (kind, client, period start or PO number, step), in the order raised.
+CASE_48 = [
+    ("submission_overdue", "Contoso Health", "2026-07-05", "20260705-overdue"),
+    ("po_ending", "Tailspin Air", "SUM-NW-5120", "ending"),
+    ("unbilled_aging", "Fabrikam Logistics", "2026-06-01", "20260601-aging-90"),
+    ("unbilled_aging", "Litware Bank", "2026-06-16", "20260616-aging-90"),
+    ("unbilled_aging", "Tailspin Air", "2026-07-12", "20260712-aging-90"),
+    ("unbilled_aging", "Tailspin Air", "2026-07-26", "20260726-aging-90"),
+    ("unbilled_aging", "Tailspin Air", "2026-08-09", "20260809-aging-60"),
+    ("unbilled_aging", "Tailspin Air", "2026-08-23", "20260823-aging-60"),
+    ("unbilled_aging", "Tailspin Air", "2026-09-06", "20260906-aging-60"),
+    ("unbilled_aging", "Tailspin Air", "2026-09-20", "20260920-aging-30"),
+    ("unbilled_aging", "Tailspin Air", "2026-10-04", "20261004-aging-30"),
+]
+
+
+@pytest.fixture()
+def demo_day(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    """The demo seed on case 48's day, the clock frozen there, and a scripted model that answers
+    each request with a good draft for its kind. Yields what the model was sent."""
+    from freezegun import freeze_time
+
+    from app import config
+    from app.agents import model
+    from scripts import seed
+    monkeypatch.setenv("APP_ENV", "development")
+    config.get_settings.cache_clear()
+    sent: list[tuple[str, str]] = []
+
+    def fake(system: str, user: str):
+        sent.append((system, user))
+        kind = re.search(r"Kind of note: (.+)", user).group(1)
+        return DRAFTS[kind], 100, 40
+
+    monkeypatch.setattr(model, "_invoke", fake)
+    # The runner works in a thread, and freezegun gives the real clock to calls made close to a
+    # threading frame: so the run's time limit would mix the real and the frozen clocks. Here the
+    # whole run sees the frozen clock.
+    import freezegun
+    from freezegun.config import settings
+    ignored = list(settings.default_ignore_list)
+    freezegun.configure(default_ignore_list=[m for m in ignored if m != "threading"])
+    try:
+        with freeze_time(AS_OF) as clock:
+            assert seed.main([]) == 0
+            yield {"sent": sent, "clock": clock}
+    finally:
+        freezegun.configure(default_ignore_list=ignored)
+        config.get_settings.cache_clear()
+
+
+def _db():
+    from app.db import session_factory
+    return session_factory()()
+
+
+def _northwind() -> int:
+    from app.models import Company
+    with _db() as db:
+        return db.scalar(select(Company.id).where(Company.slug == "northwind"))
+
+
+def _run(key: str = "manual:1") -> str:
+    from app.agents.core import runner
+    with _db() as db:
+        assert runner.queue(db, _northwind(), NAME, "manual", key)
+        db.commit()
+    from app.models import AgentRun
+    job = runner.claim_next()
+    assert job is not None
+    status = runner.run_job(job)
+    if status != "done":  # say why, in the assertion
+        with _db() as db:
+            return f"{status}: " + db.scalar(select(AgentRun.error).where(AgentRun.job_id == job))
+    return status
+
+
+def _flags(status: str | None = None) -> list[tuple]:
+    """(kind, client, period start or PO number, step, status) of every Deadline guard flag, by id."""
+    from app.models import AgentProposal, Party, PurchaseOrder
+    from app.services.proposals import step_of
+    with _db() as db:
+        parties = {p.id: p.name for p in db.scalars(select(Party))}
+        pos = {p.id: (p.number, parties[p.party_id]) for p in db.scalars(select(PurchaseOrder))}
+        out = []
+        for p in db.scalars(select(AgentProposal).where(AgentProposal.agent == NAME).order_by(AgentProposal.id)):
+            step = step_of(p)
+            if p.target_kind == "po":
+                number, client = pos[p.target_id]
+                out.append(("po_ending", client, number, step, p.status))
+                continue
+            kind = ("submission_overdue" if step.endswith("-overdue") else "unbilled_aging" if "-aging-" in step
+                    else "submission_due")
+            out.append((kind, parties[p.target_id], f"{step[:4]}-{step[4:6]}-{step[6:8]}", step, p.status))
+        return [f for f in out if status is None or f[4] == status]
+
+
+def _steps(run_index: int = -1) -> list[tuple[str, str, dict]]:
+    from app.models import AgentRun, AgentRunStep
+    with _db() as db:
+        runs = list(db.scalars(select(AgentRun).where(AgentRun.agent == NAME).order_by(AgentRun.id)))
+        run = runs[run_index]
+        return [(s.tool, s.outcome, s.input) for s in db.scalars(
+            select(AgentRunStep).where(AgentRunStep.run_id == run.run_id).order_by(AgentRunStep.step))]
+
+
+def test_case_48_through_the_runner_one_problem_one_flag_and_the_daily_re_check(demo_day) -> None:
+    """Case 48 (11 flags: the service lists 12, the agent drops the Contoso Jul 5-11 ageing under its
+    open overdue flag) and scenario aging-not-raised-under-open-overdue, then the next day's run
+    raises nothing again, and a flag that stopped being true is closed as resolved."""
+    from app.models import AgentProposal, AgentRun, Invoice, Party
+    assert _run() == "done"
+    assert [f[:4] for f in _flags()] == CASE_48
+    assert all(f[4] == "proposed" for f in _flags())
+    assert not [f for f in _flags() if f[3] == "20260705-aging-90"]  # one problem, one flag
+    with _db() as db:
+        [run] = db.scalars(select(AgentRun).where(AgentRun.agent == NAME)).all()
+        assert (run.status, run.prompt_version, run.model_calls) == ("done", "v1", 11)  # one good draft each
+        overdue = db.scalar(select(AgentProposal).where(AgentProposal.dedupe_key.like("%20260705-overdue")))
+        aging = db.scalar(select(AgentProposal).where(AgentProposal.dedupe_key.like("%20260601-aging-90")))
+        due_expiry = (overdue.expires_at, aging.expires_at)
+    assert due_expiry == (None, None)  # overdue and ageing never expire
+
+    # The names never reach the model: only kinds, steps and placeholders.
+    with _db() as db:
+        names = [p.name for p in db.scalars(select(Party))] + ["SUM-NW-5120", "PO-NW-", "Priya", "Daniel"]
+    for system, user in demo_day["sent"]:
+        assert not [n for n in names if n in system or n in user], user
+
+    # The next day: nothing raised again (every step already has its flag).
+    demo_day["clock"].move_to("2026-11-19 15:00:00")
+    assert _run("manual:2") == "done" and len(_flags()) == 11
+
+    # The invoice is submitted (here straight in the database): the next run closes the overdue flag as
+    # resolved, and raises no ageing flag for the period either (submitted hours are billed).
+    from datetime import date
+
+    from app.tenancy import scope_to_company
+    with _db() as db:
+        scope_to_company(db, _northwind())
+        contoso = db.scalar(select(Party.id).where(Party.name == "Contoso Health"))
+        db.execute(update(Invoice).where(Invoice.party_id == contoso, Invoice.period_start == date(2026, 7, 5))
+                   .values(status="submitted"))
+        db.commit()
+    assert _run("manual:3") == "done"
+    closed = [f for f in _flags() if f[4] == "closed"]
+    assert [f[3] for f in closed] == ["20260705-overdue"] and len(_flags()) == 11
+    assert ("closed_resolved", "ok", {"proposal_id": overdue.id}) in _steps()
+    with _db() as db:
+        p = db.get(AgentProposal, overdue.id)
+        assert (p.decision_reason, p.error) == ("resolved", "the invoice was submitted")
+
+
+def test_short_of_time_the_rest_get_their_fixed_sentences_and_it_is_logged(
+        demo_day, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app import config
+    from app.agents.deadline_guard.drafts import SPECS
+    from app.models import AgentProposal
+    monkeypatch.setenv("AGENT_JOB_SECONDS", "30")  # less than one model call's limit (120 s)
+    config.get_settings.cache_clear()
+    assert _run() == "done"
+    assert [f[:4] for f in _flags()] == CASE_48  # every flag still raised
+    assert demo_day["sent"] == []  # no model call
+    with _db() as db:
+        bodies = {p.body for p in db.scalars(select(AgentProposal).where(AgentProposal.agent == NAME))}
+    assert bodies == {SPECS[k].fallback for k in ("submission_overdue", "po_ending", "unbilled_aging")}
+    assert ("time_limit_reached", "ok", {"fixed_sentences": 11}) in _steps()
+
+
+def test_at_the_daily_cap_it_stops_and_logs_how_many_were_not_raised(
+        demo_day, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services import proposals
+    monkeypatch.setattr(proposals, "PER_AGENT_PER_DAY", 3)
+    assert _run() == "done"
+    assert [f[:4] for f in _flags()] == CASE_48[:3]  # the most urgent first
+    assert ("cap_reached", "refused", {"not_raised": 8}) in _steps()

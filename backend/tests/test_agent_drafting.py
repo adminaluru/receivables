@@ -91,7 +91,7 @@ def test_banned_words_per_agent_and_edge_values_are_checked() -> None:
 def drafting_agent(client: TestClient, monkeypatch: pytest.MonkeyPatch):
     """A registered agent whose run drafts one text of `spec`; the model answers from a script."""
     from app.agents import model
-    from app.agents.core.agents import AgentDef, register, unregister
+    from app.agents.core.agents import AgentDef, replaced
     state: dict = {"answers": [], "prompts": [], "result": None, "spec": SUBMISSION_DUE}
 
     def fake(system: str, user: str):
@@ -102,9 +102,8 @@ def drafting_agent(client: TestClient, monkeypatch: pytest.MonkeyPatch):
         state["result"] = drafting.draft(ctx, state["spec"], system="Write the flag.", user="Kind: submission_due")
 
     monkeypatch.setattr(model, "_invoke", fake)
-    register(AgentDef(name=AGENT, version="1.0", tools=("list_clients",), run=run, prompt_version="v1"))
-    yield state
-    unregister(AGENT)
+    with replaced(AgentDef(name=AGENT, version="1.0", tools=("list_clients",), run=run, prompt_version="v1")):
+        yield state
 
 
 def _run(state: dict, *answers: str, spec: DraftSpec | None = None) -> str:
