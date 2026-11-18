@@ -144,6 +144,15 @@ FIELDS: tuple[PolicyField, ...] = (
     # ---- alerts and agents (used in Phase 6, stored now)
     _f("unbilled_aging_alert_days", "alerts_agents", "Unbilled work alerts (days)", "int_list", [30, 60, 90],
        (COMPANY,), minimum=1, maximum=3650, max_items=10),
+    # Deadline guard lead times (Step 7). Calendar days: no holiday-aware business-day count exists
+    # yet (P6-24). The warning starts at 2 so its step and the 1-day step never merge (owner 2026-11-17).
+    _f("deadline_warning_days", "alerts_agents", "Submission deadline warning (days)", "int", 7, (COMPANY, PARTY),
+       minimum=2, maximum=90,
+       help="Days before a client's submission deadline that the Deadline guard first flags it. A second "
+            "flag comes 1 day before."),
+    _f("po_end_warning_days", "alerts_agents", "PO end warning (days)", "int", 14, (COMPANY, PARTY),
+       minimum=1, maximum=180,
+       help="Days before a purchase order ends that the Deadline guard flags it, if someone is assigned past the end."),
     _f("agent_autonomy", "alerts_agents", "Agent autonomy", "autonomy", {}, (COMPANY,), max_items=50,
        help="Action → off, propose or act. Actions not listed: propose. Act only for internal flags and staff reminders."),
 )

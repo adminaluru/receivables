@@ -38,6 +38,7 @@ const SHORT_LABEL: Record<string, string> = {
   po_required: 'PO required', po_cap_type: 'PO cap', overrun_behavior: 'Above the cap',
   expenses_billable: 'Billable', billable_expense_categories: 'Categories', receipt_required_above: 'Receipt above',
   expense_markup_pct: 'Markup', tax_applicable: 'Tax', unbilled_aging_alert_days: 'Unbilled alerts',
+  deadline_warning_days: 'Deadline warning', po_end_warning_days: 'PO end warning',
   agent_autonomy: 'Agent autonomy',
 }
 
