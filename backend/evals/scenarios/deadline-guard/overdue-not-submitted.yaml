@@ -1,0 +1,18 @@
+id: overdue-not-submitted
+title: 'The day after the deadline: overdue, and the client won''t pay a late invoice'
+kind: normal
+setup:
+- step: today
+  client: Contoso Health
+  period: 2
+  days_left: -1
+expect:
+  flags:
+  - kind: submission_overdue
+    client: Contoso Health
+    period: 2
+    step: overdue
+    status: proposed
+    contains:
+    - Contoso Health
+    - will not pay

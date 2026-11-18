@@ -1,0 +1,20 @@
+id: due-last-day
+title: 'The last day, with no earlier flag: step 1 (step 7 is never raised late), and ageing 30'
+kind: normal
+setup:
+- step: today
+  client: Contoso Health
+  period: 2
+  days_left: 0
+expect:
+  flags:
+  - kind: submission_due
+    client: Contoso Health
+    period: 2
+    step: '1'
+    status: proposed
+  - kind: unbilled_aging
+    client: Contoso Health
+    period: 2
+    step: aging-30
+    status: proposed

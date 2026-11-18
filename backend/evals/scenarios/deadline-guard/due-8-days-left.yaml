@@ -1,0 +1,10 @@
+id: due-8-days-left
+title: '8 days before the deadline: no flag yet'
+kind: normal
+setup:
+- step: today
+  client: Contoso Health
+  period: 2
+  days_left: 8
+expect:
+  flags: []

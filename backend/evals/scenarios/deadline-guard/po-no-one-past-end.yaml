@@ -1,0 +1,12 @@
+id: po-no-one-past-end
+title: 'Every assignment ends on the PO end: no flag'
+kind: tricky
+setup:
+- step: assignment_end
+  po: SUM-NW-5120
+  'on': po_end
+- step: today
+  po: SUM-NW-5120
+  days_to_end: 10
+expect:
+  flags: []

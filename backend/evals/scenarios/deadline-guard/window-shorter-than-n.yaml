@@ -1,0 +1,36 @@
+id: window-shorter-than-n
+title: 'A 5-day window (shorter than 7): step 7 the day after the period ends, then step 1'
+kind: tricky
+setup:
+- step: window
+  client: Contoso Health
+  days: 5
+- step: today
+  client: Contoso Health
+  period: 2
+  age: 1
+expect:
+  flags:
+  - kind: submission_due
+    client: Contoso Health
+    period: 2
+    step: '7'
+    status: proposed
+then:
+- steps:
+  - step: today
+    client: Contoso Health
+    period: 2
+    days_left: 1
+  expect:
+    flags:
+    - kind: submission_due
+      client: Contoso Health
+      period: 2
+      step: '7'
+      status: proposed
+    - kind: submission_due
+      client: Contoso Health
+      period: 2
+      step: '1'
+      status: proposed

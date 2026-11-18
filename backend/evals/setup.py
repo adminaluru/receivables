@@ -12,6 +12,7 @@ was sent yesterday, with no reminder yet, so only what the scenario sets up is d
     {step: ai_limit, cents: 100}                                    the company's monthly AI limit
     {step: ai_spent, percent: 85}                                   this month's AI spend so far, as a share of it
 
+The Deadline guard's steps (today, window, invoice_status, decide, ...) are in evals/deadline_setup.py.
 Each step checks its own effect once applied, and stops the case if it didn't take (owner 2026-11-18).
 """
 from collections.abc import Iterator
@@ -22,6 +23,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import db as app_db
+from evals import deadline_setup
 from app.config import get_settings
 from app.models import (AgentRun, ApprovalStatus, Assignment, ClientApproval, Company, ContactMessage, MessageSource,
                         Party, PartyContact, RunStatus)
@@ -29,8 +31,7 @@ from app.models import (AgentRun, ApprovalStatus, Assignment, ClientApproval, Co
 OPEN_REQUESTS = (ApprovalStatus.REQUESTED, ApprovalStatus.REMINDED)
 
 
-class SetupError(ValueError):
-    pass
+SetupError = deadline_setup.SetupError  # one error for every setup step
 
 
 @contextmanager
@@ -137,6 +138,9 @@ def apply(s: Session, cid: int, steps: list[dict], now: datetime | None = None) 
                 if round(budget.percent(s, company, now)) != round(float(step["percent"])):
                     raise SetupError(f"ai_spent: the spend is {budget.percent(s, company, now):.1f}%, "
                                      f"not {step['percent']}%")
+            case _ if kind in deadline_setup.STEPS:
+                s.commit()  # what came before is visible to the step's own sessions
+                deadline_setup.apply_step(s, cid, step)
             case _:
                 raise SetupError(f"Unknown setup step {kind!r}")
     s.commit()

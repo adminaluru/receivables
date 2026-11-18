@@ -60,6 +60,11 @@ def now() -> datetime:
     return _current.now()
 
 
+def current() -> Clock:
+    """The clock in use (tests: their FakeClock)."""
+    return _current
+
+
 def monotonic() -> float:
     return _current.monotonic()
 

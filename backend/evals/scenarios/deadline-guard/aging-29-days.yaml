@@ -1,0 +1,10 @@
+id: aging-29-days
+title: '29 days: no flag yet'
+kind: normal
+setup:
+- step: today
+  client: Litware Bank
+  period: 1
+  age: 29
+expect:
+  flags: []

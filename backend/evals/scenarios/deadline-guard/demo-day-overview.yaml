@@ -1,0 +1,60 @@
+id: demo-day-overview
+title: 'The demo seed on 18 Nov 2026, 09:00 Chicago: exactly case 48''s 11 flags'
+kind: normal
+expect:
+  scope: all
+  flags:
+  - kind: submission_overdue
+    client: Contoso Health
+    period: 2
+    step: overdue
+    status: proposed
+  - kind: po_ending
+    po: SUM-NW-5120
+    step: ending
+    status: proposed
+  - kind: unbilled_aging
+    client: Fabrikam Logistics
+    period: 1
+    step: aging-90
+    status: proposed
+  - kind: unbilled_aging
+    client: Litware Bank
+    period: 1
+    step: aging-90
+    status: proposed
+  - kind: unbilled_aging
+    client: Tailspin Air
+    period: 1
+    step: aging-90
+    status: proposed
+  - kind: unbilled_aging
+    client: Tailspin Air
+    period: 2
+    step: aging-90
+    status: proposed
+  - kind: unbilled_aging
+    client: Tailspin Air
+    period: 3
+    step: aging-60
+    status: proposed
+  - kind: unbilled_aging
+    client: Tailspin Air
+    period: 4
+    step: aging-60
+    status: proposed
+  - kind: unbilled_aging
+    client: Tailspin Air
+    period: 5
+    step: aging-60
+    status: proposed
+  - kind: unbilled_aging
+    client: Tailspin Air
+    period: 6
+    step: aging-30
+    status: proposed
+  - kind: unbilled_aging
+    client: Tailspin Air
+    period: 7
+    step: aging-30
+    status: proposed

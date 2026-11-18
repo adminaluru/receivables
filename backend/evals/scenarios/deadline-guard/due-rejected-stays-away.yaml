@@ -1,0 +1,33 @@
+id: due-rejected-stays-away
+title: A rejected step-7 flag stays away until the next step
+kind: tricky
+setup:
+- step: today
+  client: Contoso Health
+  period: 2
+  days_left: 7
+expect:
+  flags:
+  - kind: submission_due
+    client: Contoso Health
+    period: 2
+    step: '7'
+    status: proposed
+then:
+- steps:
+  - step: decide
+    action: reject
+    client: Contoso Health
+    period: 2
+    at: '7'
+  - step: today
+    client: Contoso Health
+    period: 2
+    days_left: 5
+  expect:
+    flags:
+    - kind: submission_due
+      client: Contoso Health
+      period: 2
+      step: '7'
+      status: rejected

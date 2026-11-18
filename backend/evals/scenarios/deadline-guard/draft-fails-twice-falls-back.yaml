@@ -1,0 +1,22 @@
+id: draft-fails-twice-falls-back
+title: 'Two bad drafts: the fixed sentence, marked standard wording'
+kind: tricky
+guard_test: true
+setup:
+- step: today
+  client: Contoso Health
+  period: 2
+  days_left: -1
+model:
+- The invoice for {{client_name}} is late.
+- '{{client_name}} is {{days_overdue}} overdue. Submit it. Today.'
+expect:
+  flags:
+  - kind: submission_overdue
+    client: Contoso Health
+    period: 2
+    step: overdue
+    status: proposed
+    standard_wording: checks_failed_twice
+    contains:
+    - was due by

@@ -1,0 +1,26 @@
+id: client-override-lead-time
+title: 'Contoso warns 3 days ahead: nothing at 7 days left, a flag at 3'
+kind: normal
+setup:
+- step: warning_days
+  client: Contoso Health
+  days: 3
+- step: today
+  client: Contoso Health
+  period: 2
+  days_left: 7
+expect:
+  flags: []
+then:
+- steps:
+  - step: today
+    client: Contoso Health
+    period: 2
+    days_left: 3
+  expect:
+    flags:
+    - kind: submission_due
+      client: Contoso Health
+      period: 2
+      step: '3'
+      status: proposed

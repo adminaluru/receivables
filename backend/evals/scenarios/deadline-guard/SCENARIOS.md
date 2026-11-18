@@ -77,7 +77,7 @@ flag.
 | 1 | `due-7-days-left` | normal | Contoso week, window 30 days; today 7 days left | 1 flag: `submission_due` step 7, that period |
 | 2 | `due-8-days-left` | normal | Same, 8 days left | — |
 | 3 | `due-1-day-left` | normal | Same, 1 day left, the step-7 flag already accepted | 1 flag: `submission_due` step 1 |
-| 4 | `due-last-day` | normal | Same, 0 days left, no earlier flag | 1 flag: `submission_due` step 1 (the 7 step is skipped, never raised late) |
+| 4 | `due-last-day` | normal | Same, 0 days left, no earlier flag | 1 flag: `submission_due` step 1 (the 7 step is skipped, never raised late); with Contoso's 30-day window the last day is also 30 days after the period: `unbilled_aging` bucket 30 too (one problem, one flag holds ageing back only under an open overdue flag) |
 | 5 | `due-period-not-ended` | tricky | Client window 3 days; today is 2 days before the period end (the deadline is 5 days away) | — (the period hasn't ended) |
 | 6 | `due-between-steps` | normal | Step-7 flag open; today 4 days left | — (the open flag stays; no duplicate) |
 | 7 | `due-rejected-stays-away` | tricky | Step-7 flag rejected; today 5 days left | — |

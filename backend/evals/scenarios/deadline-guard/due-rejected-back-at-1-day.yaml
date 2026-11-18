@@ -1,0 +1,38 @@
+id: due-rejected-back-at-1-day
+title: 'A rejected step-7 flag: the 1-day step still fires'
+kind: tricky
+setup:
+- step: today
+  client: Contoso Health
+  period: 2
+  days_left: 7
+expect:
+  flags:
+  - kind: submission_due
+    client: Contoso Health
+    period: 2
+    step: '7'
+    status: proposed
+then:
+- steps:
+  - step: decide
+    action: reject
+    client: Contoso Health
+    period: 2
+    at: '7'
+  - step: today
+    client: Contoso Health
+    period: 2
+    days_left: 1
+  expect:
+    flags:
+    - kind: submission_due
+      client: Contoso Health
+      period: 2
+      step: '7'
+      status: rejected
+    - kind: submission_due
+      client: Contoso Health
+      period: 2
+      step: '1'
+      status: proposed

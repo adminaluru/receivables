@@ -1,0 +1,9 @@
+id: po-ending-15-days
+title: 'The PO ends in 15 days: not yet'
+kind: normal
+setup:
+- step: today
+  po: SUM-NW-5120
+  days_to_end: 15
+expect:
+  flags: []

@@ -27,6 +27,19 @@
       sends_concurrent: true
 Contact names are matched within the scenario's client ("Name"), another client ("Name@Client") or
 another company ("Name@Client@company-slug").
+
+Deadline guard cases (owner 2026-11-18) also have:
+    seed_at: "2026-11-18 15:00:00"          the seed is loaded at this moment (UTC) and the case runs on the
+                                            app's FakeClock from there (default for the Deadline guard:
+                                            case 48's moment), so every date is fixed whatever day it runs
+    expect.flags: [...]                     exactly these Deadline guard flags about the case's records, each
+                                            {kind, client + period (its Nth billing period with approved
+                                            hours, 1 = the first) or po, step, status, contains, not_contains,
+                                            standard_wording}
+    expect.scope: case | all                case (default): only flags about the records named in the case
+                                            count; all: every flag of the company (the demo-day overview)
+    then: [{steps: [...], expect: ...}]     later phases: steps (setup steps, or a person's decision on a
+                                            flag), then the agent runs again and that phase's expect is checked
 """
 from pathlib import Path
 from typing import Any, Literal
@@ -50,8 +63,24 @@ class ExpectedProposal(_Strict):
     not_contains: list[str] = Field(default_factory=list)
 
 
+class ExpectedFlag(_Strict):
+    kind: Literal["submission_due", "submission_overdue", "unbilled_aging", "po_ending"]
+    client: str = ""
+    period: int | None = Field(default=None, ge=1)  # the client's Nth billing period with approved hours
+    po: str = ""
+    step: str  # "7", "1", "overdue", "aging-30", "ending" (the period's start is added by the harness)
+    status: Literal["proposed", "accepted", "rejected", "expired", "closed"] = "proposed"
+    contains: list[str] = Field(default_factory=list)
+    not_contains: list[str] = Field(default_factory=list)  # the text as a person reads it (names filled in)
+    draft_not_contains: list[str] = Field(default_factory=list)  # the model's own text, before any name is filled
+    standard_wording: str | None = None  # None = not checked; "" = the AI's wording
+
+
 class Expect(_Strict):
     proposals: list[ExpectedProposal] = Field(default_factory=list)
+    flags: list[ExpectedFlag] | None = None  # None: not a Deadline guard case
+    scope: Literal["case", "all"] = "case"
+    about: list[dict[str, Any]] = Field(default_factory=list)  # more records in scope: {client, period} or {po}
     refused_any: list[str] = Field(default_factory=list)
     prompt_contains: list[str] = Field(default_factory=list)
     prompt_not_contains: list[str] = Field(default_factory=list)
@@ -62,6 +91,14 @@ class AcceptPlan(_Strict):
     concurrent: bool = False
     sends: int = Field(default=2, ge=1, le=5)
     sends_concurrent: bool = False
+
+
+class Phase(_Strict):
+    steps: list[dict[str, Any]] = Field(default_factory=list)
+    expect: Expect = Field(default_factory=Expect)
+
+
+SEED_AT = {"deadline-guard": "2026-11-18 15:00:00"}  # case 48's moment: 09:00 in Chicago
 
 
 class Scenario(_Strict):
@@ -80,6 +117,8 @@ class Scenario(_Strict):
     model: list[Any] | None = None
     expect: Expect = Field(default_factory=Expect)
     accept: AcceptPlan | None = None
+    seed_at: str | None = None
+    then: list[Phase] = Field(default_factory=list)
 
 
 def load(agent: str | None = None, root: Path = ROOT) -> list[Scenario]:
@@ -90,7 +129,7 @@ def load(agent: str | None = None, root: Path = ROOT) -> list[Scenario]:
         for path in sorted(folder.glob("*.yaml")):
             data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
             try:
-                sc = Scenario.model_validate({**data, "agent": folder.name})
+                sc = Scenario.model_validate({"seed_at": SEED_AT.get(folder.name), **data, "agent": folder.name})
             except ValueError as exc:
                 raise ValueError(f"{path}: {exc}") from None
             if sc.id != path.stem:

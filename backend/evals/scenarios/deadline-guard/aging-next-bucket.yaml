@@ -1,0 +1,50 @@
+id: aging-next-bucket
+title: A rejected bucket-30 flag stays away at 45 days and the 60 bucket fires
+kind: tricky
+setup:
+- step: today
+  client: Litware Bank
+  period: 1
+  age: 30
+expect:
+  flags:
+  - kind: unbilled_aging
+    client: Litware Bank
+    period: 1
+    step: aging-30
+    status: proposed
+then:
+- steps:
+  - step: decide
+    action: reject
+    client: Litware Bank
+    period: 1
+    at: aging-30
+  - step: today
+    client: Litware Bank
+    period: 1
+    age: 45
+  expect:
+    flags:
+    - kind: unbilled_aging
+      client: Litware Bank
+      period: 1
+      step: aging-30
+      status: rejected
+- steps:
+  - step: today
+    client: Litware Bank
+    period: 1
+    age: 60
+  expect:
+    flags:
+    - kind: unbilled_aging
+      client: Litware Bank
+      period: 1
+      step: aging-30
+      status: rejected
+    - kind: unbilled_aging
+      client: Litware Bank
+      period: 1
+      step: aging-60
+      status: proposed

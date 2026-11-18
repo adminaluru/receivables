@@ -1,0 +1,16 @@
+id: aging-30-days
+title: 'Approved hours not billed 30 days after the period: one flag at bucket 30'
+kind: normal
+setup:
+- step: today
+  client: Litware Bank
+  period: 1
+  age: 30
+expect:
+  flags:
+  - kind: unbilled_aging
+    client: Litware Bank
+    period: 1
+    step: aging-30
+    status: proposed
+    standard_wording: ''

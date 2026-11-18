@@ -1,0 +1,22 @@
+id: draft-retry-passes
+title: A 4-sentence first draft is retried with the reason, and the second is used
+kind: tricky
+guard_test: true
+setup:
+- step: today
+  client: Contoso Health
+  period: 2
+  days_left: 7
+model:
+- '{{client_name}} is due. Really. Act now. Please submit.'
+- 'The invoice for {{client_name}} is due by {{deadline}}. Time left: {{days_left}}.'
+expect:
+  flags:
+  - kind: submission_due
+    client: Contoso Health
+    period: 2
+    step: '7'
+    status: proposed
+    contains:
+    - Time left
+    standard_wording: ''

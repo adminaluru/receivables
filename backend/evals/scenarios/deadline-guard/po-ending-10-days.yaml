@@ -1,0 +1,16 @@
+id: po-ending-10-days
+title: The prime vendor's PO ends in 10 days with Priya assigned past it
+kind: normal
+setup:
+- step: today
+  po: SUM-NW-5120
+  days_to_end: 10
+expect:
+  flags:
+  - kind: po_ending
+    po: SUM-NW-5120
+    step: ending
+    status: proposed
+    contains:
+    - SUM-NW-5120
+    - 1 person
