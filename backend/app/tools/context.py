@@ -17,10 +17,10 @@ scoped to the company before the first query. Every audit entry staged in it car
 
 A run changes no business data. The one thing it saves is a proposal (propose tools, services/
 proposals.py), which commits; a person decides on it later. Internal flags set to "act" are
-accepted by code at once, through the same accept path. Some services do housekeeping when they
-are read, exactly as when a person opens the same screen: listing invoices records the ones seen
-expired for the first time (services/invoices.record_expiry) and commits that. Such housekeeping is
-kept, and its audit entries carry the run id. Anything else left uncommitted when a run ends is
+accepted by code at once, through the same accept path. A read tool never writes (app/read_only.py,
+owner 2026-11-18): any write during one is refused, and housekeeping a person's screen does while
+reading (recording an invoice first seen expired, services/invoices.record_expiry) is skipped for
+agent reads; the mail worker and the pages still do it. Anything left uncommitted when a run ends is
 rolled back.
 
 Every check before a tool call (ensure_open, Step 5): the run is still open and still in its company;
