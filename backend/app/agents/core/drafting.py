@@ -84,7 +84,7 @@ class Draft:
     text: str
     outcome: Literal["first_try", "after_retry", "template_fallback"]
     tries: int  # model drafts asked for (0, 1 or 2)
-    why_fallback: str = ""  # "both drafts failed" or "ai_limit_reached"
+    why_fallback: str = ""  # "checks_failed_twice" or "ai_limit_reached" (time_limit_reached: the agent's own, commit 6)
 
 
 def sentences(text: str) -> int:
@@ -146,7 +146,7 @@ def draft(ctx, spec: DraftSpec, *, system: str, user: str) -> Draft:
         if not found:
             return Draft(text=text, outcome="first_try" if attempt == 1 else "after_retry", tries=tries)
         message = f"{user}\n\n{RETRY.format(reasons=' '.join(found))}"
-    return _fallback(ctx, spec, tries, "both drafts failed")
+    return _fallback(ctx, spec, tries, "checks_failed_twice")
 
 
 def _fallback(ctx, spec: DraftSpec, tries: int, why: str) -> Draft:

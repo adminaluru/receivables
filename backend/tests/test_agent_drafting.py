@@ -154,7 +154,7 @@ def test_two_failed_drafts_fall_back_to_the_fixed_sentence(drafting_agent: dict)
     assert _run(drafting_agent, first, second, spec=SUBMISSION_OVERDUE) == "done"
     r = drafting_agent["result"]
     assert (r.text, r.outcome, r.tries, r.why_fallback) == (
-        SUBMISSION_OVERDUE.fallback, "template_fallback", 2, "both drafts failed")
+        SUBMISSION_OVERDUE.fallback, "template_fallback", 2, "checks_failed_twice")
     assert _steps() == [("draft", "refused"), ("draft", "refused"), ("template_fallback", "ok")]
     assert len(drafting_agent["prompts"]) == 2  # one retry, never a third try
 

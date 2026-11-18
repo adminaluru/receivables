@@ -147,7 +147,10 @@ def _other_party_names(db: Session, party_id: int | None) -> list[str]:
 
 
 def _values(facts: dict) -> dict[str, tuple[Any, str]]:
-    return {name: (f["value"], f["format"]) for name, f in facts.items()}
+    """{placeholder: (value, format)}. A fact counted from today gets today's number."""
+    now = _now()
+    return {name: (placeholders.counted_now(f, now) if f.get("counted") else f["value"], f["format"])
+            for name, f in facts.items()}
 
 
 def _check_text(db: Session, p: AgentProposal | ProposalDraft, agent: str, subject: str, body: str,
@@ -223,13 +226,23 @@ def create(ctx, draft: ProposalDraft) -> AgentProposalOut:  # ctx: app.tools.Age
     if missing:
         raise ProposalRefused(f"No fact for {', '.join(sorted(missing))}")
     facts = {}
-    for name in sorted(used):
+    # Every fact given is fetched and kept, used in the text or not: accepting compares them all (a
+    # changed deadline refuses a flag that only says "3 days left").
+    for name in sorted(draft.facts):
         f = draft.facts[name]
         try:
-            value = placeholders.extract(call(ctx, f.tool, f.args), f.path)
+            result = call(ctx, f.tool, f.args)
+            value = placeholders.extract(result, f.path)
+            kept = {**f.model_dump(), "value": value}
+            if f.counted:
+                date.fromisoformat(str(value)[:10])  # a counted fact stores the date it counts from
+                kept["zone"] = str(placeholders.extract(result, f.zone_path))
+                placeholders.counted_now(kept, _now())  # a real time zone
         except (ToolRefused, ToolInputError, PlaceholderError, NotFound) as exc:
             raise ProposalRefused(f"Fact {name}: {exc}") from None
-        facts[name] = {**f.model_dump(), "value": value}
+        except (ValueError, KeyError) as exc:  # not a date, or not a time zone
+            raise ProposalRefused(f"Fact {name}: can't be counted from today ({exc})") from None
+        facts[name] = kept
     _check_text(db, draft, ctx.agent, draft.subject, draft.body, facts)
     if draft.action == ProposalAction.CLIENT_EMAIL:
         try:
@@ -310,7 +323,8 @@ def no_longer_true(db: Session, p: AgentProposal) -> str | None:
 
 
 def _refetch(actor: User, p: AgentProposal) -> None:
-    """Every fact fetched again as the accepting person; refuses when any value changed."""
+    """Every fact fetched again as the accepting person; refuses when any value changed, naming it.
+    A fact counted from today is left out: its number changes every day by design."""
     if not p.facts:
         return
     from app.tools import ToolInputError, ToolRefused, call, delegated_run
@@ -319,11 +333,11 @@ def _refetch(actor: User, p: AgentProposal) -> None:
     tools = {f["tool"] for f in p.facts.values()}
     try:
         with delegated_run(actor, p.agent, tools, check_stops=False) as ctx:
-            for name, f in sorted(p.facts.items()):
-                now = placeholders.extract(call(ctx, f["tool"], f["args"]), f["path"])
-                if now != f["value"]:
-                    raise Conflict("The data changed since this was proposed: reject it, and the agent will "
-                                   "propose again with the new figures")
+            changed = [name for name, f in sorted(p.facts.items()) if not f.get("counted")
+                       and placeholders.extract(call(ctx, f["tool"], f["args"]), f["path"]) != f["value"]]
+            if changed:
+                raise Conflict(f"The data changed since this was proposed ({', '.join(changed)} changed): reject "
+                               "it, and the agent will propose again with the new figures")
     except (ToolRefused, ToolInputError, PlaceholderError, NotFound, RunNotAllowed) as exc:
         raise Conflict(f"The data behind this proposal can't be checked again: {exc}") from None
 
@@ -451,8 +465,8 @@ def out(db: Session, p: AgentProposal) -> AgentProposalOut:
         recipients=[ProposalRecipientOut(contact_id=i, name=found[i].name if i in found else "",
                                          email=(found[i].email or "") if i in found else "") for i in ids],
         subject=subject, body=body, draft_subject=p.subject, draft_body=p.body,
-        facts=[ProposalFactOut(name=n, tool=f["tool"], path=f["path"], format=f["format"], value=f["value"],
-                               shown_as=placeholders.render(f["value"], f["format"])) for n, f in sorted(p.facts.items())],
+        facts=[ProposalFactOut(name=n, tool=f["tool"], path=f["path"], format=f["format"], value=values[n][0],
+                               shown_as=placeholders.render(*values[n])) for n, f in sorted(p.facts.items())],
         evidence=list(p.evidence), status=p.status, proposed_at=as_utc(p.proposed_at),
         expires_at=as_utc(p.expires_at) if p.expires_at else None, decided_at=as_utc(p.decided_at) if p.decided_at else None,
         decided_by_email=p.decided_by_email, decision_reason=p.decision_reason, edited=edited,

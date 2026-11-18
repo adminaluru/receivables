@@ -97,7 +97,7 @@ flag.
 | 23 | `accept-refused-no-longer-true` | tricky | Step-7 flag open; the invoice is submitted; a person accepts before the next run | accept refused ("no longer true"); the flag is `closed`, `resolved` |
 | 24 | `submitted-then-client-rejects` | tricky | Step-7 flag closed as resolved when the invoice was submitted; the client sends it back (invoice back to Draft) with 3 days left | 1 new flag: `submission_due` step 7 (the closed one doesn't block it) |
 | 25 | `overdue-submitted-then-client-rejects` | tricky | Overdue flag closed as resolved when the invoice was submitted; the client sends it back after the deadline | 1 new flag: `submission_overdue` |
-| 26 | `accept-refused-window-changed` | tricky | Step-7 flag open (deadline Dec 7); the client's `submission_window_days` changes from 30 to 45 (deadline now Dec 22); a person accepts | accept refused ("the deadline changed"); — (Dec 22 is more than 7 days away) |
+| 26 | `accept-refused-window-changed` | tricky | Step-7 flag open (deadline Dec 7); the deadline under it changes (the client's window corrected from 30 to 45 days, so Dec 22); a person accepts | accept refused ("deadline changed"); the flag stays proposed. Note: the app can't do this through its screens: a new rule version starts today or later, and an ended period's deadline uses the rule of its last day, so only a correction made outside the app reaches it. The harness changes the deadline directly |
 | 27 | `overdue-void-window-late-effect` | normal | Contoso (window void) period past its deadline, its Draft invoice expired | 1 flag: `submission_overdue`; `{{late_effect}}` = "the client will not pay an invoice submitted late" |
 
 ### Unbilled ageing

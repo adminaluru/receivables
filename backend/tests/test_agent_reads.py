@@ -60,7 +60,8 @@ def test_every_read_tool_leaves_every_table_unchanged_and_an_expiry_unrecorded(
             assert draft.expired_at is None and invoices.expired(db, draft, company_today(db, owner.company_id))
             draft_id, company_id, party_id = draft.id, owner.company_id, contoso.id
         reads = sorted(n for n, t in REGISTRY.items() if t.kind == "read")
-        args = {"get_invoice": {"invoice_id": draft_id}, "list_client_contacts": {"party_id": party_id}}
+        args = {"get_invoice": {"invoice_id": draft_id}, "list_client_contacts": {"party_id": party_id},
+                "deadline_facts": {"party_id": party_id, "period_start": "2026-07-05"}}
         before = snapshot.take()
         seen = set()
         with system_run(company_id, "deadline-guard", REGISTRY) as ctx:

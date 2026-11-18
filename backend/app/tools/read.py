@@ -4,14 +4,17 @@ matching screen already uses, so an agent sees exactly what that screen shows, c
 
 Numbers come from these tools, never from an AI model (D-24 placeholders rule).
 """
+from datetime import date
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.models import ApprovalStatus
 from app.schemas import (AgingOut, ClientApprovalOut, ContactOut, InvoiceDetailOut, InvoiceOut, MyAssignmentOut,
                          PartyOut, PeriodToBuildOut, PoOut, TimesheetHistoryRow, TimesheetReview)
-from app.services import aging, client_approvals, clients, contacts, invoice_build, invoices, purchase_orders, timesheets
+from app.services import (aging, client_approvals, clients, contacts, deadlines, invoice_build, invoices,
+                          purchase_orders, timesheets)
+from app.services.deadlines import DeadlineFactsOut, DeadlineItemOut
 from app.tools.context import AgentContext
 from app.tools.registry import NoArgs, tool
 
@@ -73,6 +76,35 @@ def list_purchase_orders(ctx: AgentContext, args: NoArgs) -> list[PoOut]:
     """Purchase orders with their cap, how much is used and held over the cap, start and end dates,
     terms and open flags (Billing > Assignments and POs)."""
     return purchase_orders.list_pos(ctx.db, ctx.actor)
+
+
+@tool("upcoming_deadlines", kind="read", audience="admin")
+def upcoming_deadlines(ctx: AgentContext, args: NoArgs) -> list[DeadlineItemOut]:
+    """What the Deadline guard flags today, most urgent first: billing periods past or close to the
+    client's submission deadline, approved hours not billed for 30, 60 or 90 days, and POs ending
+    soon while someone is assigned past their end. Each with its step (one flag per record per step)."""
+    return deadlines.upcoming(ctx.db)
+
+
+class DeadlineRecord(BaseModel):
+    party_id: int | None = Field(default=None, ge=1, description="A client's billing period: the client")
+    period_start: date | None = Field(default=None, description="A client's billing period: its first day")
+    po_id: int | None = Field(default=None, ge=1, description="Or a PO")
+
+    @model_validator(mode="after")
+    def _one_record(self) -> "DeadlineRecord":
+        if (self.po_id is None) == (self.party_id is None or self.period_start is None) or (
+                self.po_id is not None and (self.party_id or self.period_start)):
+            raise ValueError("Give party_id and period_start (a billing period), or po_id (a PO)")
+        return self
+
+
+@tool("deadline_facts", kind="read", audience="admin")
+def deadline_facts(ctx: AgentContext, args: DeadlineRecord) -> DeadlineFactsOut:
+    """One billing period's or PO's facts, whatever its state: client, period, deadline, what a late
+    invoice means, whether it was submitted or expired, hours not billed; or the PO's number,
+    issuer, end and how many people are assigned past it."""
+    return deadlines.facts(ctx.db, party_id=args.party_id, period_start=args.period_start, po_id=args.po_id)
 
 
 class ApprovalFilter(BaseModel):

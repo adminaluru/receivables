@@ -23,7 +23,8 @@ from tests.conftest import ADMIN_EMAIL, ADMIN_PASSWORD, login
 
 NAME = re.compile(r"^[a-z][a-z0-9_]{2,63}$")  # also valid as an MCP / Anthropic / OpenAI tool name
 # Tools that take a record's id: the input field to aim at another company's record.
-ID_ARGS = {"get_invoice": ("invoice_id", "invoice"), "list_client_contacts": ("party_id", "party")}
+ID_ARGS = {"get_invoice": ("invoice_id", "invoice"), "list_client_contacts": ("party_id", "party"),
+           "deadline_facts": ("po_id", "po")}
 NW_OWNER, NW_EMPLOYEE, NW_OTHER_EMPLOYEE = ("olivia.hart@northwind.example", "priya.sharma@northwind.example",
                                             "daniel.kim@northwind.example")
 # Text of Bluepeak's that must never appear in anything a Northwind run returns.
@@ -144,7 +145,7 @@ def test_a_run_is_scoped_read_only_and_audited_with_its_run(client: TestClient) 
 def seeded(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> dict:
     from app import config
     from app.db import session_factory
-    from app.models import Company, Invoice, Party, User
+    from app.models import Company, Invoice, Party, PurchaseOrder, User
     from scripts import seed
     monkeypatch.setenv("APP_ENV", "development")
     config.get_settings.cache_clear()
@@ -155,7 +156,8 @@ def seeded(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> dict:
         for u in people.values():
             db.expunge(u)
         bluepeak = {"invoice": db.scalar(select(Invoice.id).where(Invoice.company_id == companies["bluepeak"])),
-                    "party": db.scalar(select(Party.id).where(Party.company_id == companies["bluepeak"]))}
+                    "party": db.scalar(select(Party.id).where(Party.company_id == companies["bluepeak"])),
+                    "po": db.scalar(select(PurchaseOrder.id).where(PurchaseOrder.company_id == companies["bluepeak"]))}
     return {"companies": companies, "people": people, "bluepeak": bluepeak}
 
 
@@ -167,7 +169,8 @@ def test_a_system_run_sees_only_its_own_company_with_every_tool(client: TestClie
     nw = seeded["companies"]["northwind"]
     with system_run(nw, "deadline-guard", REGISTRY) as ctx:
         assert {t.name for t in available(ctx)} == {n for n, t in REGISTRY.items() if t.audience == "admin"}
-        own_ids = {"invoice": ctx.db.scalar(select(Invoice.id)), "party": call(ctx, "list_clients")[0].id}
+        own_ids = {"invoice": ctx.db.scalar(select(Invoice.id)), "party": call(ctx, "list_clients")[0].id,
+                   "po": ctx.db.scalar(select(PurchaseOrder.id))}
         for t in (t for t in available(ctx) if t.kind == "read"):  # propose tools: test_agent_proposals.py
             if t.name in ID_ARGS:
                 field, kind = ID_ARGS[t.name]
