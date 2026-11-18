@@ -3,6 +3,7 @@ loaded at case 48's moment (SCENARIOS.md): 18 Nov 2026, 09:00 America/Chicago. T
 these tests prove the agent and its guards, not a model (the Ollama run does that).
 """
 import re
+from datetime import datetime
 
 import pytest
 from fastapi.testclient import TestClient
@@ -43,28 +44,23 @@ def demo_day(client: TestClient, monkeypatch: pytest.MonkeyPatch):
     from scripts import seed
     monkeypatch.setenv("APP_ENV", "development")
     config.get_settings.cache_clear()
-    sent: list[tuple[str, str]] = []
+    from app import clock
+    state: dict = {"sent": [], "seconds_per_call": 0}
 
     def fake(system: str, user: str):
-        sent.append((system, user))
+        state["sent"].append((system, user))
+        state["clock"].advance(state["seconds_per_call"])  # how long the model takes, in elapsed time
         kind = re.search(r"Kind of note: (.+)", user).group(1)
         return DRAFTS[kind], 100, 40
 
     monkeypatch.setattr(model, "_invoke", fake)
-    # The runner works in a thread, and freezegun gives the real clock to calls made close to a
-    # threading frame: so the run's time limit would mix the real and the frozen clocks. Here the
-    # whole run sees the frozen clock.
-    import freezegun
-    from freezegun.config import settings
-    ignored = list(settings.default_ignore_list)
-    freezegun.configure(default_ignore_list=[m for m in ignored if m != "threading"])
-    try:
-        with freeze_time(AS_OF) as clock:
-            assert seed.main([]) == 0
-            yield {"sent": sent, "clock": clock}
-    finally:
-        freezegun.configure(default_ignore_list=ignored)
-        config.get_settings.cache_clear()
+    with freeze_time(AS_OF):  # the seed only, in this thread: it builds the story up to that day
+        assert seed.main([]) == 0
+    # The runner's thread and this one share the app's clock: the business date stays at AS_OF, and
+    # elapsed time only grows when a test says so.
+    with clock.using(clock.FakeClock(datetime.fromisoformat(AS_OF))) as state["clock"]:
+        yield state
+    config.get_settings.cache_clear()
 
 
 def _db():
@@ -146,7 +142,7 @@ def test_case_48_through_the_runner_one_problem_one_flag_and_the_daily_re_check(
         assert not [n for n in names if n in system or n in user], user
 
     # The next day: nothing raised again (every step already has its flag).
-    demo_day["clock"].move_to("2026-11-19 15:00:00")
+    demo_day["clock"].move_to(datetime(2026, 11, 19, 15, 0))
     assert _run("manual:2") == "done" and len(_flags()) == 11
 
     # The invoice is submitted (here straight in the database): the next run closes the overdue flag as
@@ -169,20 +165,21 @@ def test_case_48_through_the_runner_one_problem_one_flag_and_the_daily_re_check(
         assert (p.decision_reason, p.error) == ("resolved", "the invoice was submitted")
 
 
-def test_short_of_time_the_rest_get_their_fixed_sentences_and_it_is_logged(
-        demo_day, monkeypatch: pytest.MonkeyPatch) -> None:
-    from app import config
+def test_short_of_time_the_rest_get_their_fixed_sentences_and_it_is_logged(demo_day) -> None:
+    """A job has 600 s (AGENT_JOB_SECONDS) and a model call may take 120 s. Each call here takes 100 s
+    of elapsed time: after five drafts only 100 s are left, so the other six flags get their fixed
+    sentences, with no model call, and the run says so."""
     from app.agents.deadline_guard.drafts import SPECS
     from app.models import AgentProposal
-    monkeypatch.setenv("AGENT_JOB_SECONDS", "30")  # less than one model call's limit (120 s)
-    config.get_settings.cache_clear()
+    demo_day["seconds_per_call"] = 100
     assert _run() == "done"
     assert [f[:4] for f in _flags()] == CASE_48  # every flag still raised
-    assert demo_day["sent"] == []  # no model call
+    assert len(demo_day["sent"]) == 5
     with _db() as db:
-        bodies = {p.body for p in db.scalars(select(AgentProposal).where(AgentProposal.agent == NAME))}
-    assert bodies == {SPECS[k].fallback for k in ("submission_overdue", "po_ending", "unbilled_aging")}
-    assert ("time_limit_reached", "ok", {"fixed_sentences": 11}) in _steps()
+        bodies = [p.body for p in db.scalars(select(AgentProposal).where(AgentProposal.agent == NAME)
+                                              .order_by(AgentProposal.id))]
+    assert bodies[5:] == [SPECS["unbilled_aging"].fallback] * 6 and SPECS["unbilled_aging"].fallback not in bodies[:5]
+    assert ("time_limit_reached", "ok", {"fixed_sentences": 6}) in _steps()
 
 
 def test_at_the_daily_cap_it_stops_and_logs_how_many_were_not_raised(

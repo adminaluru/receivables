@@ -21,13 +21,14 @@ run saved a proposal, at most MAX_TRIES tries, waiting 1, 5 then 15 minutes.
 import logging
 import threading
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
+from app import clock
 from app.agents.core import budget, runs
 from app.agents.core.agents import AGENTS, daily_agents
 from app.config import get_settings
@@ -43,7 +44,7 @@ STUCK_GRACE = timedelta(seconds=60)  # on top of the job's time limit, before a 
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return clock.now()
 
 
 def _temporary(exc: BaseException) -> bool:

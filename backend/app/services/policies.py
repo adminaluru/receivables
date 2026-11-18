@@ -10,11 +10,12 @@ Rules for saving (Phase 2 brief §3):
   * A reason is required, and every version is in the audit log (visible to the owner and admins).
 """
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date
 from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session
 
+from app import clock
 from app.errors import Conflict, Forbidden, InvalidInput, NotFound
 from app.models import Assignment, AuditAction, Party, PolicyScope, PolicyVersion, Role, User
 from app.policy import dryrun
@@ -38,7 +39,7 @@ def company_today(db: Session, company_id: int) -> date:
     company = CompanyRepository(db).get(company_id)
     if company is None:
         raise NotFound("Company not found")
-    return datetime.now(ZoneInfo(company.time_zone)).date()
+    return clock.now().astimezone(ZoneInfo(company.time_zone)).date()
 
 
 def fields() -> list[PolicyFieldOut]:

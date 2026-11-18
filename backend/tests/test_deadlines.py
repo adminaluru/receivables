@@ -5,7 +5,7 @@ The expected list below is the hand-written one from SCENARIOS.md case 48. It ha
 case 48's 11 flags: the Contoso Jul 5-11 ageing item, which the agent itself drops while that
 period's overdue flag is open (one problem, one flag; commit 6).
 """
-from datetime import date
+from datetime import date, datetime
 
 import pytest
 from fastapi.testclient import TestClient
@@ -18,16 +18,20 @@ GUARD = "deadline-guard"
 
 @pytest.fixture()
 def demo_day(client: TestClient, monkeypatch: pytest.MonkeyPatch):
-    """The demo seed, loaded on case 48's day; the clock stays frozen there for the test."""
+    """The demo seed, loaded on case 48's day; the app's clock stays there for the test."""
     from freezegun import freeze_time
 
     from app import config
     from scripts import seed
     monkeypatch.setenv("APP_ENV", "development")
     config.get_settings.cache_clear()
-    with freeze_time(AS_OF) as clock:
+    from datetime import datetime
+
+    from app import clock
+    with freeze_time(AS_OF):  # the seed only: it builds the story up to that day
         assert seed.main([]) == 0
-        yield clock
+    with clock.using(clock.FakeClock(datetime.fromisoformat(AS_OF))) as fake:  # the app's business date
+        yield fake
     config.get_settings.cache_clear()
 
 
@@ -143,7 +147,7 @@ def test_counts_are_current_when_viewed_and_only_stable_facts_refuse_an_accept(
         scope_to_company(db, company_id)
         days = db.get(AgentProposal, first).facts["days_left"]
         assert (days["value"], days["zone"], days["counted"]) == ("2026-12-07", "America/Chicago", "until")
-    demo_day.move_to("2026-11-19 15:00:00")
+    demo_day.move_to(datetime(2026, 11, 19, 15, 0))
     assert view(first).body.endswith("Time left: 18 days.")  # current when viewed
     assert accept(first).status == "accepted"  # the count changed, but it is never compared
 

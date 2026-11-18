@@ -38,6 +38,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app import clock
 from app import email_kinds
 from app.agents.core import autonomy, checks, placeholders
 from app.agents.core.placeholders import Fact, PlaceholderError
@@ -107,7 +108,7 @@ class ProposalDraft(BaseModel):
 
 # ------------------------------------------------------------------ helpers
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return clock.now()
 
 
 def _day_start(db: Session, company_id: int, today: date) -> datetime:

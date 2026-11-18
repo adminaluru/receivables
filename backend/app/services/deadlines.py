@@ -19,7 +19,7 @@ number, client, issuer) must not have changed. The counts (days left, days overd
 out from those dates when the flag is viewed (agents/core/placeholders.py, counted facts).
 """
 from collections import defaultdict
-from datetime import date, datetime, timezone
+from datetime import date, datetime
 from typing import Literal
 from zoneinfo import ZoneInfo
 
@@ -27,6 +27,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app import clock
 from app.agents.core.placeholders import render
 from app.errors import NotFound
 from app.models import (Company, Invoice, InvoiceLine, InvoiceLineDay, InvoiceStatus, Party, PoStatus, PurchaseOrder,
@@ -83,8 +84,8 @@ class DeadlineFactsOut(BaseModel):
     people_past_end: int = 0
 
 
-def _now() -> datetime:  # replaced in tests
-    return datetime.now(timezone.utc)
+def _now() -> datetime:
+    return clock.now()
 
 
 def _company(db: Session) -> Company:

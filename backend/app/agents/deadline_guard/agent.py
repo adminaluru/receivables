@@ -24,6 +24,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 
+from app import clock
 from app.agents.core import drafting
 from app.agents.core.agents import AgentDef, prompt, register
 from app.agents.deadline_guard.drafts import SPECS
@@ -184,7 +185,7 @@ def run(ctx, payload: dict) -> None:
             continue  # one problem, one flag: the open overdue flag already says it
         facts = call(ctx, "deadline_facts", _record(item))
         spec = SPECS[item.kind]
-        if short_of_time or (ctx.deadline is not None and ctx.deadline - time.monotonic() < limit):
+        if short_of_time or (ctx.deadline is not None and ctx.deadline - clock.monotonic() < limit):
             short_of_time += 1  # 5. no time for the model: the fixed sentence, counted below
             text = spec.fallback
         else:
