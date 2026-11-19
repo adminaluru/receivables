@@ -7,8 +7,9 @@ Code decides everything except the wording (D-24: rules decide, the model only w
        (status closed, reason resolved): the invoice was submitted, the hours were billed, the PO
        end moved or no one is assigned past it.
     2. Read what to flag today (upcoming_deadlines, services/deadlines.py), most urgent first.
-    3. Skip a record whose step was already raised (only a closed flag frees its step), and skip the
-       ageing of a period that has an open overdue flag (one problem, one flag).
+    3. Skip a record whose step was already raised (only a closed flag frees its step). Unbilled
+       ageing is only ever listed for clients with no submission window (services/deadlines.py): for a
+       windowed client the due and overdue flags are the warning (owner 2026-11-19).
     4. For each of the rest: ask the model for the wording (agents/core/drafting.py: checks, one
        retry, the fixed sentence as a fallback) and raise the flag through propose_internal_flag,
        with every fact of its kind (stable ones compared at accept; counts worked out when viewed).
@@ -156,11 +157,6 @@ def _blocked(db, company_id: int) -> set[str]:
         AgentProposal.status != ProposalStatus.CLOSED)))
 
 
-def _overdue_periods(flags: list[AgentProposal]) -> set[tuple[int, str]]:
-    return {(p.target_id, (proposals.step_of(p) or "")[:8]) for p in flags
-            if p.target_kind == "party" and (proposals.step_of(p) or "").endswith("-overdue")}
-
-
 def run(ctx, payload: dict) -> None:
     db = ctx.db
     # 1. close what is no longer true
@@ -172,7 +168,6 @@ def run(ctx, payload: dict) -> None:
     # 2-3. what to raise today
     items = call(ctx, "upcoming_deadlines")
     blocked = _blocked(db, ctx.company_id)
-    overdue = _overdue_periods(_open_flags(db, ctx.company_id))
     system = prompt(NAME, PROMPT_VERSION)
     limit = get_settings().agent_model_call_seconds
     short_of_time = 0
@@ -180,9 +175,6 @@ def run(ctx, payload: dict) -> None:
             if proposals.step_key(NAME, ProposalAction.INTERNAL_FLAG, *_target(item), item.step) not in blocked]
     for i, item in enumerate(todo):
         kind, target_id = _target(item)
-        period = (item.party_id, item.step[:8])
-        if item.kind == "unbilled_aging" and period in overdue:
-            continue  # one problem, one flag: the open overdue flag already says it
         facts = call(ctx, "deadline_facts", _record(item))
         spec = SPECS[item.kind]
         if short_of_time or (ctx.deadline is not None and ctx.deadline - clock.monotonic() < limit):
@@ -197,14 +189,11 @@ def run(ctx, payload: dict) -> None:
                 "standard_wording": wording,
                 "facts": _flag_facts(item), **_expiry(item, facts)})
         except CapReached:
-            left = [t for t in todo[i:] if not (t.kind == "unbilled_aging" and (t.party_id, t.step[:8]) in overdue)]
-            ctx.trace("cap_reached", {"not_raised": len(left)}, "refused",
+            ctx.trace("cap_reached", {"not_raised": len(todo) - i}, "refused",
                       "the daily limit of proposals was reached", time.perf_counter())
             break
         except ProposalRefused:
             continue  # raised by another run meanwhile, or refused by a check: traced by the tool call
-        if item.kind == "submission_overdue":
-            overdue.add(period)
     if short_of_time:
         ctx.trace("time_limit_reached", {"fixed_sentences": short_of_time}, "ok",
                   "raised with their fixed sentences: not enough time left for the AI", time.perf_counter())

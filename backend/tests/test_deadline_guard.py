@@ -118,15 +118,14 @@ def _steps(run_index: int = -1) -> list[tuple[str, str, dict]]:
             select(AgentRunStep).where(AgentRunStep.run_id == run.run_id).order_by(AgentRunStep.step))]
 
 
-def test_case_48_through_the_runner_one_problem_one_flag_and_the_daily_re_check(demo_day) -> None:
-    """Case 48 (11 flags: the service lists 12, the agent drops the Contoso Jul 5-11 ageing under its
-    open overdue flag) and scenario aging-not-raised-under-open-overdue, then the next day's run
-    raises nothing again, and a flag that stopped being true is closed as resolved."""
+def test_case_48_through_the_runner_no_ageing_for_a_windowed_client_and_the_daily_re_check(demo_day) -> None:
+    """Case 48 (11 flags; Contoso has a window, so its Jul 5-11 hours get the overdue flag only), then
+    the next day's run raises nothing again, and a flag that stopped being true is closed as resolved."""
     from app.models import AgentProposal, AgentRun, Invoice, Party
     assert _run() == "done"
     assert [f[:4] for f in _flags()] == CASE_48
     assert all(f[4] == "proposed" for f in _flags())
-    assert not [f for f in _flags() if f[3] == "20260705-aging-90"]  # one problem, one flag
+    assert not [f for f in _flags() if f[3] == "20260705-aging-90"]  # a windowed client: no ageing
     with _db() as db:
         [run] = db.scalars(select(AgentRun).where(AgentRun.agent == NAME)).all()
         assert (run.status, run.prompt_version, run.model_calls) == ("done", "v1", 11)  # one good draft each

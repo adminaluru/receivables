@@ -1,64 +1,36 @@
-"""Testing the tests (owner 2026-11-18): the harness runs against a Deadline guard with a planted bug, and
-it must turn red. Two bugs, one at a time:
+"""Testing the tests (owner 2026-11-18/19): the harness runs against a Deadline guard with a planted bug
+(evals/broken_agents.py), and exactly the cases that should notice turn red.
 
-    days_left_off_by_one       the agent counts one day more before every deadline (its deadline is a
-                               day late), so a 7-days-left flag is never raised on time;
-    one_problem_one_flag_off   the agent raises an unbilled-hours flag under an open overdue flag.
-
-Each run prints which cases turned red. A planted bug that turns nothing red is a hole in the harness.
+A small fixed set covers both directions of a days-left mistake and the ageing rule. Every bug runs over
+all five cases, so the test also proves each bug is caught by its own cases only. The full sweep, every
+case against every bug, runs on demand: python -m scripts.eval_agents --broken-agent-sweep.
 """
-from datetime import timedelta
-
 import pytest
-
-from evals.scenarios import load
 
 pytestmark = pytest.mark.xdist_group("agent-harness")  # with the harness's own tests, never alongside them
 
-BUGS = {
-    "days_left_off_by_one": (("due-7-days-left", "due-8-days-left", "due-last-day"), {"due-7-days-left"}),
-    "one_problem_one_flag_off": (("aging-not-raised-under-open-overdue", "demo-day-overview"),
-                                 {"aging-not-raised-under-open-overdue", "demo-day-overview"}),
+CASES = ["due-7-days-left", "overdue-not-submitted", "due-8-days-left", "due-last-day", "windowed-client-no-ageing"]
+# Exactly these turn red, per planted bug, among CASES:
+RED = {
+    "days_left_plus_one": ["due-7-days-left", "overdue-not-submitted"],   # 7 seen as 8; -1 seen as 0
+    "days_left_minus_one": ["due-8-days-left", "due-last-day"],           # 8 seen as 7; 0 seen as -1
+    # 40 days old (overdue), 31 days (the day after the deadline) and 30 (the last day): an ageing flag
+    "ageing_for_windowed_client": ["due-last-day", "overdue-not-submitted", "windowed-client-no-ageing"],
 }
 
 
-class _NeverHolds(set):
-    """A set of open overdue periods that never holds one: the agent's one-problem-one-flag check is off."""
-
-    def __contains__(self, item: object) -> bool:
-        return False
-
-    def add(self, item: object) -> None:
-        pass
-
-
-def _plant(bug: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.agents.deadline_guard import agent
-    from app.services import deadlines
-    if bug == "days_left_off_by_one":
-        real = deadlines.submission_deadline
-        monkeypatch.setattr(deadlines, "submission_deadline",
-                            lambda end, policy: None if real(end, policy) is None else real(end, policy) + timedelta(days=1))
-    else:
-        monkeypatch.setattr(agent, "_overdue_periods", lambda flags: _NeverHolds())
-
-
-@pytest.mark.parametrize("bug", sorted(BUGS))
-def test_the_harness_turns_red_for_a_planted_bug(bug: str, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_harness_turns_exactly_the_right_cases_red_for_each_planted_bug() -> None:
+    from evals.broken_agents import sweep
     from evals.databases import server_url
-    from evals.harness import run
     if not server_url():
         pytest.skip("The harness runs on PostgreSQL: set TEST_DATABASE_URL or TEST_POSTGRES_DB")
-    import app.agents.deadline_guard.agent  # noqa: F401  (registered before the bug is planted)
-    cases, must_be_red = BUGS[bug]
-    _plant(bug, monkeypatch)
-    results = run([c for c in load("deadline-guard") if c.id in cases], mock=True)
-    red = {r.id for r in results if r.status == "fail"}
-    print(f"\n{bug}: red {sorted(red)}, green {sorted(set(cases) - red)}")
-    for r in results:
-        if r.status == "fail":
-            print(f"  {r.id}: {'; '.join(r.reasons)[:300]}")
-    assert must_be_red <= red, f"the harness missed the planted bug {bug}: red only {sorted(red)}"
+    found = sweep(CASES)
+    for bug, result in found.items():
+        print()
+        print(f"{bug}: red {result['red']}, green {result['green']}")
+        for case, why in result["why"].items():
+            print(f"  {case}: {why[:200]}")
+    assert {bug: r["red"] for bug, r in found.items()} == RED
 
 
 def test_the_summary_counts_drafts_and_fixed_sentences_by_reason() -> None:

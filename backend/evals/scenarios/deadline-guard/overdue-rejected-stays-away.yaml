@@ -1,5 +1,5 @@
 id: overdue-rejected-stays-away
-title: 'A rejected overdue flag never comes back (ageing does: nothing is open)'
+title: A rejected overdue flag never comes back, and no ageing replaces it
 kind: tricky
 setup:
 - step: today
@@ -31,8 +31,3 @@ then:
       period: 2
       step: overdue
       status: rejected
-    - kind: unbilled_aging
-      client: Contoso Health
-      period: 2
-      step: aging-30
-      status: proposed

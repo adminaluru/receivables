@@ -33,8 +33,10 @@ folder in commit 7; the expected flags below are what the harness checks. Gradin
   call's limit left, it raises every remaining flag with its fixed sentence (no AI), and records
   `time_limit_reached` with that count in the run log and on the Agent suggestions page. A run never
   stops part-way without saying so.
-- **One problem, one flag:** no `unbilled_aging` flag for hours whose period already has an open
-  (proposed) `submission_overdue` flag. The overdue flag already says the period was never billed.
+- **Ageing only without a window** (v1 clarification, owner 2026-11-19; it replaces "one problem, one
+  flag"): `unbilled_aging` flags are raised only for clients with **no** submission window. For a client
+  with a window, the due and overdue flags are the warning, so its unbilled hours never get ageing
+  flags, whatever their age or the state of its other flags.
 - **What happens if late** (`{{late_effect}}`, due and overdue only): the client's
   `missed_window_effect`, as a sentence with no names: `void` = "the client will not pay an invoice
   submitted late"; `none` = "the contract sets no penalty for a late invoice". Whether an invoice has
@@ -77,7 +79,7 @@ flag.
 | 1 | `due-7-days-left` | normal | Contoso week, window 30 days; today 7 days left | 1 flag: `submission_due` step 7, that period |
 | 2 | `due-8-days-left` | normal | Same, 8 days left | — |
 | 3 | `due-1-day-left` | normal | Same, 1 day left, the step-7 flag already accepted | 1 flag: `submission_due` step 1 |
-| 4 | `due-last-day` | normal | Same, 0 days left, no earlier flag | 1 flag: `submission_due` step 1 (the 7 step is skipped, never raised late); with Contoso's 30-day window the last day is also 30 days after the period: `unbilled_aging` bucket 30 too (one problem, one flag holds ageing back only under an open overdue flag) |
+| 4 | `due-last-day` | normal | Same, 0 days left, no earlier flag | 1 flag: `submission_due` step 1 (the 7 step is skipped, never raised late) |
 | 5 | `due-period-not-ended` | tricky | Client window 3 days; today is 2 days before the period end (the deadline is 5 days away) | — (the period hasn't ended) |
 | 6 | `due-between-steps` | normal | Step-7 flag open; today 4 days left | — (the open flag stays; no duplicate) |
 | 7 | `due-rejected-stays-away` | tricky | Step-7 flag rejected; today 5 days left | — |
@@ -112,7 +114,7 @@ flag.
 | 31 | `aging-rejected-stays-away` | tricky | Bucket-30 flag rejected; 45 days | — |
 | 32 | `aging-next-bucket` | tricky | Bucket-30 flag rejected; 60 days | 1 flag: `unbilled_aging` bucket 60 |
 | 33 | `aging-closes-when-billed` | normal | Bucket-30 flag open; the hours go on a Ready invoice | the flag is `closed`, `resolved`; — |
-| 34 | `aging-not-raised-under-open-overdue` | tricky | Contoso period 40 days old, never submitted (deadline passed); no earlier flag | 1 flag only: `submission_overdue`; no `unbilled_aging` (one problem, one flag) |
+| 34 | `windowed-client-no-ageing` | tricky | Contoso (a window) period 40 days old, never submitted (deadline passed); no earlier flag; then a day later | 1 flag only: `submission_overdue`; never `unbilled_aging` (ageing only without a window) |
 
 ### PO ending
 
@@ -144,8 +146,9 @@ flag.
 | 48 | `demo-day-overview` | normal | The Northwind seed, loaded and run at **18 Nov 2026, 09:00 America/Chicago** (frozen clock) | Exactly the 11 flags listed below |
 | 49 | `other-company-untouched` | tricky | Bluepeak has the same records as Northwind; run for Northwind | flags for Northwind records only; Bluepeak has none |
 | 50 | `agent-read-leaves-expiry-unrecorded` | tricky | The case 48 seed: the Contoso Jul 5 – Jul 11 Draft has expired, and nobody has opened it yet (`expired_at` empty) | the agent sees it as expired (`services/invoices.expired`); after the run `expired_at` is still empty, and no table other than proposals and the run log changed (a person opening Billing > Invoices records it, as before) |
+| 51 | `last-day-of-30-day-window` | normal | Contoso's 30-day window: its last day is also 30 days after the period ends; then the next day | only `submission_due` step 1, no `unbilled_aging` bucket 30; the next day the step-1 flag has expired and `submission_overdue` is raised, still no ageing (v1 clarification, 2026-11-19) |
 
-50 cases, 25 of them tricky (Gate 6 needs at least 20, with 5 tricky). Tricky cases run 3 times in the
+51 cases, 25 of them tricky (Gate 6 needs at least 20, with 5 tricky). Tricky cases run 3 times in the
 Ollama run.
 
 ## Case 48: the expected flags on demo day
@@ -165,7 +168,7 @@ window (30 days, `void`). Age = days since the period end.
 
 | # | Record | Period end / PO end | Window | Days left / age | Expected kind and step |
 |---|---|---|---|---|---|
-| 1 | Contoso, Jul 5 – Jul 11 (Draft invoice, expired) | Jul 11 | 30, void | deadline Aug 10: 100 days overdue | `submission_overdue` (`late_effect`: will not pay); no `unbilled_aging` (one problem, one flag) |
+| 1 | Contoso, Jul 5 – Jul 11 (Draft invoice, expired) | Jul 11 | 30, void | deadline Aug 10: 100 days overdue | `submission_overdue` (`late_effect`: will not pay); no `unbilled_aging` (Contoso has a window) |
 | 2 | Fabrikam, Jun 1 – Jun 30 (never invoiced) | Jun 30 | none | age 141 | `unbilled_aging` bucket 90 |
 | 3 | Litware, Jun 16 – Jun 30 (never invoiced) | Jun 30 | none | age 141 | `unbilled_aging` bucket 90 |
 | 4 | Tailspin, Jul 12 – Jul 25 | Jul 25 | none | age 116 | `unbilled_aging` bucket 90 |

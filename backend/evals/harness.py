@@ -84,9 +84,10 @@ class _Mail:
 
 
 def run(scenarios: list[Scenario], *, mock: bool = True, on_result: Callable[[CaseResult], None] | None = None,
-        url: str | None = None) -> list[CaseResult]:
-    """Build the template once, then run every case (each repeat on a fresh copy)."""
-    dbs = Databases(server_url() if url is None else url)
+        url: str | None = None, databases: Databases | None = None) -> list[CaseResult]:
+    """Build the template once, then run every case (each repeat on a fresh copy). `databases`: a set
+    the caller made and closes, so several runs share one template (the broken-agent sweep)."""
+    dbs = databases or Databases(server_url() if url is None else url)
     mail = _Mail()
     real_send = mailer.send
     results: list[CaseResult] = []
@@ -109,7 +110,8 @@ def run(scenarios: list[Scenario], *, mock: bool = True, on_result: Callable[[Ca
                         on_result(result)
     finally:
         mailer.send = real_send
-        dbs.close()
+        if databases is None:
+            dbs.close()
     return results
 
 

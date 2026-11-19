@@ -9,8 +9,9 @@ The rules are in evals/scenarios/deadline-guard/SCENARIOS.md. In short:
     * submitted = an invoice for the period in Submitted, Accepted or Paid; billed = Ready too;
     * days left = the deadline minus today, both in the CLIENT's time zone (else the company's);
     * submission_due at step N (2 to N days left) and step 1 (1 or 0 days left); submission_overdue
-      after the deadline; unbilled_aging at each bucket the period has reached; po_ending when a PO
-      ends within its lead time and someone is assigned past its end;
+      after the deadline; unbilled_aging at each bucket the period has reached, only for clients with
+      NO submission window (for a windowed client the due and overdue flags are the warning; owner
+      2026-11-19); po_ending when a PO ends within its lead time and someone is assigned past its end;
     * whether an invoice has expired is the app's own state (services/invoices.expired).
 
 upcoming() lists what to flag today, in urgency order. facts() describes one record whatever its state,
@@ -178,6 +179,16 @@ def _submission(db: Session, party: Party, period: _Period, today: date) -> tupl
     return submission_deadline(period.end, policy), LATE_EFFECTS.get(effect, LATE_EFFECTS["none"])
 
 
+def days_left(deadline: date, today: date) -> int:
+    """Days left before a deadline (0 = today is the last day; under 0 = it has passed)."""
+    return (deadline - today).days
+
+
+def ages(deadline: date | None) -> bool:
+    """Whether a period's unbilled hours get ageing flags: only with no submission window (no deadline)."""
+    return deadline is None
+
+
 def _period_items(db: Session, company: Company, party: Party, company_today: date) -> list[DeadlineItemOut]:
     today = _today(_zone(party, company))
     now_policy = resolve_policy(db, party_id=party.id, as_of=today)
@@ -189,7 +200,7 @@ def _period_items(db: Session, company: Company, party: Party, company_today: da
         key = period.start.strftime("%Y%m%d")
         deadline, _ = _submission(db, party, period, today)
         if deadline is not None and not period.submitted and period.billable_minutes > 0:  # a Ready invoice still flags
-            left = (deadline - today).days
+            left = days_left(deadline, today)
             if left < 0:
                 items.append(DeadlineItemOut(kind=OVERDUE, step=f"{key}-overdue", days=-left,
                                              deadline=deadline, **base))
@@ -199,7 +210,7 @@ def _period_items(db: Session, company: Company, party: Party, company_today: da
             elif left <= n:
                 items.append(DeadlineItemOut(kind=DUE, step=f"{key}-{n}", days=left,
                                              deadline=deadline, **base))
-        if period.unbilled_minutes > 0:
+        if period.unbilled_minutes > 0 and ages(deadline):
             bucket = aging_status(period.end, today, now_policy)
             if bucket is not None:
                 items.append(DeadlineItemOut(kind=AGING, step=f"{key}-aging-{bucket}",

@@ -1,9 +1,9 @@
 """What the Deadline guard watches (services/deadlines.py, Step 7 commit 5), on the full demo seed
 loaded at case 48's moment (SCENARIOS.md): 18 Nov 2026, 09:00 America/Chicago.
 
-The expected list below is the hand-written one from SCENARIOS.md case 48. It has one more item than
-case 48's 11 flags: the Contoso Jul 5-11 ageing item, which the agent itself drops while that
-period's overdue flag is open (one problem, one flag; commit 6).
+The expected list below is the hand-written one from SCENARIOS.md case 48: its 11 flags. Contoso has a
+submission window, so its unbilled hours never get ageing items: its due and overdue flags are the
+warning (owner 2026-11-19).
 """
 from datetime import date, datetime
 
@@ -63,7 +63,6 @@ def test_the_demo_day_list_matches_case_48(demo_day) -> None:
         # ageing, oldest first (ties by client, then period)
         ("unbilled_aging", "aging-90", "Fabrikam Logistics", "2026-06-01", 141),
         ("unbilled_aging", "aging-90", "Litware Bank", "2026-06-16", 141),
-        ("unbilled_aging", "aging-90", "Contoso Health", "2026-07-05", 130),  # dropped by the agent (open overdue)
         ("unbilled_aging", "aging-90", "Tailspin Air", "2026-07-12", 116),
         ("unbilled_aging", "aging-90", "Tailspin Air", "2026-07-26", 102),
         ("unbilled_aging", "aging-60", "Tailspin Air", "2026-08-09", 88),

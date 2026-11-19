@@ -1,17 +1,17 @@
-id: aging-not-raised-under-open-overdue
-title: '40 days old and never submitted: the overdue flag only (one problem, one flag)'
-kind: tricky
+id: last-day-of-30-day-window
+title: 'A 30-day window''s last day (30 days after the period): only step 1, no ageing'
+kind: normal
 setup:
 - step: today
   client: Contoso Health
   period: 2
-  age: 40
+  age: 30
 expect:
   flags:
-  - kind: submission_overdue
+  - kind: submission_due
     client: Contoso Health
     period: 2
-    step: overdue
+    step: '1'
     status: proposed
 then:
 - steps:
@@ -19,6 +19,11 @@ then:
     days: 1
   expect:
     flags:
+    - kind: submission_due
+      client: Contoso Health
+      period: 2
+      step: '1'
+      status: expired
     - kind: submission_overdue
       client: Contoso Health
       period: 2

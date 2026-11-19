@@ -8,6 +8,10 @@
     python -m scripts.eval_agents --real --tricky-repeats 3   tricky cases 3 times (Gate 6)
     python -m scripts.eval_agents --score-review evals/results/<run>-review.csv
                                                           your "acceptable without edits" marks, counted
+    python -m scripts.eval_agents --broken-agent-sweep [--summary]
+                                                          every Deadline guard case against each planted bug
+                                                          (evals/broken_agents.py): which turn red, which stay
+                                                          green (with --summary, into the committed summary)
 
 Every run writes evals/results/<time>-<provider>.jsonl (every case in full) and <...>-review.csv (each
 drafted email, with an empty "acceptable_without_edits" column to fill in: yes or no). Both are
@@ -154,6 +158,31 @@ def _summary(results: list, text: str) -> list[Path]:
     return out
 
 
+def broken_agent_sweep(summary: bool) -> int:
+    """Every Deadline guard case against each planted bug. Exit 1 when a bug turns nothing red."""
+    from evals.broken_agents import sweep
+    found = sweep()
+    lines = ["Broken-agent sweep: every Deadline guard case against each planted bug (evals/broken_agents.py)", ""]
+    for bug, r in found.items():
+        lines += [f"{bug}: {len(r['red'])} red, {len(r['green'])} green",
+                  *(f"  red    {case}: {r['why'][case][:160]}" for case in r["red"]),
+                  f"  green  {', '.join(r['green'])}", ""]
+    text = "\n".join(lines)
+    print(text)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    RESULTS.mkdir(parents=True, exist_ok=True)
+    out = RESULTS / f"{stamp}-broken-agent-sweep.json"
+    out.write_text(json.dumps(found, indent=1), encoding="utf-8")
+    print(f"Details: {out}")
+    if summary:
+        SUMMARIES.mkdir(parents=True, exist_ok=True)
+        path = SUMMARIES / "deadline-guard--broken-agent-sweep.md"
+        path.write_text(f"# deadline-guard: broken-agent sweep\n\nRun {datetime.now(timezone.utc):%Y-%m-%d %H:%M} UTC."
+                        f"\n\n```\n{text}\n```\n", encoding="utf-8")
+        print(f"Summary: {path}")
+    return 1 if any(not r["red"] for r in found.values()) else 0
+
+
 def score_review(path: Path) -> int:
     with path.open(encoding="utf-8", newline="") as f:
         rows = list(csv.DictReader(f))
@@ -172,9 +201,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--tricky-repeats", type=int, default=0, help="run tricky cases this many times")
     parser.add_argument("--summary", action="store_true", help="also write the committed summary per agent")
     parser.add_argument("--score-review", type=Path, help="count the marks in a filled-in review CSV")
+    parser.add_argument("--broken-agent-sweep", action="store_true",
+                        help="every Deadline guard case against each planted bug (scripted mock model)")
     args = parser.parse_args(argv)
     if args.score_review:
         return score_review(args.score_review)
+    if args.broken_agent_sweep:
+        return broken_agent_sweep(args.summary)
 
     problems = coverage_problems(real_agents())
     for p in problems:

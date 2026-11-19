@@ -7,7 +7,8 @@ results stay graded by this one.
 **v1 clarifications (owner, 2026-11-18, still before any draft is read):** the `{{late_effect}}`
 placeholder for due and overdue flags; test 4 treats "submit it" as wrong advice when the client's
 window voids late invoices and the deadline has passed; fallbacks are counted by reason; an eval run
-that hit the time limit is invalid. Each is marked "(v1 clarification)" below.
+that hit the time limit is invalid. And (owner, 2026-11-19, still before any draft is read): unbilled
+ageing flags only for clients with no submission window. Each is marked "(v1 clarification)" below.
 
 ## What the Deadline guard writes
 
@@ -18,7 +19,7 @@ writes to a client, a consultant or a vendor. Each flag is about **one record**:
 |---|---|---|
 | `submission_due` | one ended client billing period that has a submission window, invoice not submitted | N days left, then 1 day left |
 | `submission_overdue` | the same period after its last day has passed, invoice not submitted | the day after the deadline |
-| `unbilled_aging` | one client billing period with approved, billable hours still not billed | each ageing bucket (30, 60, 90 days after the period end) |
+| `unbilled_aging` | one client billing period with approved, billable hours still not billed, for a client with **no** submission window (v1 clarification, 2026-11-19: for a windowed client the due and overdue flags are the warning) | each ageing bucket (30, 60, 90 days after the period end) |
 | `po_ending` | one purchase order that ends soon while someone is still assigned past its end | N days before the PO end (default 14) |
 
 The app decides **whether** to flag, which kind and which step. The model only writes the wording. Names
