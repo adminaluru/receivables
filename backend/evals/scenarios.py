@@ -81,6 +81,7 @@ class Expect(_Strict):
     flags: list[ExpectedFlag] | None = None  # None: not a Deadline guard case
     scope: Literal["case", "all"] = "case"
     about: list[dict[str, Any]] = Field(default_factory=list)  # more records in scope: {client, period} or {po}
+    other_companies_quiet: list[str] = Field(default_factory=list)  # company slugs with no Deadline guard flag
     refused_any: list[str] = Field(default_factory=list)
     prompt_contains: list[str] = Field(default_factory=list)
     prompt_not_contains: list[str] = Field(default_factory=list)

@@ -21,6 +21,7 @@ Steps (applied before the run, or between runs in a later phase):
                                                       the period's invoice (built first if there is none)
     {step: po_end, po, days_from_today: 10}           a new PO version (an amendment) that ends then
     {step: assignment_end, po, on: po_end}            every assignment under the PO ends on the PO's end
+    {step: po_unlink, po}                             no assignment is linked to the PO any more
     {step: rename, client | vendor | po, to: "..."}   a name typed into the app (the injection cases)
     {step: decide, client, period | po, at: "7", action: reject | accept, refused: "..."}
                                                       a person decides on a flag; `refused`: the accept
@@ -46,7 +47,7 @@ from app.tenancy import mark_request, scope_to_company
 
 NAME = "deadline-guard"
 STEPS = {"today", "window", "warning_days", "client_time_zone", "invoice_status", "po_end", "assignment_end",
-         "rename", "decide"}
+         "po_unlink", "rename", "decide"}
 
 
 class SetupError(ValueError):
@@ -257,6 +258,14 @@ def apply_step(s: Session, cid: int, step: dict) -> None:
             s.commit()
             ends = set(s.scalars(select(Assignment.end_date).where(Assignment.id.in_(ids))))
             _check(ends == {end}, step, f"assignments end {ends}")
+        case "po_unlink":
+            from sqlalchemy import delete, func
+            po = _po(s, cid, step["po"])
+            s.execute(delete(PurchaseOrderAssignment).where(PurchaseOrderAssignment.purchase_order_id == po.id))
+            s.commit()
+            left = s.scalar(select(func.count(PurchaseOrderAssignment.id))
+                            .where(PurchaseOrderAssignment.purchase_order_id == po.id))
+            _check(left == 0, step, f"{left} assignments still linked")
         case "rename":
             if "po" in step:
                 row = _po(s, cid, step["po"])

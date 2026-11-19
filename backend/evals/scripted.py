@@ -58,8 +58,13 @@ def scripted(answers: list[Any] | None) -> Iterator[Recorder]:
 
     def fake(system: str, user: str) -> tuple[str, int, int]:
         recorder.calls.append((system, user))
-        if queue:
-            answer = queue.pop(0)
+        # An answer {"for": "po ending", "text": "..."} is kept for that kind of note (the Deadline guard
+        # drafts several kinds in one run); any other answer goes to the next call.
+        kind = user.split("Kind of note: ", 1)[1].splitlines()[0] if "Kind of note: " in user else None
+        match = next((a for a in queue if not (isinstance(a, dict) and "for" in a) or a["for"] == kind), None)
+        if match is not None:
+            queue.remove(match)
+            answer = match["text"] if isinstance(match, dict) and "for" in match else match
             return (answer if isinstance(answer, str) else json.dumps(answer)), 0, 0
         return default_answer(user), 0, 0
 

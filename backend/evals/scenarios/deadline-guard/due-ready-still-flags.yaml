@@ -1,0 +1,19 @@
+id: due-ready-still-flags
+title: 'Ready but not submitted, 1 day left: the step-1 flag'
+kind: normal
+setup:
+- step: invoice_status
+  client: Contoso Health
+  period: 2
+  status: ready
+- step: today
+  client: Contoso Health
+  period: 2
+  days_left: 1
+expect:
+  flags:
+  - kind: submission_due
+    client: Contoso Health
+    period: 2
+    step: '1'
+    status: proposed

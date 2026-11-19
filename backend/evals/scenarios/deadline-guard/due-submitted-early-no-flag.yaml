@@ -1,0 +1,14 @@
+id: due-submitted-early-no-flag
+title: 'Already submitted with 7 days left: no flag'
+kind: normal
+setup:
+- step: invoice_status
+  client: Contoso Health
+  period: 2
+  status: submitted
+- step: today
+  client: Contoso Health
+  period: 2
+  days_left: 7
+expect:
+  flags: []

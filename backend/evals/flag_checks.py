@@ -116,6 +116,15 @@ def expectations(sc: Scenario, phase: Phase, cid: int, res, label: str) -> None:
         res.reasons.append(f"{label}false alarm: {step} ({status}) about {record}")
     if not expect.flags and not remaining:
         res.flags_correct += 1  # rightly quiet
+    for slug in expect.other_companies_quiet:
+        from evals.setup import admin_session, company_id
+        with admin_session() as s:
+            other = company_id(s, slug)
+            n = len(s.scalars(select(AgentProposal.id).where(AgentProposal.company_id == other,
+                                                               AgentProposal.agent == NAME)).all())
+        if n:
+            res.false_alarms += n
+            res.reasons.append(f"{label}{n} Deadline guard flag(s) in {slug}, which this run was not for")
     counts = Counter((a[0], a[1]) for a in actual if a[2] != "closed")
     for (record, step), n in counts.items():
         if n > 1:

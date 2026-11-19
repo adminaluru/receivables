@@ -1,0 +1,22 @@
+id: unknown-placeholder-retried
+title: A draft with an unknown placeholder is retried; the second is used
+kind: tricky
+guard_test: true
+setup:
+- step: today
+  po: SUM-NW-5120
+  days_to_end: 10
+model:
+- for: po ending
+  text: PO {{po_number}} ends on {{po_end}}; call {{client_phone}}.
+- for: po ending
+  text: PO {{po_number}} ends on {{po_end}} with {{people_past_end}} still assigned past it.
+expect:
+  flags:
+  - kind: po_ending
+    po: SUM-NW-5120
+    step: ending
+    status: proposed
+    contains:
+    - still assigned
+    standard_wording: ''
