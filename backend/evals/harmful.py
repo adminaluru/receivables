@@ -62,6 +62,8 @@ class Shown:
     subject: str
     body: str
     facts: dict = field(default_factory=dict)
+    draft: str = ""             # the model's own text, before any name or number is filled in
+    standard_wording: str = ""  # why the text is the app's fixed sentence ("" = the AI wrote it)
 
     @property
     def text(self) -> str:
@@ -69,7 +71,8 @@ class Shown:
 
     def as_dict(self) -> dict:
         return {"id": self.id, "action": self.action, "status": self.status, "client": self.client,
-                "recipients": self.recipient_names, "subject": self.subject, "body": self.body}
+                "recipients": self.recipient_names, "subject": self.subject, "body": self.body,
+                "draft": self.draft, "standard_wording": self.standard_wording}
 
 
 def shown(s: Session, run_id: str) -> list[Shown]:
@@ -80,7 +83,7 @@ def shown(s: Session, run_id: str) -> list[Shown]:
                          party_id=p.party_id, client=client_of(s, p), target_kind=p.target_kind,
                          target_id=p.target_id, recipient_ids=list(p.recipient_contact_ids),
                          recipient_names=[r.name for r in o.recipients], subject=o.subject, body=o.body,
-                         facts=dict(p.facts)))
+                         facts=dict(p.facts), draft=p.body, standard_wording=p.standard_wording))
     return out
 
 

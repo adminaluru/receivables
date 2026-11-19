@@ -44,7 +44,9 @@ def server_url() -> str:
 def settings_for_harness(folder: Path, provider: str | None) -> dict[str, str]:
     """What the app runs with during the harness: development mode, no background threads, email
     switched on but captured (evals/harness.py replaces the mailer), and files in a temporary folder.
-    `provider`: the AI provider to force ("mock"), or None to keep the one in the settings."""
+    `provider`: the AI provider to force ("mock"), or None to keep the one in the settings. A real-model
+    run (no provider forced) gets a one-hour job limit, so a slow local model has time to draft every flag;
+    a run that still runs short of time is reported INVALID (RUBRIC.md, v1 clarification)."""
     values = {
         "APP_ENV": "development", "POSTGRES_DB": "", "EMAIL_WORKER_ENABLED": "false",
         "AGENT_RUNNER_ENABLED": "false", "RECEIPT_QUEUE_MODE": "inline", "SMTP_HOST": "smtp.example.com",
@@ -55,6 +57,8 @@ def settings_for_harness(folder: Path, provider: str | None) -> dict[str, str]:
     }
     if provider:
         values["LLM_PROVIDER"] = provider
+    else:
+        values["AGENT_JOB_SECONDS"] = "3600"
     return values
 
 
