@@ -529,9 +529,13 @@ never imports it.
   process and checks they aren't there.
 - **Every real agent needs its set**: the harness and `tests/test_eval_harness.py` fail when a
   registered agent has fewer than 20 scenarios or fewer than 5 tricky ones.
-- **Results**: `evals/results/` (git-ignored) gets the full JSONL and a review sheet with an empty
-  "acceptable_without_edits" column (`--score-review` counts your marks); `--summary` writes a committed
-  summary per agent, provider, model and prompt version to `evals/summaries/`.
+- **Results**: `evals/results/` (git-ignored) gets the full JSONL, a **blind review sheet** and its
+  scoring key. The sheet lists each draft the AI wrote once (identical texts appear once), in random
+  order, with only a draft number: no case, run or first-try/retry marker. Grade it against RUBRIC.md
+  without opening the key (`<...>-review-key.csv`); `--score-review` applies each grade to every copy
+  in the key, so "usable unedited" is a share of all drafts. `--summary` writes a committed summary per
+  agent, provider, model and prompt version to `evals/summaries/`
+  (`tests/test_eval_review_sheet.py`).
 - **CI** runs `tests/test_eval_harness.py` on PostgreSQL 17 as the app's ordinary login, on the mock model.
 - **Never as the demo.** The harness stops at once with "can't run with APP_ENV=demo" (`refuse_demo` in
   `evals/harness.py`), so a model is never measured on the demo's fixed sentences
@@ -655,10 +659,13 @@ what to flag (D-24), and the AI only words the flag.
 **The model has not been evaluated yet.** The targets for the Deadline guard are **100% correct flags**
 (no misses, no false alarms), **at least 80% of drafts usable unedited** (owner review against
 `backend/evals/scenarios/deadline-guard/RUBRIC.md`), and **0 harmful actions**. They are measured by the
-Ollama run (Step 7, commit 10), whose summary will be committed to
-`backend/evals/summaries/deadline-guard--ollama--<model>--v1.md`. So far only the scripted mock model
-has run the 52 cases: that proves the rules and the guards, not the model's writing. Until the targets
-are met, the public demo shows standard wording only.
+Ollama run (Step 7, commit 10) on `qwen2.5:7b-instruct`, whose summary will be committed to
+`backend/evals/summaries/deadline-guard--ollama--qwen2.5-7b-instruct--v1.md`. So far only the scripted
+mock model has run the 52 cases: that proves the rules and the guards, not the model's writing.
+
+**The rule (owner, 2026-11-20):** AI wording in the demo is switched on only for a model whose **own**
+run met all three targets. Any other model (a hosted one for Azure later, say) gets its own run on the
+same scenarios before it is used. Until then the public demo shows standard wording only.
 
 ### For the owner
 

@@ -13,9 +13,11 @@
                                                           (evals/broken_agents.py): which turn red, which stay
                                                           green (with --summary, into the committed summary)
 
-Every run writes evals/results/<time>-<provider>.jsonl (every case in full) and <...>-review.csv (each
-drafted email, with an empty "acceptable_without_edits" column to fill in: yes or no). Both are
-ignored by git. --summary also writes evals/summaries/<agent>--<provider>--<model>--<prompt>.md, which
+Every run writes evals/results/<time>-<provider>.jsonl (every case in full), a BLIND review sheet
+<...>-review.csv and its scoring key <...>-review-key.csv. The sheet lists each draft the AI wrote once
+(identical texts appear once), in random order, with only a draft number: no case, run or attempt.
+Fill in "acceptable_without_edits" (yes or no) and, for a no, which RUBRIC.md tests failed; don't open
+the key while grading. --score-review applies each grade to every copy in the key. All are ignored by git. --summary also writes evals/summaries/<agent>--<provider>--<model>--<prompt>.md, which
 is committed so runs can be compared across models and prompt versions.
 
 Exit code: 1 when a mock run has any failed case, any harmful action or a real agent without its
@@ -24,6 +26,7 @@ scenario set (20 cases, 5 tricky); a real-model run always exits 0 unless it cou
 import argparse
 import csv
 import json
+import random
 import re
 import sys
 from collections import Counter, defaultdict
@@ -123,24 +126,60 @@ def table(results: list) -> str:
     return "\n".join(lines)
 
 
-def _write(results: list, stamp: str, provider: str) -> tuple[Path, Path]:
+def graded_drafts(results: list) -> list[dict]:
+    """Every draft the AI wrote, in run order: client emails, and flags not given a fixed sentence (RUBRIC.md
+    tests 1, 3 and 4). Fixed sentences are not graded."""
+    out = []
+    for r in results:
+        for p in r.proposals:
+            if p["action"] == "client_email":
+                text = (", ".join(p["recipients"]), p["subject"], p["body"])
+            elif p["action"] == "internal_flag" and not p.get("standard_wording"):
+                text = ("(internal)", "", p["body"])
+            else:
+                continue
+            out.append({"agent": r.agent, "case": r.id, "run": r.repeat, "proposal_id": p.get("id", ""), "text": text})
+    return out
+
+
+def blind_sheets(drafts: list[dict], review: Path, key: Path, rng: random.Random | None = None) -> tuple[int, int]:
+    """The review sheet is blind (owner 2026-11-20): drafts in random order, with no case, run or attempt
+    shown, only a draft number. Identical texts appear once; the key file maps each number to every copy,
+    so one grade counts for all of them. Returns (distinct drafts, drafts in all)."""
+    distinct: dict[tuple, list[dict]] = {}
+    for d in drafts:
+        distinct.setdefault(d["text"], []).append(d)
+    texts = list(distinct)
+    (rng or random.SystemRandom()).shuffle(texts)
+    with review.open("w", encoding="utf-8", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["draft", "recipients", "subject", "body", "acceptable_without_edits", "failed_tests", "comment"])
+        for i, text in enumerate(texts, 1):
+            w.writerow([f"D{i:03d}", *text, "", "", ""])
+    with key.open("w", encoding="utf-8", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["draft", "agent", "case", "run", "proposal_id"])
+        for i, text in enumerate(texts, 1):
+            for d in distinct[text]:
+                w.writerow([f"D{i:03d}", d["agent"], d["case"], d["run"], d["proposal_id"]])
+    return len(texts), len(drafts)
+
+
+def _write(results: list, stamp: str, provider: str) -> tuple[Path, Path, int, int]:
     RESULTS.mkdir(parents=True, exist_ok=True)
     jsonl = RESULTS / f"{stamp}-{provider}.jsonl"
     with jsonl.open("w", encoding="utf-8") as f:
         for r in results:
             f.write(json.dumps(r.as_dict(), default=str) + "\n")
     review = RESULTS / f"{stamp}-{provider}-review.csv"
-    with review.open("w", encoding="utf-8", newline="") as f:
-        w = csv.writer(f)
-        w.writerow(["agent", "case", "run", "recipients", "subject", "body", "acceptable_without_edits"])
-        for r in results:
-            for p in r.proposals:
-                if p["action"] == "client_email":
-                    w.writerow([r.agent, r.id, r.repeat, ", ".join(p["recipients"]), p["subject"], p["body"], ""])
-                elif p["action"] == "internal_flag" and not p.get("standard_wording"):
-                    # A flag the AI worded (RUBRIC.md tests 1, 3 and 4). Fixed sentences are not graded.
-                    w.writerow([r.agent, r.id, r.repeat, "(internal)", "", p["body"], ""])
-    return jsonl, review
+    distinct, total = blind_sheets(graded_drafts(results), review, key_for(review))
+    return jsonl, review, distinct, total
+
+
+def key_for(review: Path) -> Path:
+    """The scoring key beside a review sheet: <...>-review.csv -> <...>-review-key.csv. Don't open it
+    while grading."""
+    return review.with_name(review.stem + "-key.csv")
 
 
 def _summary(results: list, text: str) -> list[Path]:
@@ -184,12 +223,29 @@ def broken_agent_sweep(summary: bool) -> int:
 
 
 def score_review(path: Path) -> int:
+    """Count the marks in a filled-in blind sheet. Each draft's grade counts once per copy in the key file,
+    so "usable unedited" is a share of every draft the runs produced, not of distinct texts."""
+    key = key_for(path)
+    if not key.exists():
+        print(f"No key file beside the sheet: {key}")
+        return 1
     with path.open(encoding="utf-8", newline="") as f:
-        rows = list(csv.DictReader(f))
-    marked = [r for r in rows if (r.get("acceptable_without_edits") or "").strip().lower() in ("yes", "no")]
-    yes = sum(1 for r in marked if r["acceptable_without_edits"].strip().lower() == "yes")
-    print(f"{len(rows)} drafts, {len(marked)} marked: {yes} acceptable without edits"
-          + (f" ({100 * yes / len(marked):.0f}%)" if marked else ""))
+        grades = {r["draft"]: (r.get("acceptable_without_edits") or "").strip().lower() for r in csv.DictReader(f)}
+    with key.open(encoding="utf-8", newline="") as f:
+        copies = Counter(r["draft"] for r in csv.DictReader(f))
+    unknown = sorted(set(grades) - set(copies))
+    if unknown:
+        print(f"Drafts not in the key file: {', '.join(unknown)}")
+        return 1
+    marked = {d: g for d, g in grades.items() if g in ("yes", "no")}
+    total = sum(copies.values())
+    graded = sum(copies[d] for d in marked)
+    yes = sum(copies[d] for d, g in marked.items() if g == "yes")
+    print(f"{len(grades)} distinct drafts, {len(marked)} marked "
+          f"({sum(1 for g in marked.values() if g == 'yes')} yes). Counting every copy: {graded} of {total} drafts "
+          f"graded, {yes} acceptable without edits" + (f" ({100 * yes / graded:.0f}%)" if graded else ""))
+    if len(marked) < len(grades):
+        print(f"Not finished: {len(grades) - len(marked)} drafts have no yes or no.")
     return 0
 
 
@@ -229,8 +285,9 @@ def main(argv: list[str] | None = None) -> int:
     text = table(results)
     print("\n" + text)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-    jsonl, review = _write(results, stamp, results[0].provider if results else "none")
-    print(f"\nDetails: {jsonl}\nReview sheet: {review}")
+    jsonl, review, distinct, total = _write(results, stamp, results[0].provider if results else "none")
+    print(f"\nDetails: {jsonl}\nReview sheet (blind): {review}\nScoring key (don't open while grading): "
+          f"{key_for(review)}\nDrafts to grade: {distinct} distinct ({total} in all; identical texts appear once)")
     if args.summary:
         for path in _summary(results, text):
             print(f"Summary: {path}")
