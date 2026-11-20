@@ -37,7 +37,8 @@ class FlagDraft(_About):
         default="default", description='"at_deadline": expires exactly at the deadline; "never": no expiry')
     step: str | None = Field(default=None, max_length=40, pattern=r"^[a-z0-9][a-z0-9_-]*$",
                              description="The Deadline guard's step: one flag per record per step, not per day")
-    standard_wording: Literal["", "checks_failed_twice", "ai_limit_reached", "time_limit_reached", "no_ai_provider"] = Field(
+    standard_wording: Literal["", "checks_failed_twice", "ai_limit_reached", "time_limit_reached", "no_ai_provider",
+                              "demo_standard_wording"] = Field(
         default="", description="Set by the agent's code when the text is its fixed sentence, and why")
 
 

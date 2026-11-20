@@ -58,6 +58,12 @@ def _fingerprint() -> list[tuple]:
                        for i in db.scalars(select(Invoice)) if slugs[i.company_id] != "kalven")
         rows += sorted(("payment", slugs[p.company_id], parties[p.party_id], p.received_on.isoformat(), p.amount_cents)
                        for p in db.scalars(select(Payment)) if slugs[p.company_id] != "kalven")
+        # Agent suggestions (the demo reset runs the Deadline guard): named by step and text, not ids.
+        from app.models import AgentProposal
+        from app.services.proposals import step_of
+        rows += sorted(("proposal", slugs[p.company_id], p.agent, p.target_kind, str(step_of(p)), p.status,
+                        p.standard_wording, p.body)
+                       for p in db.scalars(select(AgentProposal)) if slugs[p.company_id] != "kalven")
         return rows
 
 
@@ -383,6 +389,43 @@ def test_the_demo_seeds_and_resets_with_its_own_password(client: TestClient, mon
     assert DEMO_PASSWORD not in capsys.readouterr().out
     assert client.post("/api/auth/login", json={"email": NW_OWNER, "password": DEMO_PASSWORD}).status_code == 200
     assert client.post("/api/auth/login", json={"email": NW_OWNER, "password": seed.SEED_PASSWORD}).status_code == 401
+
+
+def test_the_demo_reset_runs_the_deadline_guard_with_standard_wording_and_repeats_exactly(
+        client: TestClient, monkeypatch: pytest.MonkeyPatch, development) -> None:
+    """Owner 2026-11-19: after loading the seed, the demo reset runs the real Deadline guard for the two
+    fictional companies, with standard wording only (demo_standard_wording, no model call), and still
+    counts today's daily job as done. A second reset recreates exactly the same data, suggestions
+    included. Kalven (a real company) gets no run."""
+    from app.db import session_factory
+    from app.models import AgentJob, AgentProposal, AgentRun, Company, JobStatus
+    from scripts import demo_reset
+    _use(monkeypatch, APP_ENV="demo", DEMO_PASSWORD=DEMO_PASSWORD, LLM_PROVIDER="google_genai")
+    monkeypatch.setattr(demo_reset, "write_last_reset", lambda when: None)
+    assert demo_reset.reset_once() is True
+    first = _fingerprint()
+    assert demo_reset.reset_once() is True
+    assert _fingerprint() == first
+
+    with session_factory()() as db:
+        slugs = {c.id: c.slug for c in db.scalars(select(Company))}
+        flags = list(db.scalars(select(AgentProposal)))
+        runs = list(db.scalars(select(AgentRun)))
+        jobs = list(db.scalars(select(AgentJob)))
+    assert flags and {slugs[p.company_id] for p in flags} <= set(seed_slugs())
+    assert {p.agent for p in flags} == {"deadline-guard"}
+    assert {p.standard_wording for p in flags} == {"demo_standard_wording"}
+    assert any(p.target_kind == "po" for p in flags)  # Tailspin's PO, which the e2e test refuses
+    assert runs and {r.trigger for r in runs} == {"demo_reset"} and {r.status for r in runs} == {"done"}
+    assert sum(r.model_calls for r in runs) == 0  # no model call at all, whatever provider is set
+    assert {slugs[r.company_id] for r in runs} == set(seed_slugs())
+    daily = [j for j in jobs if j.trigger == "daily"]
+    assert {slugs[j.company_id] for j in daily} == set(seed_slugs()) and {j.status for j in daily} == {JobStatus.DONE}
+
+
+def seed_slugs() -> tuple[str, ...]:
+    from scripts import seed
+    return tuple(seed.SEED_SLUGS)
 
 
 @pytest.mark.parametrize("password", ["", "too-short-1", "Hourwisely-demo-2026"])

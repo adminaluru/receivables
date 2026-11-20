@@ -13,6 +13,7 @@ import { AdminClientPage } from './pages/AdminClientPage'
 import { AdminPoliciesPage } from './pages/AdminPoliciesPage'
 import { AdminCompanyPage } from './pages/AdminCompanyPage'
 import { AdminRemindersPage } from './pages/AdminRemindersPage'
+import { AdminAgentSuggestionsPage } from './pages/AdminAgentSuggestionsPage'
 import { AdminDeadlinesPage } from './pages/AdminDeadlinesPage'
 import { AdminInquiriesPage } from './pages/AdminInquiriesPage'
 import { AdminInvoicePage } from './pages/AdminInvoicePage'
@@ -132,6 +133,7 @@ export default function App() {
               <Route path="/admin/timesheets/:submissionId" element={<AdminTimesheetReviewPage />} />
               <Route path="/admin/approvals" element={<AdminApprovalsPage />} />
               <Route path="/admin/advances" element={<AdminAdvancesPage />} />
+              <Route path="/admin/agent-suggestions" element={<AdminAgentSuggestionsPage />} />
               <Route path="/admin/clients" element={<AdminClientsPage />} />
               <Route path="/admin/clients/:id" element={<AdminClientPage />} />
               <Route path="/admin/invoices" element={<AdminInvoicesPage />} />

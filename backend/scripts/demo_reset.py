@@ -105,16 +105,46 @@ def _pause_runner(paused: bool) -> None:
         logger.exception("Could not %s the agent runner", "pause" if paused else "resume")
 
 
-def _mark_agents_done() -> None:
-    """The reset makes the demo's ready-made proposals itself: today's daily agent jobs count as done,
-    so the runner never makes them again."""
+def _seed_company_ids() -> list[int]:
+    with session_factory()() as db:
+        return list(db.scalars(select(Company.id).where(Company.slug.in_(seed.SEED_SLUGS))
+                               .order_by(Company.id)).all())
+
+
+def run_agents(ids: list[int]) -> dict[int, dict[str, str]]:
+    """The reset runs the real daily agents for the seed companies (owner 2026-11-19: the Deadline guard
+    proposes in the two fictional companies), through the runner's own path, while the runner is paused.
+    In the demo the Deadline guard writes standard wording only. A failed run is logged and shown on the
+    Agent suggestions page (its notes); it never fails the reset: the demo works without flags.
+    Returns {company id: {agent: run status}}."""
+    import app.agents.deadline_guard.agent  # noqa: F401  (registers it: this script never imports app.main)
+    from app.agents.core import runner
+    from app.agents.core.agents import daily_agents
+    key = f"demo-reset:{datetime.now(timezone.utc).isoformat(timespec='seconds')}"
+    out: dict[int, dict[str, str]] = {}
+    for company_id in ids:
+        for agent in daily_agents():
+            try:
+                status = runner.run_now(company_id, agent.name, "demo_reset", key)
+            except Exception:
+                logger.exception("The demo reset's %s run failed for company %s", agent.name, company_id)
+                status = "failed"
+            if status != "done":
+                logger.error("The demo reset's %s run for company %s ended %s", agent.name, company_id, status or "unrun")
+            out.setdefault(company_id, {})[agent.name] = status
+    return out
+
+
+def _agents_after_seed() -> None:
+    """Run today's agents for the seed companies, then count today's daily jobs as done, so the runner
+    never runs them a second time."""
     try:
         from app.agents.core import runner
-        with session_factory()() as db:
-            ids = list(db.scalars(select(Company.id).where(Company.slug.in_(seed.SEED_SLUGS))).all())
-        runner.mark_daily_done(ids, note="made by the demo reset")
+        ids = _seed_company_ids()
+        run_agents(ids)
+        runner.mark_daily_done(ids, note="run by the demo reset")
     except Exception:
-        logger.exception("Could not mark today's agent jobs as done")
+        logger.exception("Could not run or mark today's agent jobs")
 
 
 def reset_once() -> bool:
@@ -124,7 +154,7 @@ def reset_once() -> bool:
     try:
         ok = seed.main(["--reset"]) == 0
         if ok:
-            _mark_agents_done()
+            _agents_after_seed()
     except Exception:
         logger.exception("Demo reset failed")
         return False

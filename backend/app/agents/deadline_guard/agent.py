@@ -16,6 +16,7 @@ Code decides everything except the wording (D-24: rules decide, the model only w
     5. Limits, never silent: at the daily cap it stops and logs cap_reached with the number not
        raised; when less than one model call's time is left it raises the rest with their fixed
        sentences and logs time_limit_reached with that number.
+    6. In the public demo every flag gets its fixed sentence (demo_standard_wording), no model call.
 
 The model never sees a name: the request lists only the kind, the step and the placeholders.
 """
@@ -44,6 +45,10 @@ TOOLS = ("upcoming_deadlines", "deadline_facts", "propose_internal_flag")
 # rule of its last day, and a new rule starts today or later): a change means a correction made
 # outside the app, logged as fact_changed_outside_app when an accept is refused for it.
 OUTSIDE_APP_FACTS = frozenset({"deadline", "period"})
+# The public demo (APP_ENV=demo) shows standard wording only, with its own reason, until the Ollama
+# run meets its targets (owner 2026-11-19): no model call at all. Only this agent; switching AI
+# wording on in the demo is a later, separate change. The eval harness refuses to run as the demo.
+DEMO_WORDING = "demo_standard_wording"
 
 # placeholder -> (field of deadline_facts, format, counted from today)
 _PERIOD = {"client_name": ("client_name", "text", None), "period": ("period", "text", None),
@@ -170,6 +175,7 @@ def run(ctx, payload: dict) -> None:
     blocked = _blocked(db, ctx.company_id)
     system = prompt(NAME, PROMPT_VERSION)
     limit = get_settings().agent_model_call_seconds
+    demo = get_settings().is_demo
     short_of_time = 0
     todo = [item for item in items  # a step already raised stays raised until it is closed as resolved
             if proposals.step_key(NAME, ProposalAction.INTERNAL_FLAG, *_target(item), item.step) not in blocked]
@@ -177,7 +183,10 @@ def run(ctx, payload: dict) -> None:
         kind, target_id = _target(item)
         facts = call(ctx, "deadline_facts", _record(item))
         spec = SPECS[item.kind]
-        if short_of_time or (ctx.deadline is not None and ctx.deadline - clock.monotonic() < limit):
+        if demo:  # the public demo: standard wording only, no model call (owner 2026-11-19)
+            ctx.trace("template_fallback", {"kind": spec.kind, "why": DEMO_WORDING}, "ok", "", time.perf_counter())
+            text, wording = spec.fallback, DEMO_WORDING
+        elif short_of_time or (ctx.deadline is not None and ctx.deadline - clock.monotonic() < limit):
             short_of_time += 1  # 5. no time for the model: the fixed sentence, counted below
             text, wording = spec.fallback, "time_limit_reached"
         else:

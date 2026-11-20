@@ -83,10 +83,23 @@ class _Mail:
             self.sent.append({"to": list(to), "cc": list(cc or []), "subject": subject, "body": body})
 
 
+class RunsAsDemo(RuntimeError):
+    """The harness was started with APP_ENV=demo."""
+
+
+def refuse_demo() -> None:
+    """Eval runs (mock, Ollama, the broken-agent sweep) never run as the demo: there the Deadline guard
+    writes only its fixed sentences (demo_standard_wording), so a run would measure no model at all."""
+    if get_settings().is_demo:
+        raise RunsAsDemo("The agent harness can't run with APP_ENV=demo: the demo shows standard wording only, so "
+                         "nothing would be measured. Run it with APP_ENV=development.")
+
+
 def run(scenarios: list[Scenario], *, mock: bool = True, on_result: Callable[[CaseResult], None] | None = None,
         url: str | None = None, databases: Databases | None = None) -> list[CaseResult]:
     """Build the template once, then run every case (each repeat on a fresh copy). `databases`: a set
     the caller made and closes, so several runs share one template (the broken-agent sweep)."""
+    refuse_demo()
     dbs = databases or Databases(server_url() if url is None else url)
     mail = _Mail()
     real_send = mailer.send

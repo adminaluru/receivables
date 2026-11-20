@@ -13,6 +13,18 @@ docker run --rm --network container:hourwisely-app-1 -e E2E_PASSWORD -v "${PWD}/
 - `tests/smoke.spec.ts`: signs in with the production security headers, no CSP refusals, API docs off.
 - `tests/demo.spec.ts`: the demo script (`docs/demo-script.md`) step by step, plus the demo's rules
   (banner, owner-only sign-in, shared password, forms off).
+- `tests/agent-suggestions.spec.ts`: Work › Agent suggestions. The Tailspin PO flag (found by record)
+  sits in its client's group with the "Standard wording" label; the PO is extended, and accepting
+  the flag is refused with "No longer true: the PO end moved later" and the flag closed. Also: an
+  employee can't open the page or its API. **It changes the demo data**, so the plain run above
+  skips it. Run it with its script, which resets the demo before and after (even when the test
+  fails), from the repository root in Git Bash:
+
+  ```sh
+  E2E_PASSWORD='<DEMO_PASSWORD from deploy/compose.env>' sh e2e/run-agent-suggestions.sh
+  ```
+
+  On data that isn't freshly reset, the test refuses to start and says so.
 
 They sign in as the seed's owner (fictional data only). `E2E_PASSWORD` is required (the demo's
 password is never written in the code); `E2E_EMAIL` / `E2E_BASE_URL` override the defaults.

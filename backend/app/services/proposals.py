@@ -44,9 +44,10 @@ from app.agents.core import autonomy, checks, placeholders
 from app.agents.core.placeholders import Fact, PlaceholderError
 from app.errors import Conflict, InvalidInput, NotFound
 from app.models import (
-    AgentProposal, AuditAction, Company, Party, PartyContact, ProposalAction, ProposalStatus, RunStatus, User,
+    AgentProposal, AgentRun, AgentRunStep, AuditAction, Company, Party, PartyContact, ProposalAction, ProposalStatus,
+    PurchaseOrder, RunStatus, User,
 )
-from app.schemas import AgentProposalOut, ProposalAcceptIn, ProposalFactOut, ProposalRecipientOut, ProposalRejectIn
+from app.schemas import AgentNoteOut, AgentProposalOut, ProposalAcceptIn, ProposalFactOut, ProposalRecipientOut, ProposalRejectIn
 from app.services import audit, client_emails, contact_limits, daily_messages
 from app.services.policies import company_today
 from app.timeutil import as_utc
@@ -91,7 +92,8 @@ class ProposalDraft(BaseModel):
     step: str | None = Field(default=None, max_length=40, pattern=r"^[a-z0-9][a-z0-9_-]*$")
     # Why the text is the app's fixed sentence, not an AI draft ("" = the AI wrote it). Shown as
     # "standard wording" in the inbox, so rules-engine text is never presented as AI writing.
-    standard_wording: Literal["", "checks_failed_twice", "ai_limit_reached", "time_limit_reached", "no_ai_provider"] = ""
+    standard_wording: Literal["", "checks_failed_twice", "ai_limit_reached", "time_limit_reached", "no_ai_provider",
+                              "demo_standard_wording"] = ""
 
     @model_validator(mode="after")
     def _shape(self) -> "ProposalDraft":
@@ -507,8 +509,47 @@ def out(db: Session, p: AgentProposal) -> AgentProposalOut:
         expires_at=as_utc(p.expires_at) if p.expires_at else None, decided_at=as_utc(p.decided_at) if p.decided_at else None,
         decided_by_email=p.decided_by_email, decision_reason=p.decision_reason, edited=edited,
         applied_at=as_utc(p.applied_at) if p.applied_at else None, error=p.error, read_untrusted=p.read_untrusted,
-        standard_wording=p.standard_wording,
+        standard_wording=p.standard_wording, client_name=_client_name(db, p),
         sends_at=_sends_at(db, p))
+
+
+def _client_name(db: Session, p: AgentProposal) -> str:
+    """The client a proposal is about: its client, the client a flag is about (target "party"), or the
+    client a PO is for (target "po"). "" when there is none."""
+    party_id = p.party_id
+    if party_id is None and p.target_kind == "party":
+        party_id = p.target_id
+    elif party_id is None and p.target_kind == "po":
+        party_id = db.scalar(select(PurchaseOrder.party_id).where(PurchaseOrder.id == p.target_id))
+    if party_id is None:
+        return ""
+    return db.scalar(select(Party.name).where(Party.id == party_id)) or ""
+
+
+RUN_FAILED = "run_failed"  # a note kind, not an email kind
+
+
+def notes(db: Session, agent: str) -> list[AgentNoteOut]:
+    """What the inbox says above an agent's suggestions about today's runs (company time): flags not
+    raised at the daily cap, flags raised with the fixed sentence when time ran short, and the latest
+    run failing (e.g. the demo reset's run)."""
+    from app.tenancy import company_of
+    company_id = company_of(db)
+    since = _day_start(db, company_id, company_today(db, company_id))
+    today = list(db.scalars(select(AgentRun).where(AgentRun.agent == agent, AgentRun.started_at >= since)
+                            .order_by(AgentRun.started_at, AgentRun.id)).all())
+    out: list[AgentNoteOut] = []
+    if today:
+        steps = db.scalars(select(AgentRunStep).where(
+            AgentRunStep.run_id.in_([r.run_id for r in today]),
+            AgentRunStep.tool.in_(("cap_reached", "time_limit_reached"))).order_by(AgentRunStep.created_at)).all()
+        for s in steps:
+            count = int((s.input or {}).get("not_raised" if s.tool == "cap_reached" else "fixed_sentences") or 0)
+            out.append(AgentNoteOut(kind=s.tool, count=count, at=as_utc(s.created_at)))
+        last = today[-1]
+        if last.status == RunStatus.FAILED:
+            out.append(AgentNoteOut(kind=RUN_FAILED, at=as_utc(last.finished_at or last.started_at)))
+    return out
 
 
 def _sends_at(db: Session, p: AgentProposal) -> datetime | None:

@@ -110,6 +110,21 @@ def mark_daily_done(company_ids: list[int], note: str) -> int:
     return marked
 
 
+def run_now(company_id: int, agent: str, trigger: str, key: str) -> str:
+    """Queue one job and run it at once, through the same path as any job (switches, autonomy, the
+    run log, the time limit). For the demo reset, which runs while the runner is paused. Returns the
+    run's status, or "" when that key was already used."""
+    with session_factory()() as db:
+        if not queue(db, company_id, agent, trigger, key):
+            return ""
+        job = db.scalar(select(AgentJob).where(AgentJob.company_id == company_id, AgentJob.agent == agent,
+                                               AgentJob.key == key))
+        job.status, job.claimed_at, job.attempts = JobStatus.RUNNING, _now(), 1
+        db.commit()
+        job_id = job.id
+    return run_job(job_id)
+
+
 # ------------------------------------------------------------------ claiming and running
 def claim_next(now: datetime | None = None) -> int | None:
     """Claim the next due job; None when there is none. Safe with several app copies."""

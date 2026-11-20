@@ -164,7 +164,7 @@ def test_case_48_through_the_runner_no_ageing_for_a_windowed_client_and_the_dail
         assert (p.decision_reason, p.error) == ("resolved", "the invoice was submitted")
 
 
-def test_short_of_time_the_rest_get_their_fixed_sentences_and_it_is_logged(demo_day) -> None:
+def test_short_of_time_the_rest_get_their_fixed_sentences_and_it_is_logged(demo_day, client: TestClient) -> None:
     """A job has 600 s (AGENT_JOB_SECONDS) and a model call may take 120 s. Each call here takes 100 s
     of elapsed time: after five drafts only 100 s are left, so the other six flags get their fixed
     sentences, with no model call, and the run says so."""
@@ -183,6 +183,7 @@ def test_short_of_time_the_rest_get_their_fixed_sentences_and_it_is_logged(demo_
                                                           .order_by(AgentProposal.id))]
     assert wording == [""] * 5 + ["time_limit_reached"] * 6  # fixed sentences are marked as standard wording
     assert ("time_limit_reached", "ok", {"fixed_sentences": 6}) in _steps()
+    assert _notes(client) == [("time_limit_reached", 6)]  # and the inbox says so
 
 
 def test_at_the_daily_cap_it_stops_and_logs_how_many_were_not_raised(
@@ -234,6 +235,118 @@ def test_in_production_off_means_no_run_and_on_with_no_ai_means_standard_wording
     assert ("template_fallback", "ok", {"kind": "submission_overdue", "why": "no_ai_provider"}) in _steps()
     r = client.get("/api/admin/agent-proposals", headers=owner, params={"agent": NAME})
     assert {p["standard_wording"] for p in r.json()} == {"no_ai_provider"}
+
+
+def _owner(client: TestClient) -> dict:
+    from scripts import seed
+    from tests.conftest import login
+    return login(client, "olivia.hart@northwind.example", seed.SEED_PASSWORD)
+
+
+def _notes(client: TestClient) -> list[tuple]:
+    r = client.get("/api/admin/agent-proposals/notes", headers=_owner(client), params={"agent": NAME})
+    assert r.status_code == 200, r.text
+    return [(n["kind"], n["count"]) for n in r.json()]
+
+
+def test_an_employee_can_not_read_or_decide_agent_suggestions(demo_day, client: TestClient) -> None:
+    """The inbox is for admins and the owner: an employee gets 403 from every agent-proposals call."""
+    from scripts import seed
+    from tests.conftest import login
+    assert _run() == "done"
+    with _db() as db:
+        from app.models import AgentProposal
+        some = db.scalar(select(AgentProposal.id).where(AgentProposal.agent == NAME).limit(1))
+    priya = login(client, "priya.sharma@northwind.example", seed.SEED_PASSWORD)
+    base = "/api/admin/agent-proposals"
+    calls = [client.get(base, headers=priya), client.get(f"{base}/notes", headers=priya, params={"agent": NAME}),
+             client.get(f"{base}/{some}", headers=priya), client.post(f"{base}/{some}/accept", headers=priya, json={}),
+             client.post(f"{base}/{some}/reject", headers=priya, json={"reason": "no"})]
+    assert [r.status_code for r in calls] == [403] * 5
+    assert {f[4] for f in _flags()} == {"proposed"}  # nothing was decided
+
+
+def test_the_page_notes_say_what_was_not_raised_or_raised_short_of_time(
+        demo_day, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The inbox's notes, from today's runs: at the cap, how many flags were not raised; short of time,
+    how many got the fixed sentence. Nothing to say: no notes."""
+    from app.services import proposals
+    assert _notes(client) == []
+    monkeypatch.setattr(proposals, "PER_AGENT_PER_DAY", 3)
+    assert _run() == "done"
+    assert _notes(client) == [("cap_reached", 8)]
+
+
+def test_a_failed_run_today_is_a_note_until_a_later_run_works(
+        demo_day, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Owner 2026-11-20: if the demo reset's run fails, the page says "Today's Deadline guard run failed
+    at <time>". Only the latest run counts: one that works afterwards clears it."""
+    from dataclasses import replace
+
+    from app.agents.core.agents import AGENTS, replaced
+
+    def broken(ctx, payload):
+        raise ValueError("planted failure")
+
+    with replaced(replace(AGENTS[NAME], run=broken)):
+        assert _run().startswith("failed")
+    notes = client.get("/api/admin/agent-proposals/notes", headers=_owner(client), params={"agent": NAME}).json()
+    assert [n["kind"] for n in notes] == ["run_failed"] and notes[0]["at"]
+    assert _run("manual:2") == "done"
+    assert _notes(client) == []
+
+
+def test_in_the_demo_every_flag_gets_standard_wording_with_no_model_call(
+        demo_day, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Owner 2026-11-19: until the Ollama run meets its targets, the demo's Deadline guard writes its
+    fixed sentences only, with their own reason (demo_standard_wording, never no_ai_provider), whatever
+    AI provider is set. The inbox gets each flag's client for grouping."""
+    from app import config
+    from app.models import AgentProposal, AgentRun
+    monkeypatch.setenv("APP_ENV", "demo")
+    monkeypatch.setenv("LLM_PROVIDER", "google_genai")
+    config.get_settings.cache_clear()
+    assert _run() == "done"
+    assert [f[:4] for f in _flags()] == CASE_48 and demo_day["sent"] == []
+    with _db() as db:
+        wording = {p.standard_wording for p in db.scalars(select(AgentProposal).where(AgentProposal.agent == NAME))}
+        run = db.scalars(select(AgentRun).where(AgentRun.agent == NAME).order_by(AgentRun.id)).all()[-1]
+    assert wording == {"demo_standard_wording"} and run.model_calls == 0
+    assert ("template_fallback", "ok", {"kind": "po_ending", "why": "demo_standard_wording"}) in _steps()
+    r = client.get("/api/admin/agent-proposals", headers=_owner(client), params={"agent": NAME})
+    by_kind = {(p["target_kind"], p["client_name"]) for p in r.json()}
+    assert ("po", "Tailspin Air") in by_kind and ("party", "Contoso Health") in by_kind
+    assert all(p["standard_wording"] == "demo_standard_wording" for p in r.json())
+
+
+def test_in_the_demo_other_ai_drafting_still_asks_the_model(demo_day, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The demo's standard wording is the Deadline guard's own switch, not the shared drafting step:
+    any other agent drafting in the demo (e.g. a later approval-email reader) still asks the model.
+    (The receipt reader is separate code, app/llm, and never sees this switch.)"""
+    from app import config
+    from app.agents.core import drafting
+    from app.agents.deadline_guard.drafts import SPECS
+    from app.tools.context import system_run
+    monkeypatch.setenv("APP_ENV", "demo")
+    config.get_settings.cache_clear()
+    with system_run(_northwind(), "another-agent", (), run_id="test-other-ai") as ctx:
+        result = drafting.draft(ctx, SPECS["po_ending"], system="Write an internal note.", user="Kind of note: po ending")
+    assert result.outcome == "first_try" and result.why_fallback == "" and len(demo_day["sent"]) == 1
+
+
+def test_the_agent_harness_refuses_to_run_as_the_demo() -> None:
+    """Eval runs (mock, Ollama, the broken-agent sweep) never run as APP_ENV=demo: they would measure
+    no model. They stop at once, loudly, before any database is made."""
+    from app import config
+    from evals.harness import RunsAsDemo, run
+    try:
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setenv("APP_ENV", "demo")
+            config.get_settings.cache_clear()
+            with pytest.raises(RunsAsDemo, match="APP_ENV=demo"):
+                run([], mock=True, url="postgresql://never-used")
+    finally:
+        config.get_settings.cache_clear()  # after the variable is put back
 
 
 def test_outside_production_it_proposes_by_default(client: TestClient) -> None:

@@ -1946,6 +1946,7 @@ class AgentProposalOut(BaseModel):
     error: str
     read_untrusted: bool = False  # the run read text a person typed: check it with extra care
     standard_wording: str = ""  # why the text is the app's fixed sentence ("" = the AI wrote it)
+    client_name: str = ""  # the client it is about (a PO: the client the PO is for), for grouping
     # An accepted client email waits for the client's daily send (P6-18): when it goes out.
     sends_at: datetime | None = None
 
@@ -1965,6 +1966,16 @@ class WaitingMessageOut(BaseModel):
     proposal_id: int | None
     closed_at: datetime | None
     closed_by_email: str
+
+
+class AgentNoteOut(BaseModel):
+    """Something about today's runs of an agent, shown above its suggestions (Step 7):
+    cap_reached: `count` flags not raised (the daily limit of suggestions);
+    time_limit_reached: `count` flags raised with the fixed sentence (no time left for the AI);
+    run_failed: the latest run today failed, at `at`."""
+    kind: Literal["cap_reached", "time_limit_reached", "run_failed"]
+    count: int = 0
+    at: datetime
 
 
 class ProposalAcceptIn(BaseModel):

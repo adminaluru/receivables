@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.models import User
-from app.schemas import AgentProposalOut, ProposalAcceptIn, ProposalRejectIn
+from app.schemas import AgentNoteOut, AgentProposalOut,ProposalAcceptIn, ProposalRejectIn
 from app.security import require_admin
 from app.services import proposals
 
@@ -19,6 +19,13 @@ def list_proposals(status: str | None = None, agent: str | None = Query(default=
     """Newest first; `status` filters (proposed, accepted, edited, rejected, expired, failed, closed)
     and `agent` keeps one agent's."""
     return proposals.list_proposals(db, status, agent)
+
+
+@router.get("/notes", response_model=list[AgentNoteOut])
+def notes(agent: str = Query(max_length=40), db: Session = Depends(get_db)) -> list[AgentNoteOut]:
+    """About today's runs of `agent`: flags not raised at the daily cap, flags given the fixed sentence
+    when time ran short, and the latest run failing."""
+    return proposals.notes(db, agent)
 
 
 @router.get("/{proposal_id}", response_model=AgentProposalOut)

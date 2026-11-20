@@ -1481,7 +1481,10 @@ class ProposalAction:
 
 PROPOSAL_DEDUPE_WHERE = "status <> 'closed'"
 # Why a proposal's text is the app's fixed sentence, not an AI draft ("" = the AI wrote it; migration 0038).
-STANDARD_WORDING = ("checks_failed_twice", "ai_limit_reached", "time_limit_reached", "no_ai_provider")
+# demo_standard_wording (migration 0039): the Deadline guard in the public demo, which shows standard
+# wording only until the Ollama run meets its targets (owner 2026-11-19). Never counted against a model.
+STANDARD_WORDING = ("checks_failed_twice", "ai_limit_reached", "time_limit_reached", "no_ai_provider",
+                    "demo_standard_wording")
 
 
 class AgentProposal(CompanyOwned, Base):
