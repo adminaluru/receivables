@@ -600,7 +600,9 @@ what to flag (D-24), and the AI only words the flag.
   newest first, with the day each was raised; Accept, Edit then accept, Reject with a reason; refusals
   in plain words; the 20 most recent decisions. Notes from `GET /api/admin/agent-proposals/notes` say
   what today's run couldn't do: flags not raised at the cap, flags given the fixed sentence when time ran
-  short, and "Today's Deadline guard run failed at <time>" until a later run that day works.
+  short, and "Today's Deadline guard run failed at <time>" until a later run that day works. A fourth
+  note stays for 7 days after the latest one: how many accepts were refused because a fact the app
+  can't change was changed (`fact_changed_outside_app`, below).
 - **Browser test.** `e2e/tests/agent-suggestions.spec.ts` changes the demo data, so it runs only from
   `e2e/run-agent-suggestions.sh` (demo reset, the test, demo reset): see `e2e/README.md`.
 
@@ -676,9 +678,11 @@ are met, the public demo shows standard wording only.
   them (a past period's deadline follows the rule of its last day, and a new rule starts today or
   later). It means the data was corrected outside the app, for example directly in the database. **Look
   into every one**: find who changed what and why, because the app's history no longer explains that
-  record. There is no screen for it yet; the platform admin finds it in the run log (`agent_run_steps`
-  with tool `fact_changed_outside_app`, its proposal id in the input). Those rows are deleted after
-  `AGENT_TRACE_DAYS` (default 90), so look soon.
+  record. **Agent suggestions shows a note** with how many there were in the last 7 days and the latest
+  time. The details (which flag, which fact) are in the run log, for the platform admin
+  (`agent_run_steps` with tool `fact_changed_outside_app`, the proposal id and the changed facts in its
+  input). Those rows are deleted after `AGENT_TRACE_DAYS` (default 90), so look soon. Test:
+  `tests/test_deadlines.py::test_counts_are_current_when_viewed_and_only_stable_facts_refuse_an_accept`.
 
 ## Platform admin web sign-in (P7-06a, D-26)
 - **Where.** Only on `PLATFORM_HOST` (laptop: `admin.localhost`, production: e.g. `admin.hourwisely.com`).

@@ -65,6 +65,8 @@ function noteText(n: AgentNoteOut): string {
       return `${plural(n.count, 'flag', 'flags')} raised today with standard wording: the run ran short of time for the AI.`
     case 'run_failed':
       return `Today’s Deadline guard run failed at ${new Date(n.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}. The flags below may be out of date.`
+    case 'fact_changed_outside_app':
+      return `${plural(n.count, 'accept was', 'accepts were')} refused in the last 7 days because a deadline or period changed with no change in the app behind it (latest ${new Date(n.at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}). That means the data was corrected outside the app: look into each one. Your platform admin can find them in the run log.`
   }
 }
 

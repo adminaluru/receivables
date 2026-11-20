@@ -375,7 +375,7 @@ def _log_outside_app(actor: User, p: AgentProposal, changed: list[str]) -> None:
     run_id = f"accept-check-{uuid.uuid4().hex}"
     runs.start(p.company_id, run_id, p.agent, version=agent.version, trigger="accept_check", on_behalf_of_id=actor.id)
     runs.finish(p.company_id, run_id, RunStatus.DONE, steps=[{
-        "step": 1, "tool": "fact_changed_outside_app", "input": {"proposal_id": p.id, "changed": outside},
+        "step": 1, "tool": OUTSIDE_APP, "input": {"proposal_id": p.id, "changed": outside},
         "outcome": "refused", "error": f"{', '.join(outside)} changed with no change in the app behind it",
         "duration_ms": 0, "created_at": _now()}])
 
@@ -527,12 +527,15 @@ def _client_name(db: Session, p: AgentProposal) -> str:
 
 
 RUN_FAILED = "run_failed"  # a note kind, not an email kind
+OUTSIDE_APP = "fact_changed_outside_app"
+OUTSIDE_APP_NOTE_DAYS = 7  # no "seen" mark yet: the note stays for a week after the latest one
 
 
 def notes(db: Session, agent: str) -> list[AgentNoteOut]:
     """What the inbox says above an agent's suggestions about today's runs (company time): flags not
     raised at the daily cap, flags raised with the fixed sentence when time ran short, and the latest
-    run failing (e.g. the demo reset's run)."""
+    run failing (e.g. the demo reset's run). Also, for the last 7 days: accepts refused because a fact
+    the app can't change was changed (fact_changed_outside_app), to be looked into one by one."""
     from app.tenancy import company_of
     company_id = company_of(db)
     since = _day_start(db, company_id, company_today(db, company_id))
@@ -549,6 +552,11 @@ def notes(db: Session, agent: str) -> list[AgentNoteOut]:
         last = today[-1]
         if last.status == RunStatus.FAILED:
             out.append(AgentNoteOut(kind=RUN_FAILED, at=as_utc(last.finished_at or last.started_at)))
+    outside = db.scalars(select(AgentRunStep.created_at).join(AgentRun, AgentRun.run_id == AgentRunStep.run_id).where(
+        AgentRun.agent == agent, AgentRunStep.tool == OUTSIDE_APP,
+        AgentRunStep.created_at >= _now() - timedelta(days=OUTSIDE_APP_NOTE_DAYS))).all()
+    if outside:
+        out.append(AgentNoteOut(kind=OUTSIDE_APP, count=len(outside), at=max(as_utc(t) for t in outside)))
     return out
 
 

@@ -1652,7 +1652,7 @@ export interface AgentProposalOut {
 
 /** About today's runs of an agent, shown above its suggestions. */
 export interface AgentNoteOut {
-  kind: 'cap_reached' | 'time_limit_reached' | 'run_failed'
+  kind: 'cap_reached' | 'time_limit_reached' | 'run_failed' | 'fact_changed_outside_app'
   count: number
   at: string
 }

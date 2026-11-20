@@ -163,6 +163,13 @@ def test_counts_are_current_when_viewed_and_only_stable_facts_refuse_an_accept(
         [step] = db.scalars(select(AgentRunStep).where(AgentRunStep.run_id == run.run_id)).all()
         assert (run.agent, run.status, step.tool, step.input) == (
             GUARD, "done", "fact_changed_outside_app", {"proposal_id": second, "changed": ["deadline"]})
+    with session_factory()() as db:  # and the Agent suggestions page says so, for a week
+        scope_to_company(db, company_id)
+        assert [(n.kind, n.count) for n in proposals.notes(db, GUARD)] == [("fact_changed_outside_app", 1)]
+    demo_day.move_to(datetime(2026, 11, 27, 15, 0))
+    with session_factory()() as db:
+        scope_to_company(db, company_id)
+        assert proposals.notes(db, GUARD) == []
 
 
 # ------------------------------------------------------------------ counted facts and units (no database)

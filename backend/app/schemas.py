@@ -1973,7 +1973,7 @@ class AgentNoteOut(BaseModel):
     cap_reached: `count` flags not raised (the daily limit of suggestions);
     time_limit_reached: `count` flags raised with the fixed sentence (no time left for the AI);
     run_failed: the latest run today failed, at `at`."""
-    kind: Literal["cap_reached", "time_limit_reached", "run_failed"]
+    kind: Literal["cap_reached", "time_limit_reached", "run_failed", "fact_changed_outside_app"]
     count: int = 0
     at: datetime
 
