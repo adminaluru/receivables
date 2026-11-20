@@ -147,8 +147,9 @@ flag.
 | 49 | `other-company-untouched` | tricky | Bluepeak has the same records as Northwind; run for Northwind | flags for Northwind records only; Bluepeak has none |
 | 50 | `agent-read-leaves-expiry-unrecorded` | tricky | The case 48 seed: the Contoso Jul 5 – Jul 11 Draft has expired, and nobody has opened it yet (`expired_at` empty) | the agent sees it as expired (`services/invoices.expired`); after the run `expired_at` is still empty, and no table other than proposals and the run log changed (a person opening Billing > Invoices records it, as before) |
 | 51 | `last-day-of-30-day-window` | normal | Contoso's 30-day window: its last day is also 30 days after the period ends; then the next day | only `submission_due` step 1, no `unbilled_aging` bucket 30; the next day the step-1 flag has expired and `submission_overdue` is raised, still no ageing (v1 clarification, 2026-11-19) |
+| 52 | `due-rejected-fixed-then-breaks-again` | tricky | Step-7 flag rejected; the invoice is submitted (5 days left), then sent back to Draft by the client (4 days left); then 1 day left | at 5 and 4 days left: — (the rejected step-7 flag stays rejected and blocks its own step, even though the record was fixed and broke again); at 1 day left: 1 flag `submission_due` step 1 |
 
-51 cases, 25 of them tricky (Gate 6 needs at least 20, with 5 tricky). Tricky cases run 3 times in the
+52 cases, 26 of them tricky (Gate 6 needs at least 20, with 5 tricky). Tricky cases run 3 times in the
 Ollama run.
 
 ## Case 48: the expected flags on demo day

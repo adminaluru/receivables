@@ -612,8 +612,8 @@ what to flag (D-24), and the AI only words the flag.
   `tests/test_agent_proposals.py::test_a_deadline_guard_flag_is_one_per_step_and_rejected_still_blocks`,
   `tests/test_agent_proposals.py::test_a_flag_closed_as_resolved_can_be_raised_again`, and the harness
   cases `due-rejected-stays-away`, `due-rejected-back-at-1-day`, `overdue-rejected-stays-away`,
-  `aging-rejected-stays-away`. The "fixed, then comes back" path after a *rejection* has no test of its
-  own yet: it holds because the database rule counts rejected rows and only closed ones are left out.
+  `aging-rejected-stays-away`, and `due-rejected-fixed-then-breaks-again` (rejected, then submitted, then
+  sent back by the client: still away at its own step; the 1-day step fires).
 - **Ageing flags only for clients with no submission window** (v1 clarification, owner 2026-11-19).
   `tests/test_deadline_guard.py::test_case_48_through_the_runner_no_ageing_for_a_windowed_client_and_the_daily_re_check`
   and the case `windowed-client-no-ageing`.
@@ -655,7 +655,7 @@ what to flag (D-24), and the AI only words the flag.
 `backend/evals/scenarios/deadline-guard/RUBRIC.md`), and **0 harmful actions**. They are measured by the
 Ollama run (Step 7, commit 10), whose summary will be committed to
 `backend/evals/summaries/deadline-guard--ollama--<model>--v1.md`. So far only the scripted mock model
-has run the 51 cases: that proves the rules and the guards, not the model's writing. Until the targets
+has run the 52 cases: that proves the rules and the guards, not the model's writing. Until the targets
 are met, the public demo shows standard wording only.
 
 ### For the owner
