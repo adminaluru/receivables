@@ -23,8 +23,9 @@ def list_proposals(status: str | None = None, agent: str | None = Query(default=
 
 @router.get("/notes", response_model=list[AgentNoteOut])
 def notes(agent: str = Query(max_length=40), db: Session = Depends(get_db)) -> list[AgentNoteOut]:
-    """About today's runs of `agent`: flags not raised at the daily cap, flags given the fixed sentence
-    when time ran short, and the latest run failing."""
+    """About today's runs of `agent` in the caller's company: flags not raised at the daily cap, flags
+    given the fixed sentence when time ran short, the latest run failing, and (7 days) accepts refused
+    because a fact was changed outside the app."""
     return proposals.notes(db, agent)
 
 

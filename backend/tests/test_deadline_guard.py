@@ -296,6 +296,27 @@ def test_a_failed_run_today_is_a_note_until_a_later_run_works(
     assert _notes(client) == []
 
 
+def test_the_notes_are_only_the_companys_own(demo_day, client: TestClient) -> None:
+    """Company isolation for the notes (owner 2026-12-04). Notes carry no names, so the isolation
+    sweep's text check can't see a leak: this test checks it directly. Northwind's failed run is a note
+    for Northwind's owner and never for Bluepeak's, on the same agent and the same day."""
+    from dataclasses import replace
+
+    from app.agents.core.agents import AGENTS, replaced
+    from scripts import seed
+    from tests.conftest import login
+
+    def broken(ctx, payload):
+        raise ValueError("planted failure")
+
+    with replaced(replace(AGENTS[NAME], run=broken)):
+        assert _run().startswith("failed")
+    assert [n for n, _ in _notes(client)] == ["run_failed"]
+    bluepeak = login(client, "ethan.cole@bluepeak.example", seed.SEED_PASSWORD)
+    r = client.get("/api/admin/agent-proposals/notes", headers=bluepeak, params={"agent": NAME})
+    assert r.status_code == 200 and r.json() == []
+
+
 def test_in_the_demo_every_flag_gets_standard_wording_with_no_model_call(
         demo_day, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """Owner 2026-11-19: until the Ollama run meets its targets, the demo's Deadline guard writes its

@@ -34,7 +34,8 @@ LIST_ROUTES = {
     "/api/admin/purchase-orders", "/api/admin/client-approvals", "/api/admin/client-approvals/to-request",
     "/api/receipts/billing-options", "/api/admin/billable-expenses", "/api/admin/invoices",
     "/api/admin/invoices/to-build", "/api/company/billing", "/api/admin/payments", "/api/admin/aging/receivables",
-    "/api/admin/aging/unbilled", "/api/admin/agent-proposals", "/api/company/agents",
+    "/api/admin/aging/unbilled", "/api/admin/agent-proposals", "/api/admin/agent-proposals/notes",
+    "/api/company/agents",
 }
 # Routes that take another record's id in the BODY or QUERY (swept like path ids).
 BODY_OR_QUERY_ID = {("POST", "/api/admin/advances"), ("GET", "/api/admin/advances"),
@@ -296,7 +297,8 @@ def _bodies(w: World) -> dict[str, dict]:
 def _query(op: dict, w: World) -> dict[str, str]:
     """Valid values for the route's required query parameters (its ids are tested via the path)."""
     defaults = {"start": (w.today - timedelta(days=60)).isoformat(), "end": w.today.isoformat(),
-                "week_start": w.ids["week_start"], "day": w.today.isoformat(), "receipt_date": w.today.isoformat()}
+                "week_start": w.ids["week_start"], "day": w.today.isoformat(), "receipt_date": w.today.isoformat(),
+                "agent": "deadline-guard"}
     return {p["name"]: defaults[p["name"]] for p in op.get("parameters", []) if p["in"] == "query" and p.get("required")}
 
 
