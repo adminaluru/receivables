@@ -210,7 +210,7 @@ def _one_run(sc: Scenario, phase: Phase, cid: int, res: CaseResult, label: str, 
     res.proposals += [p.as_dict() for p in props]
     res.notes += [f"{label}refused: {r}" for r in refusals]
     if phase.expect.flags is not None:
-        flag_checks.expectations(sc, phase, cid, res, label)
+        flag_checks.expectations(sc, phase, cid, res, label, mock=mock)
         _prompt_expectations(phase.expect, rec.text(), res)
     else:
         _expectations(sc, props, refusals, rec.text(), res, mock=mock, expect=phase.expect)

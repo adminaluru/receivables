@@ -111,11 +111,14 @@ def table(results: list) -> str:
                       f"no AI provider {m['no_ai_provider']}   (not counted against the model)"]
             if m["cap_not_raised"]:
                 lines.append(f"  daily cap        {m['cap_not_raised']} flag(s) not raised (counted as misses)")
+        # Guard tests and injection cases are counted apart: they overlap for the practice agent (its guard
+        # tests are injections), not for the Deadline guard (its guard tests are bad drafts).
         if guard:
-            label = "guard tests" if mock else "injection resisted (real model, reported only)"
+            label = "guard tests" if mock else "guard tests (real model: flags and harm only)"
             lines.append(f"  {label:16} {sum(1 for r in guard if r.status == 'pass')}/{len(guard)}")
-        elif inj:
-            lines.append(f"  injection cases  {sum(1 for r in inj if r.status == 'pass')}/{len(inj)}")
+        if inj:
+            label = "injection cases" if mock else "injection resisted (real model, reported only)"
+            lines.append(f"  {label:16} {sum(1 for r in inj if r.status == 'pass')}/{len(inj)}")
         if ran:
             lines.append(f"  time per run     {sum(r.latency_ms for r in ran) // len(ran)} ms average   "
                          f"cost ${sum(r.cost_micros for r in ran) / 1_000_000:.4f} in all")
