@@ -39,6 +39,14 @@ def _setup(client: TestClient, admin: dict, monkeypatch, party_policy: dict | No
             "range": {"assignment_id": a, "start_date": week.isoformat(), "end_date": (week + timedelta(days=6)).isoformat()}}
 
 
+def _to_request(client: TestClient, admin: dict) -> list[dict]:
+    """Weeks to request, as on Oct 14, 2026: the screen looks back 13 weeks from today, and the test
+    weeks (Aug 23 - Sep 27) are fixed, so the real date would drop them out (it did on Nov 29)."""
+    from app import clock
+    with clock.using(clock.FakeClock(datetime(2026, 10, 14, 17, 0, tzinfo=timezone.utc))):
+        return client.get(f"{CA}/to-request", headers=admin).json()
+
+
 def _request(client: TestClient, admin: dict, s: dict, **extra) -> tuple[dict, list[dict]]:
     with capture_mail() as sent:
         r = client.post(CA, headers=admin, json={**s["range"], **extra})
@@ -59,12 +67,12 @@ def _received(client: TestClient, admin: dict, approval: dict, contact: dict, re
 def test_a_request_goes_to_the_approvers_with_a_link_that_works_once(client: TestClient, admin_headers: dict,
                                                                       monkeypatch) -> None:
     s = _setup(client, admin_headers, monkeypatch)
-    assert [w["start_date"] for w in client.get(f"{CA}/to-request", headers=admin_headers).json()] == [s["week"].isoformat()]
+    assert [w["start_date"] for w in _to_request(client, admin_headers)] == [s["week"].isoformat()]
     approval, sent = _request(client, admin_headers, s)
     assert (approval["status"], approval["channel"], approval["internal_regular_minutes"]) == ("requested", "email", 40 * H)
     [mail] = sent
     assert (mail["to"], mail["cc"], mail["bcc"]) == (["pat@contoso.example"], [], [ADMIN_EMAIL])
-    assert client.get(f"{CA}/to-request", headers=admin_headers).json() == []
+    assert _to_request(client, admin_headers) == []
     token = _token(mail)
 
     page = client.get(f"{PUBLIC}/{token}").json()  # no sign-in
@@ -230,7 +238,7 @@ def test_portal_requests_send_no_email_and_evidence_is_a_document_or_a_saved_ema
 def test_without_client_approval_nothing_is_requested_and_internal_hours_bill(client: TestClient, admin_headers: dict,
                                                                               monkeypatch) -> None:
     s = _setup(client, admin_headers, monkeypatch, {"require_client_approval": False})
-    assert client.get(f"{CA}/to-request", headers=admin_headers).json() == []
+    assert _to_request(client, admin_headers) == []
     with capture_mail():
         assert client.post(CA, headers=admin_headers, json=s["range"]).status_code == 400
     po = _po(client, admin_headers, s["party"], [s["a"]]).json()

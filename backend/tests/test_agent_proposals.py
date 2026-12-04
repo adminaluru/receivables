@@ -216,6 +216,8 @@ def _pin_clock(monkeypatch: pytest.MonkeyPatch, local_noon: str) -> datetime:
             return pinned if tz is None else pinned.astimezone(tz)
 
     monkeypatch.setattr(contact_limits, "datetime", _Pinned)
+    from app.services import client_emails  # a person's email is stamped here (_queue): same moment
+    monkeypatch.setattr(client_emails, "datetime", _Pinned)
     return pinned
 
 
