@@ -160,6 +160,10 @@ Each screen: board name · phase · roles · purpose · layout · behaviour · s
 - **Phase:** now: a simple home with real items waiting (timesheets to approve, receipts to review, recent activity). Phase 3: "At a glance" tiles. **Phase 6: the full agent inbox below.**
 - **Layout (Phase 6):** title "N decisions need you" + one line; **filter chips** with counts (All · Deadlines · Approvals · Invoices · Collections · POs); **proposal cards**; right column: **At a glance**, **Your agents** (status dot + one-line state each), **Handled without you** (one-line summary).
 - **Proposal card:** agent chip · urgency chip · amount (mono, right) → title (18 px / 800) → "why" panel with the **Rule:** line → optional dashed **Draft** panel → actions **Primary (ink) · Edit · Reject**.
+- **As built so far (Phase 6 Step 7):** the inbox is its own page, **Work › Agent suggestions**
+  (`/admin/agent-suggestions`): open flags by client or newest first, Accept · Edit · Reject (reason
+  required), a "Standard wording" label, notes on what today's run couldn't do, and the recent decisions.
+  The home-page inbox designed here is still to come.
 - **Behaviour:** Approve or Reject replaces the actions with a result line and an **Undo** button; counts and the title update; every decision is audited and feeds agent evaluation.
 - **States:** empty → "All clear. Nothing needs you."
 

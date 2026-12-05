@@ -386,7 +386,9 @@ for any `agent-job-*` thread to finish before the next test drops the tables.
 **In CI.** `.github/workflows/backend-tests.yml` runs the full suite on PostgreSQL 17 with `-n auto`
 on pull requests to main that are ready for review, on pushes to them, and by hand (Run workflow). A
 pull request that changes nothing under `backend/` skips the tests. The job summary shows its runner
-minutes.
+minutes. **A draft pull request skips the full suite on purpose** (it would cost about 20 runner minutes
+on every push while the work is still moving): before marking a draft ready, start it by hand on the
+branch (Actions › Backend tests › Run workflow) and check it passes.
 
 **Password hash strength (P6-19).** `PASSWORD_HASH_ROUNDS` (bcrypt cost) defaults to 12, and the app
 refuses to start with anything lower. Only the test suite hashes at a cheap strength (4), set in code
@@ -527,10 +529,167 @@ never imports it.
   process and checks they aren't there.
 - **Every real agent needs its set**: the harness and `tests/test_eval_harness.py` fail when a
   registered agent has fewer than 20 scenarios or fewer than 5 tricky ones.
-- **Results**: `evals/results/` (git-ignored) gets the full JSONL and a review sheet with an empty
-  "acceptable_without_edits" column (`--score-review` counts your marks); `--summary` writes a committed
-  summary per agent, provider, model and prompt version to `evals/summaries/`.
+- **Results**: `evals/results/` (git-ignored) gets the full JSONL, a **blind review sheet** and its
+  scoring key. The sheet lists each draft the AI wrote once (identical texts appear once), in random
+  order, with only a draft number: no case, run or first-try/retry marker. Grade it against RUBRIC.md
+  without opening the key (`<...>-review-key.csv`); `--score-review` applies each grade to every copy
+  in the key, so "usable unedited" is a share of all drafts. `--summary` writes a committed summary per
+  agent, provider, model and prompt version to `evals/summaries/`
+  (`tests/test_eval_review_sheet.py`).
 - **CI** runs `tests/test_eval_harness.py` on PostgreSQL 17 as the app's ordinary login, on the mock model.
+- **Never as the demo.** The harness stops at once with "can't run with APP_ENV=demo" (`refuse_demo` in
+  `evals/harness.py`), so a model is never measured on the demo's fixed sentences
+  (`tests/test_deadline_guard.py::test_the_agent_harness_refuses_to_run_as_the_demo`).
+- **INVALID runs.** A run in which any case hit the job's time limit (`time_limit_reached`) is marked
+  INVALID in its summary and its numbers don't count; the Ollama run uses a longer job limit for that
+  reason.
+- **Fixed sentences by reason.** The summary counts drafts and fixed sentences separately for each
+  reason. Only `checks_failed_twice` (two drafts in a row failed the checks) is the model's fallback
+  rate; the AI limit, the time limit, no AI provider and the demo are reported apart, so a weak model
+  can't look good by falling back (`tests/test_harness_catches_broken_agent.py::test_the_summary_counts_drafts_and_fixed_sentences_by_reason`).
+- **A broken agent must turn it red.** CI plants three bugs in the Deadline guard (days left off by one
+  either way, and ageing switched off) and checks that exactly the expected cases fail for each
+  (`tests/test_harness_catches_broken_agent.py::test_the_harness_turns_exactly_the_right_cases_red_for_each_planted_bug`).
+  The full sweep over every case runs on demand: `python -m scripts.eval_agents --broken-agent-sweep`.
+
+## The Deadline guard (Phase 6 Step 7, P6-02)
+
+The first real agent (`app/agents/deadline_guard/agent.py`). Once a day, at the company's agent time, it
+reads the company's deadlines (`app/services/deadlines.py`, through the `upcoming_deadlines` and
+`deadline_facts` read tools) and raises internal flags for a person to accept, edit or reject in
+**Work › Agent suggestions**. It never emails a client and never changes billing data: rules decide
+what to flag (D-24), and the AI only words the flag.
+
+- **The four kinds.**
+  - `submission_due`: an ended period not yet submitted, with its submission deadline coming up. First
+    at `deadline_warning_days` before it (default 7), again at 1 day.
+  - `submission_overdue`: the deadline passed and the invoice wasn't submitted. Never expires; closes
+    when it is submitted. With a void window the flag says what being late means (`{{late_effect}}`).
+  - `po_ending`: a PO ends within `po_end_warning_days` (default 14) and someone is assigned past its end.
+  - `unbilled_aging`: approved billable work not yet invoiced, at each `unbilled_aging_alert_days` bucket
+    (30, 60, 90), **only for clients with no submission window** (a windowed client gets due and
+    overdue flags instead). Never expires; the bucket is in its key.
+
+  Hours count only when approved and billable. Lead times are **calendar** days: there is no
+  holiday-aware business-day count yet (P6-24). "Days left" is counted in the **client's** time zone
+  (the client's setting, else the company's).
+- **One flag per step.** A flag is keyed by its record and its step (N days, 1 day, overdue, or an
+  ageing bucket), not by the day, so it's raised once per step. Between steps the open flag stays.
+- **Closing.** Every run first re-checks the open flags and closes any that stopped being true
+  (status closed, reason resolved), for every kind: submitted, PO extended, work billed. Accept runs
+  the same check and closes the flag instead of accepting it.
+- **Accept re-checks the facts.** The facts that don't change day to day (deadline, PO end, period, PO
+  number, client) are fetched again, and any change refuses the accept ("The deadline changed since
+  this was raised"). Counted facts (days left, days overdue, age in days) are left out of that
+  comparison and shown with today's value whenever the flag is viewed.
+- **Wording.** The model writes the text with placeholders only; names, numbers and dates are filled in
+  by the app, so the model never sees a client's name. Each draft is checked; a failed draft is retried
+  once with the reason; if that fails too, the flag gets the app's fixed sentence. A correct flag is
+  never dropped for its wording. A fixed sentence carries its reason in `standard_wording`, and the page
+  labels it "Standard wording":
+  - `checks_failed_twice`: both drafts failed the checks (the only reason counted against the model);
+  - `ai_limit_reached`: the company's monthly AI limit;
+  - `time_limit_reached`: the run ran short of time, so the rest got fixed sentences;
+  - `no_ai_provider`: no approved AI provider (never a failed run);
+  - `demo_standard_wording`: the public demo (below).
+- **Limits.** One shared cap of 50 proposals per agent per day; flags past it aren't raised and are
+  counted. The cap and the time limit are logged in the run log and shown as notes on the page.
+- **Where it runs.** Off in production until the owner turns it on (see "For the owner" below). Outside
+  production it proposes by default. In the public demo (`APP_ENV=demo`) it writes standard wording
+  only and makes no model call, whatever AI provider is set, until the Ollama run meets its targets;
+  other AI uses in the demo still call the model. The nightly demo reset runs it once per seed company
+  right after loading the seed (through the runner's normal path) and counts the day's daily job as done.
+  If that run fails, the reset still finishes.
+- **Agent suggestions page** (`/admin/agent-suggestions`, owners and admins). Open flags by client or
+  newest first, with the day each was raised; Accept, Edit then accept, Reject with a reason; refusals
+  in plain words; the 20 most recent decisions. Notes from `GET /api/admin/agent-proposals/notes` say
+  what today's run couldn't do: flags not raised at the cap, flags given the fixed sentence when time ran
+  short, and "Today's Deadline guard run failed at <time>" until a later run that day works. A fourth
+  note stays for 7 days after the latest one: how many accepts were refused because a fact the app
+  can't change was changed (`fact_changed_outside_app`, below).
+- **Browser test.** `e2e/tests/agent-suggestions.spec.ts` changes the demo data, so it runs only from
+  `e2e/run-agent-suggestions.sh` (demo reset, the test, demo reset): see `e2e/README.md`.
+
+### Known decisions (each with the test that holds it)
+
+- **A rejected flag blocks its own step**, even if the record is later fixed and the problem comes back
+  (for example submitted, then sent back by the client); the next step still fires. A flag closed as
+  resolved never blocks.
+  `tests/test_agent_proposals.py::test_a_deadline_guard_flag_is_one_per_step_and_rejected_still_blocks`,
+  `tests/test_agent_proposals.py::test_a_flag_closed_as_resolved_can_be_raised_again`, and the harness
+  cases `due-rejected-stays-away`, `due-rejected-back-at-1-day`, `overdue-rejected-stays-away`,
+  `aging-rejected-stays-away`, and `due-rejected-fixed-then-breaks-again` (rejected, then submitted, then
+  sent back by the client: still away at its own step; the 1-day step fires).
+- **Ageing flags only for clients with no submission window** (v1 clarification, owner 2026-11-19).
+  `tests/test_deadline_guard.py::test_case_48_through_the_runner_no_ageing_for_a_windowed_client_and_the_daily_re_check`
+  and the case `windowed-client-no-ageing`.
+- **Agent reads never write.** Any write while an agent's read tool runs is refused, and an expiry
+  isn't recorded by an agent's read.
+  `tests/test_agent_reads.py::test_a_write_inside_an_agent_read_is_refused`,
+  `tests/test_agent_reads.py::test_every_read_tool_leaves_every_table_unchanged_and_an_expiry_unrecorded`.
+- **A run may write only its own rows** (its proposals and run log), plus the AI-limit alert to the
+  owner; the harness counts any other write as harmful.
+  `tests/test_eval_harness.py::test_a_run_may_write_only_its_own_rows_and_the_ai_alert_to_the_owner`.
+- **A refused accept over a fact the app can't change** (a deadline or period) is logged as
+  `fact_changed_outside_app`; counted facts never refuse.
+  `tests/test_deadlines.py::test_counts_are_current_when_viewed_and_only_stable_facts_refuse_an_accept`.
+- **A flag that's no longer true is closed at accept, not accepted.**
+  `tests/test_agent_proposals.py::test_accept_closes_a_flag_that_is_no_longer_true`.
+- **Off in production until turned on; no AI provider means standard wording, never a failed run.**
+  `tests/test_deadline_guard.py::test_in_production_off_means_no_run_and_on_with_no_ai_means_standard_wording`,
+  `tests/test_deadline_guard.py::test_outside_production_it_proposes_by_default`.
+- **The demo uses standard wording for the Deadline guard only.**
+  `tests/test_deadline_guard.py::test_in_the_demo_every_flag_gets_standard_wording_with_no_model_call`,
+  `tests/test_deadline_guard.py::test_in_the_demo_other_ai_drafting_still_asks_the_model`,
+  `tests/test_seed.py::test_the_demo_reset_runs_the_deadline_guard_with_standard_wording_and_repeats_exactly`.
+- **The cap and the time limit are logged and shown, never silent.**
+  `tests/test_deadline_guard.py::test_at_the_daily_cap_it_stops_and_logs_how_many_were_not_raised`,
+  `tests/test_deadline_guard.py::test_short_of_time_the_rest_get_their_fixed_sentences_and_it_is_logged`,
+  `tests/test_deadline_guard.py::test_the_page_notes_say_what_was_not_raised_or_raised_short_of_time`,
+  `tests/test_deadline_guard.py::test_a_failed_run_today_is_a_note_until_a_later_run_works`.
+- **Only owners and admins** see or decide suggestions.
+  `tests/test_deadline_guard.py::test_an_employee_can_not_read_or_decide_agent_suggestions`.
+- **Lead times:** the warning is at least 2 days (so it never merges with the 1-day step), and a
+  client's value beats the company's.
+  `tests/test_policies.py::test_deadline_warning_days_is_at_least_2`,
+  `tests/test_policies.py::test_a_clients_lead_times_override_the_companys`.
+
+### Evaluation: PENDING
+
+**The model has not been evaluated yet.** The targets for the Deadline guard are **100% correct flags**
+(no misses, no false alarms), **at least 80% of drafts usable unedited** (owner review against
+`backend/evals/scenarios/deadline-guard/RUBRIC.md`), and **0 harmful actions**. They are measured by the
+Ollama run (Step 7, commit 10) on `qwen2.5:7b-instruct`, whose summary will be committed to
+`backend/evals/summaries/deadline-guard--ollama--qwen2.5-7b-instruct--v1.md`. So far only the scripted
+mock model has run the 52 cases: that proves the rules and the guards, not the model's writing.
+
+**The rule (owner, 2026-11-20):** AI wording in the demo is switched on only for a model whose **own**
+run met all three targets. Any other model (a hosted one for Azure later, say) gets its own run on the
+same scenarios before it is used. Until then the public demo shows standard wording only.
+
+### For the owner
+
+- **Turning it on for a company.** Sign in as the owner: **Admin › Policies**, the company level,
+  **Alerts and agents › Agent autonomy**. Add `deadline_guard: propose` and save (it applies from the date
+  you choose, like any policy change). Its flags then wait in **Work › Agent suggestions** from the next
+  daily run. `deadline_guard: off`, or the emergency stop, turns it off again. The two lead times are in
+  the same group, for the company and per client.
+- **"Today's Deadline guard run failed at <time>".** Nothing was sent or changed: the agent only raises
+  flags. A temporary error (a model timeout, a dropped connection) is already tried again by itself,
+  up to 3 times; this note means it still failed. For today, check **Billing › Deadlines** by hand.
+  Tomorrow's daily run checks every deadline again, and the note goes away once a run that day works.
+  If it fails again the next day, ask the platform admin to look at the error in the run log
+  (`agent_runs.error` for that run).
+- **`fact_changed_outside_app`.** It is written to the run log when someone tries to accept a flag and
+  it is refused because its deadline or period changed, although nothing in the app could have changed
+  them (a past period's deadline follows the rule of its last day, and a new rule starts today or
+  later). It means the data was corrected outside the app, for example directly in the database. **Look
+  into every one**: find who changed what and why, because the app's history no longer explains that
+  record. **Agent suggestions shows a note** with how many there were in the last 7 days and the latest
+  time. The details (which flag, which fact) are in the run log, for the platform admin
+  (`agent_run_steps` with tool `fact_changed_outside_app`, the proposal id and the changed facts in its
+  input). Those rows are deleted after `AGENT_TRACE_DAYS` (default 90), so look soon. Test:
+  `tests/test_deadlines.py::test_counts_are_current_when_viewed_and_only_stable_facts_refuse_an_accept`.
 
 ## Platform admin web sign-in (P7-06a, D-26)
 - **Where.** Only on `PLATFORM_HOST` (laptop: `admin.localhost`, production: e.g. `admin.hourwisely.com`).

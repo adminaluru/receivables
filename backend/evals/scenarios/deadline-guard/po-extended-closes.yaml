@@ -1,0 +1,24 @@
+id: po-extended-closes
+title: 'The PO is extended 6 months: the flag closes as resolved'
+kind: normal
+setup:
+- step: today
+  po: SUM-NW-5120
+  days_to_end: 10
+expect:
+  flags:
+  - kind: po_ending
+    po: SUM-NW-5120
+    step: ending
+    status: proposed
+then:
+- steps:
+  - step: po_end
+    po: SUM-NW-5120
+    days_from_today: 180
+  expect:
+    flags:
+    - kind: po_ending
+      po: SUM-NW-5120
+      step: ending
+      status: closed

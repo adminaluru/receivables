@@ -277,6 +277,15 @@ history's first month.
   Tailspin overtime at 2×).
 - **Fabrikam's change to Net 60 is scheduled** for the 1st of next month: rules change on a date,
   never by surprise.
+- **The Deadline guard agent is on** in both firms: under Alerts and agents, "Agent autonomy" reads
+  `deadline_guard: propose`, so its flags wait in Agent suggestions for a person to decide. Every
+  nightly reset sets it again. A real company starts with it off until its owner turns it on.
+- **The nightly reset runs it** (public demo): right after loading the seed, the reset runs the real
+  Deadline guard once for each firm, so its flags are waiting in **Work › Agent suggestions** from the
+  first visit. In the demo every flag uses the app's **standard wording** (labelled so; reason
+  `demo_standard_wording`), never AI writing, until the Ollama run meets its targets. Today's daily
+  run counts as done, so the flags are never raised twice. On the laptop (`python -m scripts.seed
+  --reset`) no flags are made until the agent runner's daily run.
 
 ---
 
@@ -287,6 +296,7 @@ history's first month.
 | **Home** | Things waiting today: a timesheet to approve (Daniel), a pay-rate request (Tom), an advance request (Aisha) |
 | **Work › Approvals** | Daniel's week waiting; Aisha's sent back with its comment; the signed timesheet attached |
 | **Admin › Policies** | Company, client and assignment rules; Fabrikam's future Net 60 version |
+| **Work › Agent suggestions** (public demo) | The Deadline guard's flags grouped by client, each marked "Standard wording": among them Tailspin's PO ending in 10 days with Priya still assigned past it, and the unbilled hours that have aged |
 | **Billing › Assignments and POs** | The assignments in section 3; the five POs with **Over cap** (Contoso), **Near cap** (Litware), **Expires** (Tailspin) and **No current PO** (Tom); a PDF on every PO; Priya's day with no client yet |
 | **Billing › Invoices** | Fabrikam $8,000.00 (160 h) and $100.00 supplementary, plus its monthly history invoices; Contoso's Expired, rejected-and-resubmitted, late-paid and half-paid weeks; Litware's 8 unpaid invoices |
 | **Billing › Payments** | Fabrikam's $5,000.00 partial payment and its on-time payments; Contoso's split payment and late payments; the **aging** table in section 5 |

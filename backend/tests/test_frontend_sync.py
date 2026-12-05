@@ -100,6 +100,10 @@ def _ts_fields(interface: str) -> set[str]:
     (schemas.ApprovalToRequestOut, "ApprovalToRequestOut"),
     (schemas.ApprovalEvidenceOut, "ApprovalEvidenceOut"),
     (schemas.PublicApprovalOut, "PublicApprovalOut"),
+    (schemas.AgentProposalOut, "AgentProposalOut"),
+    (schemas.ProposalFactOut, "ProposalFactOut"),
+    (schemas.ProposalRecipientOut, "ProposalRecipientOut"),
+    (schemas.AgentNoteOut, "AgentNoteOut"),
 ])
 def test_types_match_schemas(model, interface: str) -> None:
     assert _ts_fields(interface) == set(model.model_fields), interface

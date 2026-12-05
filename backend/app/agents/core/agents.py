@@ -6,7 +6,8 @@ tools it declares. Each one says its version, its prompt version (a file in app/
 The first real agent (Deadline guard) comes in Step 7; tests register made-up ones.
 """
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,15 @@ class AgentDef:
     prompt_version: str = ""
     daily: bool = False
     events: tuple[str, ...] = field(default_factory=tuple)
+    # (db, proposal) -> why its condition no longer holds, or None while it still does. Used when a
+    # person accepts one of this agent's proposals (services/proposals.accept) and by its own daily
+    # re-check: a proposal no longer true is closed as resolved, never carried out.
+    no_longer_true: Callable[[Any, Any], str | None] | None = None
+    # Facts of its proposals that the app itself can never change once a proposal exists: an accept
+    # refused because one changed is logged as fact_changed_outside_app (services/proposals.py).
+    outside_app_facts: frozenset[str] = frozenset()
+    # Off in production until the company's owner turns it on (agent_autonomy, agents/core/autonomy.py).
+    off_in_production: bool = False
 
 
 AGENTS: dict[str, AgentDef] = {}
@@ -44,6 +54,19 @@ def register(agent: AgentDef) -> AgentDef:
 
 def unregister(name: str) -> None:
     AGENTS.pop(name, None)
+
+
+@contextmanager
+def replaced(agent: AgentDef) -> Iterator[AgentDef]:
+    """Tests: `agent` stands in for a registered one of the same name, which is put back afterwards."""
+    saved = AGENTS.pop(agent.name, None)
+    register(agent)
+    try:
+        yield agent
+    finally:
+        AGENTS.pop(agent.name, None)
+        if saved is not None:
+            AGENTS[saved.name] = saved
 
 
 def daily_agents() -> list[AgentDef]:

@@ -97,6 +97,8 @@ Each field has a type, a default, and the levels where it may be set.
 | Field | Type and default | Levels |
 |---|---|---|
 | `unbilled_aging_alert_days` | list, default [30, 60, 90] | company |
+| **(Step 7)** `deadline_warning_days` | int, default 7, at least 2 (calendar days; the Deadline guard's first submission warning, a second comes 1 day before) | company, party |
+| **(Step 7)** `po_end_warning_days` | int, default 14 (calendar days before a PO ends, when someone is assigned past its end) | company, party |
 
 **Tax and currency**
 | Field | Type and default | Levels |
@@ -108,6 +110,7 @@ Each field has a type, a default, and the levels where it may be set.
 | Field | Type and default | Levels |
 |---|---|---|
 | **(v2)** a map of action → `suggest` \| `draft` \| `act`; the actions are defined in Phase 6 | default `suggest` | company |
+| **(as built, Step 7)** `agent_autonomy`: a map of action **or agent** (e.g. `internal_flag`, `deadline_guard`) → `off` \| `propose` \| `act`. A proposal gets the lower of its agent's and its action's levels. `act` only for internal flags and staff reminders, never in the demo. The Deadline guard is **off in production** until the owner sets it | not listed = `propose` (the Deadline guard: `off` in production) | company |
 
 **Fixed system rules** (not configurable):
 - An invoice is raised only after its period ends: earliest invoice date = period end + 1 day.

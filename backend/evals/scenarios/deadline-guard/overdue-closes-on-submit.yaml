@@ -1,0 +1,30 @@
+id: overdue-closes-on-submit
+title: The overdue flag closes once the invoice is submitted
+kind: normal
+setup:
+- step: today
+  client: Contoso Health
+  period: 2
+  days_left: -1
+expect:
+  flags:
+  - kind: submission_overdue
+    client: Contoso Health
+    period: 2
+    step: overdue
+    status: proposed
+then:
+- steps:
+  - step: invoice_status
+    client: Contoso Health
+    period: 2
+    status: submitted
+  - step: today
+    days: 1
+  expect:
+    flags:
+    - kind: submission_overdue
+      client: Contoso Health
+      period: 2
+      step: overdue
+      status: closed

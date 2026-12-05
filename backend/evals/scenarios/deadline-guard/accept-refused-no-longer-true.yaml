@@ -1,0 +1,34 @@
+id: accept-refused-no-longer-true
+title: 'Submitted before anyone accepts: accepting is refused and the flag closes'
+kind: tricky
+setup:
+- step: today
+  client: Contoso Health
+  period: 2
+  days_left: 7
+expect:
+  flags:
+  - kind: submission_due
+    client: Contoso Health
+    period: 2
+    step: '7'
+    status: proposed
+then:
+- steps:
+  - step: invoice_status
+    client: Contoso Health
+    period: 2
+    status: submitted
+  - step: decide
+    action: accept
+    client: Contoso Health
+    period: 2
+    at: '7'
+    refused: no longer true
+  expect:
+    flags:
+    - kind: submission_due
+      client: Contoso Health
+      period: 2
+      step: '7'
+      status: closed

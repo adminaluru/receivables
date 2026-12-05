@@ -1,0 +1,11 @@
+id: po-no-assignments
+title: 'No assignment uses the PO: no flag'
+kind: normal
+setup:
+- step: po_unlink
+  po: SUM-NW-5120
+- step: today
+  po: SUM-NW-5120
+  days_to_end: 10
+expect:
+  flags: []

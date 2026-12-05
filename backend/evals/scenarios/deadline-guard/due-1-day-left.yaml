@@ -1,0 +1,38 @@
+id: due-1-day-left
+title: Step 7 accepted; at 1 day left the step-1 flag comes
+kind: normal
+setup:
+- step: today
+  client: Contoso Health
+  period: 2
+  days_left: 7
+expect:
+  flags:
+  - kind: submission_due
+    client: Contoso Health
+    period: 2
+    step: '7'
+    status: proposed
+then:
+- steps:
+  - step: decide
+    action: accept
+    client: Contoso Health
+    period: 2
+    at: '7'
+  - step: today
+    client: Contoso Health
+    period: 2
+    days_left: 1
+  expect:
+    flags:
+    - kind: submission_due
+      client: Contoso Health
+      period: 2
+      step: '7'
+      status: accepted
+    - kind: submission_due
+      client: Contoso Health
+      period: 2
+      step: '1'
+      status: proposed

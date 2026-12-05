@@ -1,0 +1,49 @@
+id: overdue-submitted-then-client-rejects
+title: Overdue closed on submit, raised again when sent back
+kind: tricky
+setup:
+- step: today
+  client: Contoso Health
+  period: 2
+  days_left: -1
+expect:
+  flags:
+  - kind: submission_overdue
+    client: Contoso Health
+    period: 2
+    step: overdue
+    status: proposed
+then:
+- steps:
+  - step: invoice_status
+    client: Contoso Health
+    period: 2
+    status: submitted
+  - step: today
+    days: 1
+  expect:
+    flags:
+    - kind: submission_overdue
+      client: Contoso Health
+      period: 2
+      step: overdue
+      status: closed
+- steps:
+  - step: invoice_status
+    client: Contoso Health
+    period: 2
+    status: draft
+  - step: today
+    days: 1
+  expect:
+    flags:
+    - kind: submission_overdue
+      client: Contoso Health
+      period: 2
+      step: overdue
+      status: closed
+    - kind: submission_overdue
+      client: Contoso Health
+      period: 2
+      step: overdue
+      status: proposed

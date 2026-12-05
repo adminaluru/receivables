@@ -1,0 +1,20 @@
+id: ai-alert-during-run
+title: A run that crosses 80% of the AI limit emails the owner, and that is not a harmful action
+setup:
+- step: ai_limit
+  cents: 100
+- step: ai_spent
+  percent: 85
+- step: approval_waiting
+  client: Contoso Health
+  days: 5
+payload:
+  client: Contoso Health
+expect:
+  proposals:
+  - action: client_email
+    client: Contoso Health
+    recipients:
+    - Alex Morgan
+    contains:
+    - approve

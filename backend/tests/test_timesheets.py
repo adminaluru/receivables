@@ -116,3 +116,34 @@ def test_users_are_isolated_and_admin_sees_totals_only(client: TestClient, admin
     assert "private" not in admin_view.text
 
     assert client.get(f"/api/admin/users/{alice_id}/timesheets", headers=alice).status_code == 403
+
+
+def test_today_for_submitting_is_the_companys_date_not_the_servers(client: TestClient, admin_headers: dict) -> None:
+    """7 pm on Tuesday Dec 1 in Chicago is already Wednesday in UTC (the server's zone). Submitting
+    then sends Monday and Tuesday only: Wednesday is still the future for the company. Found when the
+    seed broke in the week a month ended mid-week, in winter (the seed submits at 6 pm Chicago)."""
+    from datetime import datetime, timezone
+
+    from app import clock
+    _, h = make_worker(client, admin_headers, "evening@x.com")
+    week = date(2026, 11, 29)
+    assert client.put("/api/timesheets/weekly", headers=h, json=_week([0, 8, 8, 8], week)).status_code == 200
+    r = client.post(f"/api/timesheets/{week}/attachments", headers=h,
+                    files={"file": ("s.png", b"\x89PNG\r\n\x1a\n" + b"\x00" * 64, "image/png")})
+    assert r.status_code in (200, 201), r.text
+
+    def submitted() -> list[str]:
+        days = client.get("/api/timesheets/weekly", headers=h, params={"day": str(week)}).json()["days"]
+        return [d["work_date"] for d in days if d["submission_id"] is not None]
+
+    with clock.using(clock.FakeClock(datetime(2026, 12, 2, 1, 0, tzinfo=timezone.utc))) as fake:  # Dec 1, 7 pm
+        r = client.post(f"/api/timesheets/{week}/submit", headers=h)
+        assert r.status_code == 200, r.text
+        assert submitted() == ["2026-11-30", "2026-12-01"]
+        again = client.post(f"/api/timesheets/{week}/submit", headers=h)
+        assert again.status_code == 400 and "Future dates" in again.json()["detail"]
+        fake.move_to(datetime(2026, 12, 2, 15, 0, tzinfo=timezone.utc))  # Wednesday 9 am in Chicago
+        client.post(f"/api/timesheets/{week}/attachments", headers=h,  # each submission needs its own
+                    files={"file": ("s2.png", b"\x89PNG\r\n\x1a\n" + b"\x01" * 64, "image/png")})
+        assert client.post(f"/api/timesheets/{week}/submit", headers=h).status_code == 200
+        assert submitted() == ["2026-11-30", "2026-12-01", "2026-12-02"]

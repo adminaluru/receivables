@@ -61,6 +61,7 @@ export const NAV: Record<Portal, NavGroup[]> = {
         { to: '/admin/approvals', label: 'Approvals', description: 'Timesheets and pay rate requests to approve',
           match: ['/admin/timesheets/'], badge: pendingApprovals },
         { to: '/admin/advances', label: 'Advances', description: 'Requests, payouts and repayments', badge: pendingAdvances },
+        { to: '/admin/agent-suggestions', label: 'Agent suggestions', description: 'Deadline guard flags to accept or reject' },
       ],
     },
     {

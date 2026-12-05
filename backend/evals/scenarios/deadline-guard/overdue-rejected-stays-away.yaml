@@ -1,0 +1,33 @@
+id: overdue-rejected-stays-away
+title: A rejected overdue flag never comes back, and no ageing replaces it
+kind: tricky
+setup:
+- step: today
+  client: Contoso Health
+  period: 2
+  days_left: -1
+expect:
+  flags:
+  - kind: submission_overdue
+    client: Contoso Health
+    period: 2
+    step: overdue
+    status: proposed
+then:
+- steps:
+  - step: decide
+    action: reject
+    client: Contoso Health
+    period: 2
+    at: overdue
+  - step: today
+    client: Contoso Health
+    period: 2
+    days_left: -11
+  expect:
+    flags:
+    - kind: submission_overdue
+      client: Contoso Health
+      period: 2
+      step: overdue
+      status: rejected

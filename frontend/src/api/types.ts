@@ -1597,3 +1597,62 @@ export interface BankDetailsIn {
   swift: string
   bank_address: string
 }
+
+// ---------------------------------------------------------------- agent suggestions (Phase 6 Step 7)
+export type ProposalStatusName = 'proposed' | 'accepted' | 'edited' | 'rejected' | 'expired' | 'failed' | 'closed'
+
+export interface ProposalRecipientOut {
+  contact_id: number
+  name: string
+  email: string
+}
+
+/** One placeholder: where its value comes from and what it reads as (counted ones: as of today). */
+export interface ProposalFactOut {
+  name: string
+  tool: string
+  path: string
+  format: string
+  value: unknown
+  shown_as: string
+}
+
+export interface AgentProposalOut {
+  id: number
+  run_id: string
+  agent: string
+  action: 'internal_flag' | 'client_email' | 'staff_reminder'
+  message_type: string
+  target_kind: string
+  target_id: number
+  party_id: number | null
+  recipients: ProposalRecipientOut[]
+  subject: string
+  body: string
+  draft_subject: string
+  draft_body: string
+  facts: ProposalFactOut[]
+  evidence: Record<string, unknown>[]
+  status: ProposalStatusName
+  proposed_at: string
+  expires_at: string | null
+  decided_at: string | null
+  decided_by_email: string
+  decision_reason: string
+  edited: boolean
+  applied_at: string | null
+  error: string
+  read_untrusted: boolean
+  /** Why the text is the app's fixed sentence ('' = the AI wrote it). */
+  standard_wording: string
+  /** The client it is about (a PO: the client the PO is for). */
+  client_name: string
+  sends_at: string | null
+}
+
+/** About today's runs of an agent, shown above its suggestions. */
+export interface AgentNoteOut {
+  kind: 'cap_reached' | 'time_limit_reached' | 'run_failed' | 'fact_changed_outside_app'
+  count: number
+  at: string
+}

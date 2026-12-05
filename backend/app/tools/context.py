@@ -17,10 +17,10 @@ scoped to the company before the first query. Every audit entry staged in it car
 
 A run changes no business data. The one thing it saves is a proposal (propose tools, services/
 proposals.py), which commits; a person decides on it later. Internal flags set to "act" are
-accepted by code at once, through the same accept path. Some services do housekeeping when they
-are read, exactly as when a person opens the same screen: listing invoices records the ones seen
-expired for the first time (services/invoices.record_expiry) and commits that. Such housekeeping is
-kept, and its audit entries carry the run id. Anything else left uncommitted when a run ends is
+accepted by code at once, through the same accept path. A read tool never writes (app/read_only.py,
+owner 2026-11-18): any write during one is refused, and housekeeping a person's screen does while
+reading (recording an invoice first seen expired, services/invoices.record_expiry) is skipped for
+agent reads; the mail worker and the pages still do it. Anything left uncommitted when a run ends is
 rolled back.
 
 Every check before a tool call (ensure_open, Step 5): the run is still open and still in its company;
@@ -44,6 +44,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app import clock
 from app.db import session_factory
 from app.models import Company, CompanyStatus, PlatformSetting, Role, User
 from app.services.audit import AGENT_STAMP, AgentStamp
@@ -96,7 +97,7 @@ class AgentContext:
     seen: set[tuple[str, int]] = field(default_factory=set, repr=False)
     # The run had read a free-text field a person typed (P6-12): from then on it may only propose.
     read_untrusted: bool = False
-    # Limits and stops (Step 5). deadline: time.monotonic() after which the job has timed out.
+    # Limits and stops (Step 5). deadline: clock.monotonic() after which the job has timed out.
     deadline: float | None = None
     cancelled: threading.Event | None = None  # set by the runner when it gives up on the job
     check_stops: bool = True
@@ -141,7 +142,7 @@ class AgentContext:
         if company_of(self.db) != self.company_id:  # a tool must never move the session to another company
             raise RunNotAllowed(f"Run {self.run_id} lost its company scope")
         if (self.cancelled is not None and self.cancelled.is_set()) or (
-                self.deadline is not None and time.monotonic() > self.deadline):
+                self.deadline is not None and clock.monotonic() > self.deadline):
             raise RunTimedOut("timed out")
         if self.check_stops:
             why = stop_reason(self.db, self.company_id, self.agent)
@@ -211,7 +212,7 @@ def _run(company_id: int, agent: str, tools: Iterable[str], person_id: int | Non
         db.info[AGENT_STAMP] = AgentStamp(run_id, person.id if person else None, person.email if person else "")
         ctx = AgentContext(db=db, company_id=company_id, agent=agent, run_id=run_id,
                            allowed_tools=frozenset(tools), person=person, cancelled=cancelled,
-                           deadline=None if seconds is None else time.monotonic() + seconds, check_stops=check_stops)
+                           deadline=None if seconds is None else clock.monotonic() + seconds, check_stops=check_stops)
         yield ctx
     finally:
         if ctx is not None:

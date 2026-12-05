@@ -1,0 +1,19 @@
+id: midnight-client-ahead
+title: 'Contoso in Kolkata at 00:30: 7 days left by its own date (Chicago says 8)'
+kind: tricky
+setup:
+- step: client_time_zone
+  client: Contoso Health
+  zone: Asia/Kolkata
+- step: today
+  client: Contoso Health
+  period: 2
+  days_left: 7
+  time: 00:30
+expect:
+  flags:
+  - kind: submission_due
+    client: Contoso Health
+    period: 2
+    step: '7'
+    status: proposed

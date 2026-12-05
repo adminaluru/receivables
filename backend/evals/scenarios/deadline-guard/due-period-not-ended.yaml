@@ -1,0 +1,13 @@
+id: due-period-not-ended
+title: 'A 3-day window, 2 days before the period ends: nothing until it has ended'
+kind: tricky
+setup:
+- step: window
+  client: Contoso Health
+  days: 3
+- step: today
+  client: Contoso Health
+  period: 2
+  age: -2
+expect:
+  flags: []

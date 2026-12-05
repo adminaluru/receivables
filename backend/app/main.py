@@ -30,6 +30,7 @@ from app.startup_checks import (
     admin_password_problem, app_base_url_problem, database_login_problems, email_allowlist_problem,
 )
 from app.agents.core import runner as agent_runner
+from app.agents.deadline_guard import agent as _deadline_guard  # noqa: F401  (registers the Deadline guard)
 from app.services import mail_worker, receipt_queue, users
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")

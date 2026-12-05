@@ -1,0 +1,14 @@
+id: midnight-client-behind
+title: 'Contoso in Los Angeles at 23:30: 8 days left by its own date (Chicago says 7)'
+kind: tricky
+setup:
+- step: client_time_zone
+  client: Contoso Health
+  zone: America/Los_Angeles
+- step: today
+  client: Contoso Health
+  period: 2
+  days_left: 8
+  time: '23:30'
+expect:
+  flags: []

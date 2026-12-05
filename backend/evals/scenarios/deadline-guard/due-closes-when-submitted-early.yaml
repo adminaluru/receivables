@@ -1,0 +1,32 @@
+id: due-closes-when-submitted-early
+title: 'Submitted with 3 days left: the step-7 flag closes as resolved'
+kind: normal
+setup:
+- step: today
+  client: Contoso Health
+  period: 2
+  days_left: 7
+expect:
+  flags:
+  - kind: submission_due
+    client: Contoso Health
+    period: 2
+    step: '7'
+    status: proposed
+then:
+- steps:
+  - step: invoice_status
+    client: Contoso Health
+    period: 2
+    status: submitted
+  - step: today
+    client: Contoso Health
+    period: 2
+    days_left: 3
+  expect:
+    flags:
+    - kind: submission_due
+      client: Contoso Health
+      period: 2
+      step: '7'
+      status: closed

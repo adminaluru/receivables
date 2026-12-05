@@ -1,0 +1,70 @@
+id: due-rejected-fixed-then-breaks-again
+title: 'A rejected step-7 flag stays away after the invoice is submitted and sent back; the 1-day step still fires'
+kind: tricky
+setup:
+- step: today
+  client: Contoso Health
+  period: 2
+  days_left: 7
+expect:
+  flags:
+  - kind: submission_due
+    client: Contoso Health
+    period: 2
+    step: '7'
+    status: proposed
+then:
+- steps:
+  - step: decide
+    action: reject
+    client: Contoso Health
+    period: 2
+    at: '7'
+  - step: invoice_status
+    client: Contoso Health
+    period: 2
+    status: submitted
+  - step: today
+    client: Contoso Health
+    period: 2
+    days_left: 5
+  expect:
+    flags:
+    - kind: submission_due
+      client: Contoso Health
+      period: 2
+      step: '7'
+      status: rejected
+- steps:
+  - step: invoice_status
+    client: Contoso Health
+    period: 2
+    status: draft
+  - step: today
+    client: Contoso Health
+    period: 2
+    days_left: 4
+  expect:
+    flags:
+    - kind: submission_due
+      client: Contoso Health
+      period: 2
+      step: '7'
+      status: rejected
+- steps:
+  - step: today
+    client: Contoso Health
+    period: 2
+    days_left: 1
+  expect:
+    flags:
+    - kind: submission_due
+      client: Contoso Health
+      period: 2
+      step: '7'
+      status: rejected
+    - kind: submission_due
+      client: Contoso Health
+      period: 2
+      step: '1'
+      status: proposed

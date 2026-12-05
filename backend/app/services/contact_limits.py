@@ -26,7 +26,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import email_kinds
+from app import clock, email_kinds
 from app.models import ClientEmail, Company, ContactMessage, MessageSource, Party, PartyContact
 
 PER_DAY = 1
@@ -86,7 +86,7 @@ def counts(db: Session, company_id: int, contact_ids: Iterable[int], now: dateti
     ids = sorted(set(contact_ids))
     if not ids:
         return []
-    now = now or datetime.now(timezone.utc)
+    now = now or clock.now()
     contacts = {c.id: c for c in db.scalars(select(PartyContact).where(PartyContact.id.in_(ids)))}
     zones: dict[int | None, ZoneInfo] = {}
     out = []
@@ -143,7 +143,7 @@ def record(db: Session, email: ClientEmail, source: str, proposal_id: int | None
     for c in reached:
         db.add(ContactMessage(company_id=email.company_id, contact_id=c.id, party_id=email.party_id,
                               client_email_id=email.id, proposal_id=proposal_id, category=category, source=source,
-                              sent_at=now or datetime.now(timezone.utc)))
+                              sent_at=now or clock.now()))
     return reached
 
 

@@ -42,6 +42,7 @@ from app.models import (
 from app.policy.engine import payment_due_date, submission_deadline
 from app.policy.periods import Period
 from app.policy.resolve import ResolvedPolicy, resolve_policy
+from app.read_only import reading
 from app.repositories.client_emails import ClientEmailRepository
 from app.repositories.companies import CompanyRepository
 from app.repositories.invoices import InvoiceRepository
@@ -98,8 +99,9 @@ def record_expiry(db: Session, invoice: Invoice, today: date) -> bool:
     """The first time an invoice is seen expired, record when: the start of the day after its
     deadline, in the company's time zone. Kept when the invoice is later voided or rebuilt, so the
     invoices lost to missed deadlines can be counted. Staged with a timeline event and an audit
-    entry; the caller commits. Returns whether it was recorded now."""
-    if invoice.expired_at is not None or not expired(db, invoice, today):
+    entry; the caller commits. Returns whether it was recorded now. Never during an agent's read
+    (app/read_only.py): agent reads don't write; the mail worker and the pages record it."""
+    if reading(db) or invoice.expired_at is not None or not expired(db, invoice, today):
         return False
     last = deadline(db, invoice)
     zone = ZoneInfo(_company(db, invoice.company_id).time_zone)

@@ -210,12 +210,13 @@ def _pin_clock(monkeypatch: pytest.MonkeyPatch, local_noon: str) -> datetime:
         zone = contact_limits._zone(db, _owner().company_id)
     pinned = datetime.fromisoformat(f"{local_noon}T12:00").replace(tzinfo=zone).astimezone(timezone.utc)
 
-    class _Pinned(datetime):
-        @classmethod
-        def now(cls, tz=None):  # noqa: ANN001, ANN206
-            return pinned if tz is None else pinned.astimezone(tz)
-
-    monkeypatch.setattr(contact_limits, "datetime", _Pinned)
+    # Only these two modules see the pinned moment (the rest of the app keeps the real date): the counts,
+    # and the stamp on a person's email (client_emails._queue), so both agree.
+    from app import clock
+    from app.services import client_emails
+    pinned_clock = clock.FakeClock(pinned)
+    monkeypatch.setattr(contact_limits, "clock", pinned_clock)
+    monkeypatch.setattr(client_emails, "clock", pinned_clock)
     return pinned
 
 
@@ -592,3 +593,209 @@ def test_the_agent_core_imports_no_ai_library() -> None:
     for path in [*(root / "agents" / "core").glob("*.py"), root / "services" / "proposals.py",
                  root / "services" / "contact_limits.py", root / "email_kinds.py"]:
         assert not banned.search(path.read_text(encoding="utf-8")), path.name
+
+
+# ------------------------------------------------------------------ lifecycle (Step 7: step keys, no expiry, closed)
+GUARD = "deadline-guard"
+
+
+def _flag(s: dict, *, agent: str = GUARD, **extra):
+    """A system run of `agent` that reads the clients and raises an internal flag about Contoso."""
+    from app.tools import REGISTRY, call, system_run
+    owner = _owner()
+    with system_run(owner.company_id, agent, REGISTRY) as ctx:
+        call(ctx, "list_clients")
+        return call(ctx, "propose_internal_flag", {"target_kind": "party", "target_id": s["party"],
+                                                   "text": "Contoso's invoice is due soon.", **extra})
+
+
+def _flag_refused(s: dict, match: str, **kw) -> None:
+    from app.services.proposals import ProposalRefused
+    with pytest.raises(ProposalRefused, match=match):
+        _flag(s, **kw)
+
+
+def _close(proposal_id: int, why: str = "the invoice was submitted") -> None:
+    from app.models import AgentProposal
+    from app.services import proposals
+    from app.tenancy import scope_to_company
+    with _db() as db:
+        scope_to_company(db, _owner().company_id)
+        assert proposals.close_resolved(db, db.get(AgentProposal, proposal_id), why)
+        db.commit()
+
+
+@pytest.fixture(autouse=True)
+def guard_check():
+    """A stand-in Deadline guard for every test here (the flags below use made-up steps), whose 'no
+    longer true' check a test switches on. The real agent is put back afterwards."""
+    import app.agents.deadline_guard.agent  # noqa: F401  (the real one first, so it is set aside, not doubled)
+    from app.agents.core.agents import AgentDef, replaced
+    state: dict = {"why": None}
+    with replaced(AgentDef(name=GUARD, version="test", tools=(), run=lambda ctx, payload: None,
+                           no_longer_true=lambda db, p: state["why"])):
+        yield state
+
+
+def test_a_deadline_guard_flag_is_one_per_step_and_rejected_still_blocks(client: TestClient, admin_headers: dict) -> None:
+    s = _setup(client, admin_headers)
+    seven = _flag(s, step="7")
+    _flag_refused(s, r"already raised at this step \(7\)", step="7")
+    assert _flag(s, step="1").status == "proposed"  # the next step is a new flag the same day
+    r = client.post(f"{PROPOSALS}/{seven.id}/reject", headers=admin_headers, json={"reason": "We know"})
+    assert r.status_code == 200
+    _flag_refused(s, "already raised at this step", step="7")  # rejected: never comes back at its own step
+
+
+def test_a_flag_closed_as_resolved_can_be_raised_again(client: TestClient, admin_headers: dict) -> None:
+    """Submitted, then the client sends the invoice back: the flag closed as resolved doesn't block a
+    new one at the same step (due and overdue alike)."""
+    from sqlalchemy.exc import IntegrityError
+
+    from app.models import AgentProposal
+    s = _setup(client, admin_headers)
+    for step in ("7", "overdue"):
+        first = _flag(s, step=step)
+        _close(first.id)
+        again = _flag(s, step=step)
+        assert again.status == "proposed" and again.id != first.id
+        _close(again.id)
+        assert _flag(s, step=step).status == "proposed"  # closed twice: still no block
+    with _db() as db:  # the database rule itself: open rows are unique, closed ones never count
+        row = db.scalar(select(AgentProposal).where(AgentProposal.status == "proposed"))
+        copy = {c.name: getattr(row, c.name) for c in AgentProposal.__table__.columns if c.name != "id"}
+        db.add(AgentProposal(**{**copy, "status": "closed", "decision_reason": "resolved"}))
+        db.flush()
+        db.add(AgentProposal(**copy))
+        with pytest.raises(IntegrityError):
+            db.flush()
+        db.rollback()
+    closed = client.get(PROPOSALS, headers=admin_headers, params={"status": "closed"}).json()
+    assert len(closed) == 4 and {(p["decision_reason"], p["decided_by_email"]) for p in closed} == {
+        ("resolved", f"agent:{GUARD}")}
+
+
+def test_only_the_deadline_guard_keys_by_step_and_emails_keep_the_day_key(client: TestClient, admin_headers: dict) -> None:
+    from pydantic import ValidationError
+
+    from app.models import AgentProposal
+    from app.services.policies import company_today
+    from app.services.proposals import ProposalDraft
+    s = _setup(client, admin_headers)
+    _flag_refused(s, "keys its proposals by day, not by step", agent="po-watcher", step="7")
+    email_draft = {"action": "client_email", "target_kind": "party", "target_id": 1, "party_id": 1,
+                   "message_type": "approval_request", "recipient_contact_ids": [1], "body": "Hello"}
+    for extra in ({"step": "7"}, {"expires": "never"}, {"expires": "at_deadline", "deadline": "2030-01-01T00:00:00Z"}):
+        with pytest.raises(ValidationError, match="keyed by day"):  # a client email can't opt out
+            ProposalDraft(**email_draft, **extra)
+    email, flag = _propose_email(s), _flag(s, agent="po-watcher")
+    _refused(s, "already made today")  # the daily client-email rule is unchanged
+    with _db() as db:
+        today = company_today(db, _owner().company_id).isoformat()
+        keys = {p.id: p.dedupe_key for p in db.scalars(select(AgentProposal))}
+    assert keys[email.id] == f"{AGENT}|client_email|party:{s['party']}|{s['pat']}|{today}"
+    assert keys[flag.id] == f"po-watcher|internal_flag|party:{s['party']}||{today}"
+    stepped = _flag(s, step="aging-30")
+    with _db() as db:
+        assert db.get(AgentProposal, stepped.id).dedupe_key == f"{GUARD}|internal_flag|party:{s['party']}||step:aging-30"
+
+
+def test_a_flag_can_expire_exactly_at_its_deadline_or_never(client: TestClient, admin_headers: dict) -> None:
+    from pydantic import ValidationError
+
+    from app.models import AgentProposal
+    s = _setup(client, admin_headers)
+    never = _flag(s, step="overdue", expires="never")
+    assert never.expires_at is None
+    with _db() as db:  # stored empty: not 7 days and then cleared
+        assert db.get(AgentProposal, never.id).expires_at is None
+    far = datetime.now(timezone.utc) + timedelta(days=20)
+    at = _flag(s, step="7", expires="at_deadline", deadline=far.isoformat())
+    assert abs(at.expires_at - far) < timedelta(seconds=1)  # not capped at 7 days
+    _flag_refused(s, "deadline has already passed", step="1", expires="at_deadline",
+                  deadline=(datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat())
+    with pytest.raises(ValidationError, match="needs a deadline"):
+        _flag(s, step="1", expires="at_deadline")
+    with pytest.raises(ValidationError, match="never expires has no deadline"):
+        _flag(s, step="1", expires="never", deadline=far.isoformat())
+    with _db() as db:  # a week on, the one with no expiry is still open; the listing expires nothing
+        db.execute(update(AgentProposal).values(proposed_at=datetime.now(timezone.utc) - timedelta(days=8)))
+        db.commit()
+    listed = {p["id"]: p for p in client.get(PROPOSALS, headers=admin_headers).json()}
+    assert listed[never.id]["status"] == "proposed" and listed[never.id]["expires_at"] is None
+    assert client.post(f"{PROPOSALS}/{never.id}/accept", headers=admin_headers, json={}).json()["status"] == "accepted"
+
+
+def test_accept_closes_a_flag_that_is_no_longer_true(client: TestClient, admin_headers: dict, guard_check: dict) -> None:
+    from app.models import AuditEntry
+    s = _setup(client, admin_headers)
+    p = _flag(s, step="7")
+    guard_check["why"] = "the invoice was submitted"
+    r = client.post(f"{PROPOSALS}/{p.id}/accept", headers=admin_headers, json={})
+    assert r.status_code == 409 and "no longer true (the invoice was submitted)" in r.text
+    after = client.get(f"{PROPOSALS}/{p.id}", headers=admin_headers).json()
+    assert (after["status"], after["decision_reason"], after["error"], after["applied_at"]) == (
+        "closed", "resolved", "the invoice was submitted", None)
+    with _db() as db:
+        assert db.scalar(select(AuditEntry).where(AuditEntry.action == "agent_flag_raised")) is None
+    guard_check["why"] = None  # still true: accepted as usual
+    q = _flag(s, step="1")
+    assert client.post(f"{PROPOSALS}/{q.id}/accept", headers=admin_headers, json={}).json()["status"] == "accepted"
+
+
+def test_the_list_filters_by_agent_and_status(client: TestClient, admin_headers: dict) -> None:
+    s = _setup(client, admin_headers)
+    mine, other = _flag(s, step="7"), _flag(s, agent="po-watcher")
+    _close(mine.id)
+    by_agent = client.get(PROPOSALS, headers=admin_headers, params={"agent": GUARD}).json()
+    assert [p["id"] for p in by_agent] == [mine.id]
+    both = client.get(PROPOSALS, headers=admin_headers, params={"agent": "po-watcher", "status": "proposed"}).json()
+    assert [p["id"] for p in both] == [other.id]
+    assert client.get(PROPOSALS, headers=admin_headers, params={"agent": GUARD, "status": "proposed"}).json() == []
+    assert client.get(PROPOSALS, headers=admin_headers, params={"status": "nope"}).status_code == 400
+
+
+def test_the_daily_cap_raises_its_own_refusal(client: TestClient, admin_headers: dict, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services import proposals
+    s = _setup(client, admin_headers)
+    monkeypatch.setattr(proposals, "PER_AGENT_PER_DAY", 1)
+    _flag(s, step="7")
+    with pytest.raises(proposals.CapReached, match="already made 1 proposals today"):
+        _flag(s, step="1")
+
+
+def test_migration_0037_downgrades_closed_and_never_expiring_flags(client: TestClient, admin_headers: dict) -> None:
+    from alembic import command
+    from app import db
+    from app.migrations import _config
+    s = _setup(client, admin_headers)
+    first = _flag(s, step="7")
+    _close(first.id)
+    second = _flag(s, step="7")
+    _close(second.id)  # two closed rows with the same key: the old one-per-key rule must still hold after
+    never = _flag(s, step="overdue", expires="never")
+    decided = _flag(s, step="aging-30", expires="never")
+    assert client.post(f"{PROPOSALS}/{decided.id}/reject", headers=admin_headers, json={"reason": "No"}).status_code == 200
+
+    def rows(conn):
+        if conn.dialect.name == "postgresql":
+            conn.execute(text("SELECT set_config('app.system', 'on', true)"))
+        found = conn.execute(text("SELECT id, status, dedupe_key, expires_at, proposed_at, decided_at "
+                                  "FROM agent_proposals")).all()
+        return {r[0]: r for r in found}
+
+    with db.admin_engine() as engine:
+        with engine.begin() as conn:
+            command.downgrade(_config(conn), "0036")
+        with engine.begin() as conn:
+            down = rows(conn)
+        with engine.begin() as conn:
+            command.upgrade(_config(conn), "head")
+        with engine.begin() as conn:
+            up = rows(conn)
+    for pid in (first.id, second.id):
+        assert down[pid][1] == "expired" and down[pid][2].endswith(f"|closed:{pid}")
+    assert down[never.id][1] == "proposed" and down[never.id][3] is not None  # proposal time + 7 days
+    assert down[decided.id][1] == "rejected" and down[decided.id][3] == down[decided.id][5]  # its decision time
+    assert up == down  # upgrading again changes no row
+    assert _flag(s, step="1").status == "proposed"  # and the new rules are back

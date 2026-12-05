@@ -521,10 +521,14 @@ def submit_week(db: Session, user_id: int, week_start: date) -> TimesheetWeek:
     """Submit every day up to today logged since the last submission, with the screenshots
     attached so far. Future days can be logged but never submitted: they stay as drafts until
     their date arrives. Hours, rates and pay are frozen for the admin. A second call with
-    nothing new is rejected."""
+    nothing new is rejected. "Today" is the company's date (its time zone), never the server's: on a
+    server in UTC, an evening in Chicago is already tomorrow."""
     _require_sunday(week_start)
     repo = TimesheetRepository(db)
-    today = date.today()
+    user = UserRepository(db).get(user_id)
+    if user is None:
+        raise NotFound("User not found")
+    today = company_today(db, user.company_id)
     unsubmitted = [e for e in repo.list_for_week(user_id, week_start) if e.submission_id is None]
     pending_entries = [e for e in unsubmitted if e.work_date <= today]
     if not pending_entries:

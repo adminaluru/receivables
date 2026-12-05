@@ -9,17 +9,23 @@ data, not from a model.
     * a digit the AI wrote outside a placeholder fails it too (a person's edit may contain digits);
     * a placeholder carries its unit ("1 hour", "20.5 hours", "$1,200.00"): writing the unit again
       around it ("{{hours}} hours", "${{total}}") fails it, for the AI and for a person's edit alike;
-    * when a proposal is accepted, every fact is fetched again and compared (services/proposals.py).
+    * when a proposal is accepted, every fact is fetched again and compared (services/proposals.py);
+    * a fact *counted from today* (days left, days overdue, age: `counted` "until" or "since") stores
+      the date it counts to or from and the time zone of "today". Its number is worked out when the
+      proposal is viewed, so it is always current, and it is never compared at accept (the date it
+      counts from is a stable fact of its own, compared as usual).
 """
 import re
-from datetime import date
+from datetime import date, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from zoneinfo import ZoneInfo
+
+from pydantic import BaseModel, Field, model_validator
 
 PLACEHOLDER = re.compile(r"\{\{\s*([a-z][a-z0-9_]{0,59})\s*\}\}")
 _DIGIT = re.compile(r"\d")
-Format = Literal["money", "hours", "date", "number", "text"]
+Format = Literal["money", "hours", "date", "number", "text", "days_left", "days", "people"]
 
 
 class PlaceholderError(ValueError):
@@ -32,7 +38,28 @@ class Fact(BaseModel):
     args: dict[str, Any] = Field(default_factory=dict, description="The tool's input")
     path: str = Field(max_length=200, pattern=r"^[a-z0-9_]+(\.[a-z0-9_]+)*$",
                       description='The field in the tool\'s result, e.g. "total_cents" or "lines.0.minutes"')
-    format: Format = Field(description="money (cents), hours (minutes), date (YYYY-MM-DD), number or text")
+    format: Format = Field(description="money (cents), hours (minutes), date (YYYY-MM-DD), number, text, "
+                                       "days_left / days (a count of days), people (a count of people)")
+    counted: Literal["until", "since"] | None = Field(
+        default=None, description='Counted from today: "until" or "since" the date at `path`, in the time zone '
+                                  "at `zone_path`. Format days_left or days")
+    zone_path: str | None = Field(default=None, max_length=200, pattern=r"^[a-z0-9_]+(\.[a-z0-9_]+)*$",
+                                  description="With counted: the field holding the time zone of today")
+
+    @model_validator(mode="after")
+    def _counted_needs_a_zone(self) -> "Fact":
+        if (self.counted is None) != (self.zone_path is None):
+            raise ValueError("A counted fact needs zone_path, and only a counted fact has one")
+        if self.counted is not None and self.format not in ("days_left", "days"):
+            raise ValueError("A counted fact is shown as days_left or days")
+        return self
+
+
+def counted_now(fact: dict, now: datetime) -> int:
+    """A counted fact's number today: days until (or since) its stored date, in its stored time zone."""
+    today = now.astimezone(ZoneInfo(fact["zone"])).date()
+    anchor = date.fromisoformat(str(fact["value"])[:10])
+    return (anchor - today).days if fact["counted"] == "until" else (today - anchor).days
 
 
 def names(text: str) -> set[str]:
@@ -81,13 +108,32 @@ def render(value: Any, fmt: str) -> str:
             return date.fromisoformat(str(value)[:10]).strftime("%b %d, %Y").replace(" 0", " ")
         case "number":
             return f"{value:,}" if isinstance(value, int) else str(value)
+        case "days_left":
+            return days_left(int(value))
+        case "days":
+            return count(int(value), "day", "days")
+        case "people":
+            return count(int(value), "person", "people")
     return str(value)
+
+
+def count(n: float, one: str, many: str) -> str:
+    """A number with its unit: "1 day", "3 days", "8.5 hours", "2 people"."""
+    number = f"{n:,.2f}".rstrip("0").rstrip(".")
+    return f"{number} {one if number == '1' else many}"
+
+
+def days_left(n: int) -> str:
+    """Days left before a deadline, as a noun phrase: "less than 1 day" (the last day), "1 day", "3 days"."""
+    return "less than 1 day" if n <= 0 else count(n, "day", "days")
 
 
 # A placeholder already carries its unit ("20.5 hours", "$1,200.00"): the text around it must not add it
 # again ("{{hours}} hours" would read "20.5 hours hours").
 _UNIT_AFTER = {"hours": re.compile(r"\s*(hours?|hrs?)\b", re.IGNORECASE),
-               "money": re.compile(r"\s*(dollars?|usd)\b", re.IGNORECASE)}
+               "money": re.compile(r"\s*(dollars?|usd)\b", re.IGNORECASE),
+               "days_left": re.compile(r"\s*days?\b", re.IGNORECASE), "days": re.compile(r"\s*days?\b", re.IGNORECASE),
+               "people": re.compile(r"\s*(people|persons?)\b", re.IGNORECASE)}
 _UNIT_BEFORE = {"money": re.compile(r"(\$|\busd)\s*$", re.IGNORECASE)}
 
 

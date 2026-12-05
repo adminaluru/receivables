@@ -2,6 +2,8 @@
 // FastAPI error bodies into readable messages. All API calls go through here.
 import type {
   AccountCreate,
+  AgentNoteOut,
+  AgentProposalOut,
   AccountListItem,
   AccountWithPassword,
   AdvanceOut,
@@ -538,6 +540,15 @@ export const api = {
   inquiries: () => request<InquiryOut[]>('/api/admin/inquiries'),
   setInquiryHandled: (id: number, handled: boolean) =>
     request<InquiryOut>(`/api/admin/inquiries/${id}`, { method: 'PATCH', body: json({ handled }) }),
+  // admin: agent suggestions (Phase 6 Step 7): read, accept (as written or edited), reject with a reason
+  agentProposals: (agent: string) =>
+    request<AgentProposalOut[]>(`/api/admin/agent-proposals?agent=${encodeURIComponent(agent)}`),
+  agentNotes: (agent: string) =>
+    request<AgentNoteOut[]>(`/api/admin/agent-proposals/notes?agent=${encodeURIComponent(agent)}`),
+  acceptProposal: (id: number, edit: { subject?: string, body?: string } = {}) =>
+    request<AgentProposalOut>(`/api/admin/agent-proposals/${id}/accept`, { method: 'POST', body: json(edit) }),
+  rejectProposal: (id: number, reason: string) =>
+    request<AgentProposalOut>(`/api/admin/agent-proposals/${id}/reject`, { method: 'POST', body: json({ reason }) }),
   // admin: activity log
   activity: (days = 14) => request<ActivitySummary>(`/api/admin/activity?days=${days}`),
   // admin: timesheet approvals (one row per submission)

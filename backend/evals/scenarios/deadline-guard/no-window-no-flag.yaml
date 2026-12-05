@@ -1,0 +1,10 @@
+id: no-window-no-flag
+title: 'Fabrikam has no submission window: 20 days after a period, no flag'
+kind: normal
+setup:
+- step: today
+  client: Fabrikam Logistics
+  period: 1
+  age: 20
+expect:
+  flags: []

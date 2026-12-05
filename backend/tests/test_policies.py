@@ -195,12 +195,41 @@ def test_fields_are_set_only_at_their_levels(client: TestClient, admin_headers: 
 
 def test_the_registry_describes_every_field(client: TestClient, admin_headers: dict) -> None:
     fields = {f["name"]: f for f in client.get(f"{BASE}/fields", headers=admin_headers).json()}
-    assert len(fields) == 36
+    assert len(fields) == 38
     assert fields["escalation_after_days"]["default"] == 2 and fields["escalation_after_days"]["levels"] == ["company", "party"]
     assert fields["authorised_approvers"]["retired"] and not fields["payment_terms_days"]["retired"]
     assert fields["overtime_multiplier"]["levels"] == ["party", "assignment"]
     assert fields["unbilled_aging_alert_days"]["default"] == [30, 60, 90]
     assert fields["submission_window_days"]["nullable"] is True
+    assert fields["deadline_warning_days"]["default"] == 7 and fields["po_end_warning_days"]["default"] == 14
+    for name in ("deadline_warning_days", "po_end_warning_days"):
+        assert fields[name]["levels"] == ["company", "party"] and fields[name]["group"] == "alerts_agents"
+
+
+# ---------------------------------------------------------------- Deadline guard lead times (Step 7)
+@pytest.mark.parametrize(("changes", "ok"), [
+    ({"deadline_warning_days": 2}, True),
+    ({"deadline_warning_days": 1}, False),   # would merge with the 1-day step
+    ({"deadline_warning_days": 0}, False),
+    ({"po_end_warning_days": 1}, True),
+    ({"po_end_warning_days": 0}, False),
+])
+def test_deadline_warning_days_is_at_least_2(client: TestClient, admin_headers: dict, changes: dict, ok: bool) -> None:
+    party = _party(client, admin_headers, "Contoso")
+    for path in ("company", f"parties/{party['id']}"):
+        r = _save(client, admin_headers, path, "2026-01-01", changes)
+        assert (r.status_code == 201) is ok, r.text
+
+
+def test_a_clients_lead_times_override_the_companys(client: TestClient, admin_headers: dict) -> None:
+    contoso, fabrikam = _party(client, admin_headers, "Contoso"), _party(client, admin_headers, "Fabrikam")
+    _ok(_save(client, admin_headers, "company", "2026-01-01", {"deadline_warning_days": 10}))
+    _ok(_save(client, admin_headers, f"parties/{contoso['id']}", "2026-01-01",
+              {"deadline_warning_days": 3, "po_end_warning_days": 30}))
+    mine = _values(_get(client, admin_headers, f"parties/{contoso['id']}"))
+    assert mine["deadline_warning_days"] == (3, "party") and mine["po_end_warning_days"] == (30, "party")
+    other = _values(_get(client, admin_headers, f"parties/{fabrikam['id']}"))
+    assert other["deadline_warning_days"] == (10, "company") and other["po_end_warning_days"] == (14, "default")
 
 
 # ---------------------------------------------------------------- immutability

@@ -1,0 +1,53 @@
+id: submitted-then-client-rejects
+title: Closed when submitted, raised again when the client sends it back
+kind: tricky
+setup:
+- step: today
+  client: Contoso Health
+  period: 2
+  days_left: 7
+expect:
+  flags:
+  - kind: submission_due
+    client: Contoso Health
+    period: 2
+    step: '7'
+    status: proposed
+then:
+- steps:
+  - step: invoice_status
+    client: Contoso Health
+    period: 2
+    status: submitted
+  - step: today
+    client: Contoso Health
+    period: 2
+    days_left: 5
+  expect:
+    flags:
+    - kind: submission_due
+      client: Contoso Health
+      period: 2
+      step: '7'
+      status: closed
+- steps:
+  - step: invoice_status
+    client: Contoso Health
+    period: 2
+    status: draft
+  - step: today
+    client: Contoso Health
+    period: 2
+    days_left: 3
+  expect:
+    flags:
+    - kind: submission_due
+      client: Contoso Health
+      period: 2
+      step: '7'
+      status: closed
+    - kind: submission_due
+      client: Contoso Health
+      period: 2
+      step: '7'
+      status: proposed

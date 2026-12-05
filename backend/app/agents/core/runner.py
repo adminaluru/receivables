@@ -21,13 +21,14 @@ run saved a proposal, at most MAX_TRIES tries, waiting 1, 5 then 15 minutes.
 import logging
 import threading
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
+from app import clock
 from app.agents.core import budget, runs
 from app.agents.core.agents import AGENTS, daily_agents
 from app.config import get_settings
@@ -43,7 +44,7 @@ STUCK_GRACE = timedelta(seconds=60)  # on top of the job's time limit, before a 
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return clock.now()
 
 
 def _temporary(exc: BaseException) -> bool:
@@ -109,6 +110,21 @@ def mark_daily_done(company_ids: list[int], note: str) -> int:
     return marked
 
 
+def run_now(company_id: int, agent: str, trigger: str, key: str) -> str:
+    """Queue one job and run it at once, through the same path as any job (switches, autonomy, the
+    run log, the time limit). For the demo reset, which runs while the runner is paused. Returns the
+    run's status, or "" when that key was already used."""
+    with session_factory()() as db:
+        if not queue(db, company_id, agent, trigger, key):
+            return ""
+        job = db.scalar(select(AgentJob).where(AgentJob.company_id == company_id, AgentJob.agent == agent,
+                                               AgentJob.key == key))
+        job.status, job.claimed_at, job.attempts = JobStatus.RUNNING, _now(), 1
+        db.commit()
+        job_id = job.id
+    return run_job(job_id)
+
+
 # ------------------------------------------------------------------ claiming and running
 def claim_next(now: datetime | None = None) -> int | None:
     """Claim the next due job; None when there is none. Safe with several app copies."""
@@ -144,6 +160,16 @@ def _finish_job(job_id: int, outcome: _Outcome, proposals: list[int]) -> None:
         db.commit()
 
 
+def _switched_off(company_id: int, agent: str) -> bool:
+    """The agent's level for this company is off (agents/core/autonomy.py): the job doesn't run."""
+    from app.agents.core import autonomy
+    from app.services.policies import company_today
+    from app.tenancy import scope_to_company
+    with session_factory()() as db:
+        scope_to_company(db, company_id)
+        return autonomy.agent_level(db, agent, company_today(db, company_id)) == autonomy.OFF
+
+
 def run_job(job_id: int) -> str:
     """Run one claimed job to its end. Returns the run's status."""
     from app.agents.model import ModelTimedOut, ProviderNotAllowed, QuotaReached, provider
@@ -160,6 +186,9 @@ def run_job(job_id: int) -> str:
         if agent is None:
             outcome = _Outcome(RunStatus.FAILED, f"No agent called {job.agent}")
         elif why := stop_reason(db, job.company_id, job.agent):
+            outcome, skip = _Outcome(RunStatus.STOPPED, why), why
+        elif _switched_off(job.company_id, job.agent):
+            why = "switched off for this company (Policies > Alerts and agents)"
             outcome, skip = _Outcome(RunStatus.STOPPED, why), why
         elif budget.over_limit(db, company):
             outcome, skip = _Outcome(RunStatus.OVER_BUDGET, "AI limit reached for this month"), "over budget"

@@ -1,0 +1,33 @@
+id: accept-refused-window-changed
+title: 'The deadline under an open flag is corrected outside the app: accept is refused'
+kind: tricky
+setup:
+- step: today
+  client: Contoso Health
+  period: 2
+  days_left: 7
+expect:
+  flags:
+  - kind: submission_due
+    client: Contoso Health
+    period: 2
+    step: '7'
+    status: proposed
+then:
+- steps:
+  - step: window
+    client: Contoso Health
+    days: 45
+  - step: decide
+    action: accept
+    client: Contoso Health
+    period: 2
+    at: '7'
+    refused: deadline changed
+  expect:
+    flags:
+    - kind: submission_due
+      client: Contoso Health
+      period: 2
+      step: '7'
+      status: proposed

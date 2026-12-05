@@ -13,11 +13,11 @@ A payment reminder (related_kind "payment_reminder", related_id = the invoice: S
 PDF of the invoice's latest submission, exactly as sent. It can be sent only while a reminder is
 allowed (services/invoice_balance.py: overdue, no payment awaiting its check, no void today); each
 send goes on the invoice's timeline."""
-from datetime import datetime, timezone
+from datetime import datetime
 
 from sqlalchemy.orm import Session
 
-from app import mailer
+from app import clock, mailer
 from app.errors import Conflict, InvalidInput, NotFound
 from app.models import (AuditAction, ClientEmail, ClientEmailStatus, InvoiceEvent, MessageSource, Party, PartyContact,
                         User)
@@ -170,7 +170,7 @@ def _queue(db: Session, email: ClientEmail, sender: str, source: str,
                                    company_id=email.company_id, cc=list(email.cc_addresses),
                                    bcc=list(email.bcc_addresses), attachment_key=key, attachment_name=name)
     email.status, email.outbox_id = ClientEmailStatus.SENT, outbox_id
-    email.sent_by_email, email.sent_at = sender, at or datetime.now(timezone.utc)
+    email.sent_by_email, email.sent_at = sender, at or clock.now()
     db.flush()
     reached = contact_limits.record(db, email, source, proposal_id, now=email.sent_at, category=category)
     ClientEmailRepository(db).save(email)

@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING, Any, Literal, get_type_hints
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from app.models import Role
+from app.read_only import agent_read
 
 if TYPE_CHECKING:
     from app.tools.context import AgentContext
@@ -140,7 +141,11 @@ def call(ctx: "AgentContext", name: str, args: dict | BaseModel | None = None) -
         ctx.trace(name, shown, "refused", "input didn't match the tool's schema", started)
         raise ToolInputError(f"Tool {name!r}: {exc.errors(include_url=False)}") from exc
     try:
-        result = t.fn(ctx, parsed)
+        if t.kind == "read":
+            with agent_read(ctx.db):  # agent reads never write (app/read_only.py)
+                result = t.fn(ctx, parsed)
+        else:
+            result = t.fn(ctx, parsed)
     except Exception as exc:
         ctx.trace(name, shown, "error", f"{type(exc).__name__}: {exc}", started)
         raise

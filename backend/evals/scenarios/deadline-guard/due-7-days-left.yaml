@@ -1,0 +1,18 @@
+id: due-7-days-left
+title: '7 days before the deadline: one flag at step 7'
+kind: normal
+setup:
+- step: today
+  client: Contoso Health
+  period: 2
+  days_left: 7
+expect:
+  flags:
+  - kind: submission_due
+    client: Contoso Health
+    period: 2
+    step: '7'
+    status: proposed
+    contains:
+    - Contoso Health
+    standard_wording: ''

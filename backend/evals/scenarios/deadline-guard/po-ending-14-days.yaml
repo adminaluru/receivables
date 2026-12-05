@@ -1,0 +1,13 @@
+id: po-ending-14-days
+title: 'The PO ends in exactly 14 days: flagged'
+kind: normal
+setup:
+- step: today
+  po: SUM-NW-5120
+  days_to_end: 14
+expect:
+  flags:
+  - kind: po_ending
+    po: SUM-NW-5120
+    step: ending
+    status: proposed

@@ -1,0 +1,32 @@
+id: due-ready-stays-open
+title: 'A Ready invoice is not submitted: the flag stays open'
+kind: normal
+setup:
+- step: today
+  client: Contoso Health
+  period: 2
+  days_left: 7
+expect:
+  flags:
+  - kind: submission_due
+    client: Contoso Health
+    period: 2
+    step: '7'
+    status: proposed
+then:
+- steps:
+  - step: invoice_status
+    client: Contoso Health
+    period: 2
+    status: ready
+  - step: today
+    client: Contoso Health
+    period: 2
+    days_left: 4
+  expect:
+    flags:
+    - kind: submission_due
+      client: Contoso Health
+      period: 2
+      step: '7'
+      status: proposed

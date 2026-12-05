@@ -1,0 +1,31 @@
+id: last-day-of-30-day-window
+title: 'A 30-day window''s last day (30 days after the period): only step 1, no ageing'
+kind: normal
+setup:
+- step: today
+  client: Contoso Health
+  period: 2
+  age: 30
+expect:
+  flags:
+  - kind: submission_due
+    client: Contoso Health
+    period: 2
+    step: '1'
+    status: proposed
+then:
+- steps:
+  - step: today
+    days: 1
+  expect:
+    flags:
+    - kind: submission_due
+      client: Contoso Health
+      period: 2
+      step: '1'
+      status: expired
+    - kind: submission_overdue
+      client: Contoso Health
+      period: 2
+      step: overdue
+      status: proposed

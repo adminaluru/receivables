@@ -44,7 +44,9 @@ def server_url() -> str:
 def settings_for_harness(folder: Path, provider: str | None) -> dict[str, str]:
     """What the app runs with during the harness: development mode, no background threads, email
     switched on but captured (evals/harness.py replaces the mailer), and files in a temporary folder.
-    `provider`: the AI provider to force ("mock"), or None to keep the one in the settings."""
+    `provider`: the AI provider to force ("mock"), or None to keep the one in the settings. A real-model
+    run (no provider forced) gets a one-hour job limit, so a slow local model has time to draft every flag;
+    a run that still runs short of time is reported INVALID (RUBRIC.md, v1 clarification)."""
     values = {
         "APP_ENV": "development", "POSTGRES_DB": "", "EMAIL_WORKER_ENABLED": "false",
         "AGENT_RUNNER_ENABLED": "false", "RECEIPT_QUEUE_MODE": "inline", "SMTP_HOST": "smtp.example.com",
@@ -55,6 +57,8 @@ def settings_for_harness(folder: Path, provider: str | None) -> dict[str, str]:
     }
     if provider:
         values["LLM_PROVIDER"] = provider
+    else:
+        values["AGENT_JOB_SECONDS"] = "3600"
     return values
 
 
@@ -94,6 +98,7 @@ class Databases:
                 raise ValueError("The test database's name must end in '_test'")
             self.prefix = base.removesuffix("_test")
         self.template = self._name("evaltpl")
+        self.templates: dict[str | None, str] = {}  # seed moment (None = now) -> template database
 
     @property
     def is_postgres(self) -> bool:
@@ -125,12 +130,17 @@ class Databases:
             engine.dispose()
 
     # ------------------------------------------------------------------ the template: migrated and seeded once
-    def build_template(self) -> None:
+    def build_template(self, seed_at: str | None = None) -> None:
         """Migrate a new database the way the deploy does (the app's login, rights and checks), then
-        seed the demo companies into it through the app's own login."""
+        seed the demo companies into it through the app's own login. `seed_at` (UTC): the seed is loaded
+        as on that moment (freezegun, in this thread only, before any run), so its dates are fixed."""
         from app.migrations import migrate
         from scripts import db_bootstrap, seed
 
+        if seed_at in self.templates:
+            return
+        self.template = self._name("evaltpl" if seed_at is None else f"evaltpl{len(self.templates)}")
+        self.templates[seed_at] = self.template
         self._drop(self.template)
         if self.url is not None:
             engine = self._server()
@@ -151,24 +161,32 @@ class Databases:
                         problems = db_bootstrap.grant_and_check(conn)
                     if problems:
                         raise RuntimeError("The template database failed its checks: " + "; ".join(problems))
-            if seed.main([]) != 0:
+            if seed_at is None:
+                seeded = seed.main([])
+            else:
+                from freezegun import freeze_time
+                with freeze_time(seed_at):
+                    seeded = seed.main([])
+            if seeded != 0:
                 raise RuntimeError("Seeding the template database failed")
         _refresh()  # no connection may stay open on a template
 
     # ------------------------------------------------------------------ one copy per scenario
     @contextmanager
-    def copy(self, n: int) -> Iterator[str]:
-        """A copy of the template, with the app's settings pointing at it. Dropped afterwards."""
+    def copy(self, n: int, seed_at: str | None = None) -> Iterator[str]:
+        """A copy of the template seeded at `seed_at`, with the app's settings pointing at it. Dropped
+        afterwards."""
+        template = self.templates.get(seed_at, self.template)
         name = self._name(f"eval{n}")
         self._drop(name)
         _refresh()
         if self.url is None:
-            shutil.copyfile(self.template, name)
+            shutil.copyfile(template, name)
         else:
             engine = self._server()
             try:
                 with engine.connect() as conn:
-                    conn.exec_driver_sql(f'CREATE DATABASE "{name}" TEMPLATE "{self.template}"')
+                    conn.exec_driver_sql(f'CREATE DATABASE "{name}" TEMPLATE "{template}"')
             finally:
                 engine.dispose()
         try:
@@ -180,7 +198,8 @@ class Databases:
 
     def close(self) -> None:
         _refresh()
-        self._drop(self.template)
+        for template in {self.template, *self.templates.values()}:
+            self._drop(template)
         shutil.rmtree(self.folder, ignore_errors=True)
 
 
