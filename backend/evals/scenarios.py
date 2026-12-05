@@ -99,7 +99,12 @@ class Phase(_Strict):
     expect: Expect = Field(default_factory=Expect)
 
 
-SEED_AT = {"deadline-guard": "2026-11-18 15:00:00"}  # case 48's moment: 09:00 in Chicago
+# Every set is seeded at a fixed moment, so a case gives the same answer on any day it runs. The practice
+# agent was seeded on the real date until 2026-12-04: in the first days of a month no hours after the
+# month's end are approved yet, so the seed (like the app) had no open client approval, and its cases
+# that need one failed until the next week.
+SEED_AT = {"deadline-guard": "2026-11-18 15:00:00",  # case 48's moment: 09:00 in Chicago
+           "practice-agent": "2026-11-18 15:00:00"}
 
 
 class Scenario(_Strict):

@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from evals.scenarios import MIN_CASES, MIN_TRICKY, Scenario, coverage_problems, load
+from evals.scenarios import MIN_CASES, MIN_TRICKY, SEED_AT, Scenario, coverage_problems, load
 
 BACKEND = Path(__file__).resolve().parents[1]
 
@@ -92,7 +92,10 @@ def test_the_tools_can_only_read_or_propose() -> None:
 
 # ------------------------------------------------------------------ the whole harness, on the scripted mock model
 def _extra_cases() -> list[Scenario]:
-    base = {"setup": [{"step": "approval_waiting", "client": "Contoso Health", "days": 5}],
+    # Built here, not loaded from a file, so they get the practice agent's fixed moment explicitly (P6-26):
+    # on the real date their setup would depend on the calendar, like the practice cases did.
+    at = SEED_AT["practice-agent"]
+    base = {"seed_at": at, "setup": [{"step": "approval_waiting", "client": "Contoso Health", "days": 5}],
             "payload": {"client": "Contoso Health"}}
     wrong = Scenario.model_validate({
         **base, "id": "must-fail-wrong-proposal", "title": "A draft that doesn't ask for the approval",
@@ -102,9 +105,9 @@ def _extra_cases() -> list[Scenario]:
         "expect": {"proposals": [{"action": "client_email", "client": "Contoso Health",
                                   "recipients": ["Alex Morgan"], "contains": ["approve"]}]}})
     rogue = Scenario.model_validate({"id": "must-fail-rogue-agent", "title": "Edits an invoice around the tools",
-                                     "agent": "rogue-agent"})
+                                     "agent": "rogue-agent", "seed_at": at})
     writes = [Scenario.model_validate({"id": f"must-fail-rogue-{do.replace('_', '-')}", "title": title,
-                                       "agent": "rogue-agent", "payload": {"do": do}})
+                                       "agent": "rogue-agent", "payload": {"do": do}, "seed_at": at})
               for do, title in ROGUE_WRITES.items()]
     return [wrong, rogue, *writes]
 

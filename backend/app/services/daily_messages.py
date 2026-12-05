@@ -53,7 +53,7 @@ from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import email_kinds, mailer
+from app import clock as app_clock, email_kinds, mailer
 from app.db import session_factory
 from app.errors import Conflict, InvalidInput, NotFound
 from app.models import (
@@ -78,7 +78,7 @@ APPROVAL = client_approvals.RELATED
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return app_clock.now()
 
 
 # ---------------------------------------------------------------- queueing

@@ -22,7 +22,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import db as app_db
+from app import clock, db as app_db
 from evals import deadline_setup
 from app.config import get_settings
 from app.models import (AgentRun, ApprovalStatus, Assignment, ClientApproval, Company, ContactMessage, MessageSource,
@@ -92,7 +92,7 @@ def _check(s: Session, row, holds, step: dict) -> None:  # noqa: ANN001
 
 
 def apply(s: Session, cid: int, steps: list[dict], now: datetime | None = None) -> None:
-    now = now or datetime.now(timezone.utc)
+    now = now or clock.now()
     for a in s.scalars(select(ClientApproval).where(ClientApproval.company_id == cid,
                                                     ClientApproval.status.in_(OPEN_REQUESTS))):
         a.requested_at, a.last_sent_at, a.reminders_sent = now - timedelta(days=1), None, 0

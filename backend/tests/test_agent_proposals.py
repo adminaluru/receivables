@@ -210,14 +210,13 @@ def _pin_clock(monkeypatch: pytest.MonkeyPatch, local_noon: str) -> datetime:
         zone = contact_limits._zone(db, _owner().company_id)
     pinned = datetime.fromisoformat(f"{local_noon}T12:00").replace(tzinfo=zone).astimezone(timezone.utc)
 
-    class _Pinned(datetime):
-        @classmethod
-        def now(cls, tz=None):  # noqa: ANN001, ANN206
-            return pinned if tz is None else pinned.astimezone(tz)
-
-    monkeypatch.setattr(contact_limits, "datetime", _Pinned)
-    from app.services import client_emails  # a person's email is stamped here (_queue): same moment
-    monkeypatch.setattr(client_emails, "datetime", _Pinned)
+    # Only these two modules see the pinned moment (the rest of the app keeps the real date): the counts,
+    # and the stamp on a person's email (client_emails._queue), so both agree.
+    from app import clock
+    from app.services import client_emails
+    pinned_clock = clock.FakeClock(pinned)
+    monkeypatch.setattr(contact_limits, "clock", pinned_clock)
+    monkeypatch.setattr(client_emails, "clock", pinned_clock)
     return pinned
 
 

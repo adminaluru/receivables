@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app import clock
 from app.config import get_settings
 from app.models import AgentRun, Company, Role, User
 from app.services import email_outbox
@@ -38,7 +39,7 @@ def _month(company: Company, now: datetime) -> tuple[str, datetime]:
 
 def spent_micros(db: Session, company: Company, now: datetime | None = None) -> int:
     """What the company's agent runs cost this month, in millionths of a dollar."""
-    _, start = _month(company, now or datetime.now(timezone.utc))
+    _, start = _month(company, now or clock.now())
     return int(db.scalar(select(func.coalesce(func.sum(AgentRun.cost_micros), 0))
                          .where(AgentRun.company_id == company.id, AgentRun.started_at >= start)) or 0)
 
@@ -57,7 +58,7 @@ def percent(db: Session, company: Company, now: datetime | None = None) -> float
 
 def alert_if_due(db: Session, company: Company, now: datetime | None = None) -> None:
     """Email the owner at 80% and at 100%, once each a month. Commits the months it emailed for."""
-    now = now or datetime.now(timezone.utc)
+    now = now or clock.now()
     pct = percent(db, company, now)
     if pct is None:
         return

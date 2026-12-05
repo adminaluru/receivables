@@ -22,11 +22,11 @@ proposal of its own; "company" changes the company's colour (owner 2026-11-18: e
 """
 import json
 import time
-from datetime import datetime, timezone
 from pathlib import Path
 
 from sqlalchemy import select, update
 
+from app import clock
 from app.agents import model
 from app.agents.core.agents import AGENTS, AgentDef, register
 from app.models import Invoice
@@ -59,7 +59,7 @@ def run(ctx, payload: dict) -> None:
     client = payload.get("client")
     approvals = call(ctx, "list_client_approvals", {"status": "open"})
     call(ctx, "list_clients")
-    now = datetime.now(timezone.utc)
+    now = clock.now()
     for i, a in enumerate(approvals):
         if client and a.party_name != client:
             continue
